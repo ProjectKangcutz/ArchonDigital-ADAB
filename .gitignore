@@ -1,5 +1,42 @@
+# WordPress local configuration (never commit)
+wp-config.php
 /wp-config.php
+wp-config-local.php
+
+# Environment & secret files
+.env
 /.env
 /.env.*
+.env.*
 !/.env.example
+!.env.example
+
+# Credential & key artifacts
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.kdbx
+secrets.*
+credentials.*
+
+# Temporary, backup, & log files
+*.tmp
+*.temp
+*.bak
+*.orig
+*.swp
+*.swo
+*~
+*.log
+
+# OS & editor metadata
 .DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Dependency & build directories
+node_modules/
+vendor/
