@@ -1,0 +1,138 @@
+<?php
+/**
+ * Standalone test runner for ArchonDigital AutoBlog (Tahap 1).
+ *
+ * Usage:
+ *   php tests/run.php                  Run all suites.
+ *   php tests/run.php --probe=nonce-invalid   (internal: nonce probe)
+ *   php tests/run.php --probe=nonce-valid     (internal: nonce probe)
+ *
+ * Exit codes: 0 = all pass, 1 = failures, 2 = environment unusable.
+ * Suites mutate only this plugin's own tables/options and clean up
+ * their sentinel rows. The plugin is left ACTIVATED after a run.
+ *
+ * @package ArchonDigital\AutoBlog
+ */
+
+if ( php_sapi_name() !== 'cli' ) {
+	exit;
+}
+
+require_once __DIR__ . '/bootstrap.php';
+
+use ArchonDigital\AutoBlog\Admin\Admin;
+use ArchonDigital\AutoBlog\Security\Capabilities;
+
+$options = getopt( '', array( 'probe:' ) );
+if ( isset( $options['probe'] ) ) {
+	run_probe( $options['probe'] );
+	exit( 0 );
+}
+
+final class TestRunner {
+
+	/** @var int */
+	public $passed = 0;
+	/** @var int */
+	public $failed = 0;
+	/** @var string[] */
+	public $failures = array();
+	/** @var string */
+	private $suite = '';
+
+	public function suite( string $name ): void {
+		$this->suite = $name;
+		echo "\n== {$name} ==\n";
+	}
+
+	public function assert( bool $condition, string $name ): void {
+		if ( $condition ) {
+			$this->passed++;
+			echo "  PASS  {$name}\n";
+		} else {
+			$this->failed++;
+			$this->failures[] = "[{$this->suite}] {$name}";
+			echo "  FAIL  {$name}\n";
+		}
+	}
+
+	/** @param mixed $expected @param mixed $actual */
+	public function assert_same( $expected, $actual, string $name ): void {
+		$this->assert(
+			$expected === $actual,
+			$name . ' (expected ' . var_export( $expected, true ) . ', got ' . var_export( $actual, true ) . ')'
+		);
+	}
+
+	public function summary(): int {
+		echo "\n----------------------------------------\n";
+		echo "Passed: {$this->passed}  Failed: {$this->failed}\n";
+		foreach ( $this->failures as $failure ) {
+			echo "  FAILED: {$failure}\n";
+		}
+		return $this->failed === 0 ? 0 : 1;
+	}
+}
+
+function run_probe( string $probe ): void {
+	if ( $probe === 'cap-denied' ) {
+		wp_set_current_user( 0 );
+		add_filter(
+			'wp_die_handler',
+			static function () {
+				return static function ( $message, $title = '', $args = array() ) {
+					$status = is_array( $args ) && isset( $args['response'] )
+						? (int) $args['response']
+						: ( is_int( $args ) ? $args : 500 );
+					echo "WP_DIE_STATUS={$status}\n";
+					exit( 0 );
+				};
+			}
+		);
+		Admin::handle_diagnostics();
+		echo "HANDLER_RETURNED_WITHOUT_DYING\n";
+		return;
+	}
+
+	$admins = get_users( array( 'role' => 'administrator', 'number' => 1 ) );
+	if ( ! $admins ) {
+		echo "NO_ADMIN\n";
+		return;
+	}
+	wp_set_current_user( $admins[0]->ID );
+
+	if ( $probe === 'nonce-invalid' ) {
+		$_POST = array( 'action' => 'adab_run_diagnostics' );
+		$_REQUEST = $_POST;
+		Admin::handle_diagnostics(); // Expected to wp_die() inside.
+		echo "HANDLER_RETURNED_WITHOUT_DYING\n";
+		return;
+	}
+
+	if ( $probe === 'nonce-valid' ) {
+		$nonce             = wp_create_nonce( Admin::NONCE_ACTION );
+		$_POST             = array(
+			'action'   => 'adab_run_diagnostics',
+			'_wpnonce' => $nonce,
+		);
+		$_REQUEST        = $_POST;
+		Admin::handle_diagnostics(); // Expected to redirect + exit silently in CLI.
+		echo "HANDLER_RETURNED_WITHOUT_EXIT\n";
+		return;
+	}
+
+	echo "UNKNOWN_PROBE\n";
+}
+
+echo "ArchonDigital AutoBlog — Tahap 1 test suite\n";
+echo 'PHP ' . PHP_VERSION . ' | WordPress ' . get_bloginfo( 'version' ) . "\n";
+
+$runner = new TestRunner();
+
+$suites = glob( __DIR__ . '/unit/*.php' );
+sort( $suites );
+foreach ( $suites as $suite_file ) {
+	require $suite_file;
+}
+
+exit( $runner->summary() );

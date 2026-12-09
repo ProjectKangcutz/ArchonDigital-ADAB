@@ -1,0 +1,13 @@
+{
+  "name": "archondigital-autoblog-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Read-only AI Studio dev server preview for the ArchonDigital AutoBlog WordPress PHP plugin workspace.",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs",
+    "build": "node --check server.mjs",
+    "lint": "node --check server.mjs"
+  }
+}

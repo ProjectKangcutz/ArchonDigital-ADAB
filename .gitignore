@@ -1,0 +1,5 @@
+/wp-config.php
+/.env
+/.env.*
+!/.env.example
+.DS_Store

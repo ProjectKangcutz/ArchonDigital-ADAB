@@ -1,0 +1,262 @@
+<?php
+/**
+ * Schema v1 installer: builds the 10 plugin tables via dbDelta().
+ *
+ * Schema policy (see docs/DATABASE.md for the full rationale):
+ * - InnoDB everywhere; WordPress charset/collation; dynamic prefix.
+ * - No foreign keys; relations are application-managed.
+ * - Status-ish columns are VARCHAR + application validation (no ENUM,
+ *   which dbDelta handles poorly across versions).
+ * - Timestamps are DATETIME NOT NULL, assigned by the application in UTC.
+ * - Indexed VARCHAR columns stay <= 191 chars so utf8mb4 indexes fit the
+ *   classic 767-byte limit on every supported MySQL/MariaDB build.
+ * - Long-text deduplication uses CHAR(64) SHA-256 hashes + UNIQUE.
+ *
+ * @package ArchonDigital\AutoBlog
+ */
+
+namespace ArchonDigital\AutoBlog\Database;
+
+defined( 'ABSPATH' ) || exit;
+
+final class Installer {
+
+	/**
+	 * Create/upgrade all tables to schema v1. Idempotent via dbDelta().
+	 *
+	 * @return string[] Human-readable dbDelta result messages.
+	 * @throws \RuntimeException When the database layer reports an error.
+	 */
+	public static function install_schema_v1(): array {
+		if ( ! function_exists( 'dbDelta' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		}
+
+		global $wpdb;
+		$collate = Database::charset_collate();
+		$sql     = array();
+
+		foreach ( self::schema_v1() as $short => $columns ) {
+			$table = Database::table_name( $short );
+			$lines = array();
+			foreach ( $columns as $line ) {
+				$lines[] = '  ' . $line;
+			}
+			$sql[] = "CREATE TABLE {$table} (\n" . implode( ",\n", $lines ) . "\n) ENGINE=InnoDB {$collate};";
+		}
+
+		$result = dbDelta( $sql );
+
+		if ( $wpdb->last_error ) {
+			$message = $wpdb->last_error;
+			$wpdb->last_error = '';
+			throw new \RuntimeException( 'dbDelta failed: ' . $message );
+		}
+
+		self::ensure_innodb();
+
+		if ( class_exists( 'ArchonDigital\\AutoBlog\\Logging\\Logger' ) ) {
+			\ArchonDigital\AutoBlog\Logging\Logger::reset_table_cache();
+		}
+
+		return is_array( $result ) ? $result : array();
+	}
+
+	/**
+	 * Safety net: force InnoDB on any plugin table whose engine drifted
+	 * (dbDelta preserves engines on ALTER, but a table pre-created by
+	 * other means could differ). Runs only during install/migration.
+	 */
+	public static function ensure_innodb(): void {
+		global $wpdb;
+		foreach ( Database::existing_tables() as $short ) {
+			$table  = Database::table_name( $short );
+			$engine = $wpdb->get_var(
+				$wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+					"SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s",
+					$table
+				)
+			);
+			if ( $engine !== null && strcasecmp( (string) $engine, 'InnoDB' ) !== 0 ) {
+				$wpdb->query( "ALTER TABLE `{$table}` ENGINE=InnoDB" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			}
+		}
+	}
+
+	/**
+	 * Column/index definitions for schema v1, keyed by short table name.
+	 *
+	 * @return array<string,string[]>
+	 */
+	private static function schema_v1(): array {
+		$pk      = 'PRIMARY KEY  (id)';
+		$created = 'created_at DATETIME NOT NULL';
+		$updated = 'updated_at DATETIME NOT NULL';
+		$id      = 'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT';
+
+		return array(
+			'keywords'         => array(
+				$id,
+				'keyword VARCHAR(255) NOT NULL',
+				'keyword_hash CHAR(64) NOT NULL',
+				"language VARCHAR(16) NOT NULL DEFAULT 'en'",
+				"status VARCHAR(32) NOT NULL DEFAULT 'new'",
+				'intent VARCHAR(32) NULL',
+				'volume BIGINT UNSIGNED NULL',
+				'difficulty TINYINT UNSIGNED NULL',
+				$created,
+				$updated,
+				$pk,
+				'UNIQUE KEY uq_keywords_hash (keyword_hash)',
+				'KEY idx_keywords_status (status)',
+				'KEY idx_keywords_created (created_at)',
+			),
+			'jobs'             => array(
+				$id,
+				'batch_id BIGINT UNSIGNED NULL',
+				'keyword_id BIGINT UNSIGNED NULL',
+				// NOT NULL + UNIQUE is deliberate: a nullable UNIQUE key
+				// would allow unlimited NULLs in MySQL/MariaDB and break
+				// idempotency. The application MUST supply a non-empty,
+				// scope-unique key for every job (see docs/DATABASE.md).
+				'idempotency_key VARCHAR(191) NOT NULL',
+				"status VARCHAR(32) NOT NULL DEFAULT 'queued'",
+				'priority INT NOT NULL DEFAULT 0',
+				'attempts INT UNSIGNED NOT NULL DEFAULT 0',
+				'max_attempts INT UNSIGNED NOT NULL DEFAULT 3',
+				'last_error TEXT NULL',
+				'scheduled_at DATETIME NULL',
+				'started_at DATETIME NULL',
+				'finished_at DATETIME NULL',
+				$created,
+				$updated,
+				$pk,
+				'UNIQUE KEY uq_jobs_idempotency_key (idempotency_key)',
+				'KEY idx_jobs_status_priority (status, priority)',
+				'KEY idx_jobs_batch (batch_id)',
+				'KEY idx_jobs_keyword (keyword_id)',
+				'KEY idx_jobs_scheduled (scheduled_at)',
+			),
+			'articles'         => array(
+				$id,
+				'job_id BIGINT UNSIGNED NULL',
+				'keyword_id BIGINT UNSIGNED NULL',
+				'title VARCHAR(255) NOT NULL',
+				'slug VARCHAR(191) NULL',
+				'content LONGTEXT NULL',
+				'excerpt TEXT NULL',
+				"status VARCHAR(32) NOT NULL DEFAULT 'draft'",
+				'public_post_id BIGINT UNSIGNED NULL',
+				'seo_title VARCHAR(255) NULL',
+				'seo_description VARCHAR(512) NULL',
+				$created,
+				$updated,
+				$pk,
+				'KEY idx_articles_job (job_id)',
+				'KEY idx_articles_keyword (keyword_id)',
+				'KEY idx_articles_status (status)',
+				'KEY idx_articles_public_post (public_post_id)',
+			),
+			'article_versions' => array(
+				$id,
+				'article_id BIGINT UNSIGNED NOT NULL',
+				'version_number INT UNSIGNED NOT NULL',
+				'title VARCHAR(255) NULL',
+				'content LONGTEXT NULL',
+				'change_note VARCHAR(255) NULL',
+				'created_by BIGINT UNSIGNED NULL',
+				$created,
+				$pk,
+				'UNIQUE KEY uq_article_version (article_id, version_number)',
+			),
+			'research_sources' => array(
+				$id,
+				'article_id BIGINT UNSIGNED NOT NULL',
+				'job_id BIGINT UNSIGNED NULL',
+				'url_hash CHAR(64) NOT NULL',
+				'source_url TEXT NOT NULL',
+				'title VARCHAR(255) NULL',
+				'snippet TEXT NULL',
+				'domain VARCHAR(191) NULL',
+				'relevance_score DECIMAL(5,4) NULL',
+				$created,
+				$pk,
+				'UNIQUE KEY uq_source_per_article (article_id, url_hash)',
+			),
+			'provider_configs' => array(
+				$id,
+				'provider VARCHAR(64) NOT NULL',
+				"name VARCHAR(128) NOT NULL DEFAULT 'default'",
+				// Ciphertext only — secrets never touch this table in plaintext.
+				'encrypted_key TEXT NULL',
+				'key_alg VARCHAR(64) NULL',
+				'key_nonce VARCHAR(64) NULL',
+				'key_tag VARCHAR(64) NULL',
+				'key_version INT UNSIGNED NOT NULL DEFAULT 1',
+				'settings_json LONGTEXT NULL',
+				'is_active TINYINT NOT NULL DEFAULT 0',
+				$created,
+				$updated,
+				$pk,
+				'UNIQUE KEY uq_provider_name (provider, name)',
+				'KEY idx_provider_active (provider, is_active)',
+			),
+			'usage_logs'       => array(
+				$id,
+				'provider VARCHAR(64) NOT NULL',
+				'job_id BIGINT UNSIGNED NULL',
+				'article_id BIGINT UNSIGNED NULL',
+				'operation VARCHAR(64) NOT NULL',
+				'tokens_in INT UNSIGNED NULL',
+				'tokens_out INT UNSIGNED NULL',
+				'units DECIMAL(12,6) NULL',
+				'cost_usd DECIMAL(12,6) NULL',
+				'duration_ms INT UNSIGNED NULL',
+				"status VARCHAR(32) NOT NULL DEFAULT 'success'",
+				$created,
+				$pk,
+				'KEY idx_usage_provider_created (provider, created_at)',
+				'KEY idx_usage_job (job_id)',
+			),
+			'logs'             => array(
+				$id,
+				'level VARCHAR(16) NOT NULL',
+				'context VARCHAR(64) NOT NULL',
+				'message TEXT NOT NULL',
+				'context_data LONGTEXT NULL',
+				'user_id BIGINT UNSIGNED NULL',
+				$created,
+				$pk,
+				'KEY idx_logs_level_created (level, created_at)',
+				'KEY idx_logs_context_created (context, created_at)',
+			),
+			'templates'        => array(
+				$id,
+				'name VARCHAR(191) NOT NULL',
+				'slug VARCHAR(191) NOT NULL',
+				'prompt_template LONGTEXT NOT NULL',
+				'variables_json LONGTEXT NULL',
+				'is_default TINYINT NOT NULL DEFAULT 0',
+				$created,
+				$updated,
+				$pk,
+				'UNIQUE KEY uq_template_slug (slug)',
+				'KEY idx_templates_default (is_default)',
+			),
+			'batches'          => array(
+				$id,
+				'name VARCHAR(191) NOT NULL',
+				"status VARCHAR(32) NOT NULL DEFAULT 'pending'",
+				'total_jobs INT UNSIGNED NOT NULL DEFAULT 0',
+				'completed_jobs INT UNSIGNED NOT NULL DEFAULT 0',
+				'failed_jobs INT UNSIGNED NOT NULL DEFAULT 0',
+				'settings_json LONGTEXT NULL',
+				$created,
+				$updated,
+				$pk,
+				'KEY idx_batches_status (status)',
+				'KEY idx_batches_created (created_at)',
+			),
+		);
+	}
+}

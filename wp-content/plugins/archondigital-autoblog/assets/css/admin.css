@@ -1,0 +1,144 @@
+/*
+ * ArchonDigital AutoBlog — admin styles (Stage 1 dashboard).
+ * Scoped under .adab-wrap so WordPress admin UI is never restyled globally.
+ * Brand: navy #10243B, cyan #29D5E8, light #F3F6FA.
+ * Typography: Manrope/Inter names with system fallbacks (no webfont fetch).
+ */
+
+.adab-wrap {
+	font-family: "Manrope", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+	color: #10243b;
+	max-width: 1100px;
+}
+
+.adab-hero {
+	background: #10243b;
+	color: #fff;
+	border-radius: 10px;
+	padding: 22px 26px;
+	margin: 16px 20px 16px 2px;
+}
+
+.adab-hero h1 {
+	color: #fff;
+	margin: 0;
+	font-size: 24px;
+	line-height: 1.25;
+}
+
+.adab-hero-sub {
+	color: #29d5e8;
+	margin: 6px 0 0;
+	font-size: 14px;
+}
+
+.adab-notice {
+	background: #f3f6fa;
+	border-left: 4px solid #29d5e8;
+	margin: 0 20px 16px 2px;
+	padding: 10px 14px;
+	border-radius: 6px;
+}
+
+.adab-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+	gap: 16px;
+	margin: 0 20px 16px 2px;
+}
+
+.adab-card {
+	background: #fff;
+	border: 1px solid #dfe6ef;
+	border-radius: 10px;
+	padding: 18px 20px;
+	margin: 0;
+}
+
+.adab-card--wide {
+	margin: 0 20px 20px 2px;
+}
+
+.adab-card h2 {
+	margin: 0 0 12px;
+	font-size: 16px;
+	color: #10243b;
+	border-bottom: 2px solid #29d5e8;
+	padding-bottom: 8px;
+}
+
+.adab-card dl {
+	margin: 0;
+}
+
+.adab-card dt {
+	font-size: 12px;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: #5a6b80;
+	margin-top: 10px;
+}
+
+.adab-card dd {
+	margin: 2px 0 0;
+	font-size: 14px;
+}
+
+.adab-badge {
+	display: inline-block;
+	border-radius: 999px;
+	padding: 1px 10px;
+	font-size: 12px;
+	font-weight: 600;
+	margin-right: 6px;
+	vertical-align: middle;
+}
+
+.adab-badge--ok {
+	background: #e3f7fb;
+	color: #0b6e7d;
+	border: 1px solid #29d5e8;
+}
+
+.adab-badge--warn {
+	background: #fff3e0;
+	color: #8a5a00;
+	border: 1px solid #f0b429;
+}
+
+.adab-badge--edition {
+	background: #10243b;
+	color: #29d5e8;
+}
+
+.adab-card code {
+	background: #f3f6fa;
+	border-radius: 4px;
+	padding: 1px 6px;
+}
+
+.adab-diag-form .button-primary {
+	background: #10243b;
+	border-color: #10243b;
+	color: #fff;
+}
+
+.adab-diag-form .button-primary:hover,
+.adab-diag-form .button-primary:focus {
+	background: #1b3857;
+	border-color: #1b3857;
+	color: #29d5e8;
+}
+
+@media (max-width: 600px) {
+	.adab-hero,
+	.adab-notice,
+	.adab-grid,
+	.adab-card--wide {
+		margin-right: 2px;
+	}
+
+	.adab-grid {
+		grid-template-columns: 1fr;
+	}
+}

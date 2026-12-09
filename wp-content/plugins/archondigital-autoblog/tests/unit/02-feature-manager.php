@@ -1,0 +1,41 @@
+<?php
+/**
+ * Feature Manager: Free/Premium entitlements vs. implemented features.
+ *
+ * @var TestRunner $runner
+ * @package ArchonDigital\AutoBlog
+ */
+
+use ArchonDigital\AutoBlog\Features\FeatureManager;
+
+$runner->suite( '02 Feature Manager' );
+
+$free = new FeatureManager( FeatureManager::EDITION_FREE );
+$runner->assert_same( 'free', $free->edition(), 'free edition resolves' );
+$runner->assert( $free->entitled( 'basic_dashboard' ), 'free entitled to basic_dashboard' );
+$runner->assert( ! $free->entitled( 'article_generation' ), 'free NOT entitled to article_generation' );
+$runner->assert( ! $free->entitled( 'bulk_generation' ), 'free NOT entitled to bulk_generation' );
+$runner->assert( $free->is_implemented( 'basic_dashboard' ), 'basic_dashboard implemented in stage 1' );
+$runner->assert( ! $free->is_implemented( 'article_generation' ), 'article_generation NOT implemented in stage 1' );
+$runner->assert( ! $free->is_premium(), 'free is not premium' );
+
+$premium = new FeatureManager( FeatureManager::EDITION_PREMIUM );
+$runner->assert_same( 'premium', $premium->edition(), 'premium edition resolves via internal test config' );
+$runner->assert( $premium->is_premium(), 'premium flag set' );
+$runner->assert( $premium->entitled( 'article_generation' ), 'premium entitled to article_generation (recognition)' );
+$runner->assert( $premium->entitled( 'scheduling_automation' ), 'premium entitled to scheduling_automation (recognition)' );
+$runner->assert( ! $premium->is_implemented( 'article_generation' ), 'premium entitlement does NOT imply implemented in stage 1' );
+
+$runner->assert( ! $free->entitled( 'no_such_feature' ), 'unknown feature never entitled (free)' );
+$runner->assert( ! $premium->entitled( 'no_such_feature' ), 'unknown feature never entitled (premium)' );
+$runner->assert( ! $premium->is_implemented( 'no_such_feature' ), 'unknown feature never implemented' );
+
+$invalid = new FeatureManager( 'enterprise' );
+$runner->assert_same( 'free', $invalid->edition(), 'invalid edition falls back to free' );
+
+$upper = new FeatureManager( 'PREMIUM' );
+$runner->assert_same( 'premium', $upper->edition(), 'edition matching is case-insensitive' );
+
+$registry = FeatureManager::registry();
+$runner->assert( isset( $registry['keyword_research'] ), 'registry contains keyword_research' );
+$runner->assert_same( 'premium', $registry['keyword_research']['min'], 'keyword_research requires premium' );
