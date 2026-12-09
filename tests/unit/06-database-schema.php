@@ -162,7 +162,7 @@ $runner->assert_same( $hash, $still, 'sentinel row intact after installer re-run
 update_option( 'adab_schema_version', 0 );
 $ok = MigrationManager::run_pending();
 $runner->assert( $ok, 'run_pending() succeeds from version 0' );
-$runner->assert_same( 1, MigrationManager::current_version(), 'schema version advanced only after success' );
+$runner->assert_same( MigrationManager::TARGET_VERSION, MigrationManager::current_version(), 'schema version advanced only after success' );
 $still = $wpdb->get_var(
 	$wpdb->prepare( 'SELECT keyword_hash FROM %i WHERE id = %d', Database::table_name( 'keywords' ), $keyword_id ) // phpcs:ignore
 );

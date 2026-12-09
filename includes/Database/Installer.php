@@ -63,6 +63,41 @@ final class Installer {
 	}
 
 	/**
+	 * Upgrade usage_logs to schema v2 (adds `model` column + index).
+	 * Idempotent via dbDelta(); preserves all existing Stage 1 rows and
+	 * leaves the other nine tables untouched.
+	 *
+	 * @return string[] Human-readable dbDelta result messages.
+	 * @throws \RuntimeException When the database layer reports an error.
+	 */
+	public static function install_schema_v2(): array {
+		if ( ! function_exists( 'dbDelta' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		}
+
+		global $wpdb;
+		$collate = Database::charset_collate();
+		$table   = Database::table_name( 'usage_logs' );
+		$lines   = array();
+		foreach ( self::schema_v2_usage_logs() as $line ) {
+			$lines[] = '  ' . $line;
+		}
+
+		$sql    = "CREATE TABLE {$table} (\n" . implode( ",\n", $lines ) . "\n) ENGINE=InnoDB {$collate};";
+		$result = dbDelta( array( $sql ) );
+
+		if ( $wpdb->last_error ) {
+			$message          = $wpdb->last_error;
+			$wpdb->last_error = '';
+			throw new \RuntimeException( 'dbDelta v2 failed: ' . $message );
+		}
+
+		self::ensure_innodb();
+
+		return is_array( $result ) ? $result : array();
+	}
+
+	/**
 	 * Safety net: force InnoDB on any plugin table whose engine drifted
 	 * (dbDelta preserves engines on ALTER, but a table pre-created by
 	 * other means could differ). Runs only during install/migration.
@@ -257,6 +292,33 @@ final class Installer {
 				'KEY idx_batches_status (status)',
 				'KEY idx_batches_created (created_at)',
 			),
+		);
+	}
+
+	/**
+	 * Schema v2 definition for `usage_logs`.
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v2_usage_logs(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'provider VARCHAR(64) NOT NULL',
+			'model VARCHAR(128) NULL',
+			'job_id BIGINT UNSIGNED NULL',
+			'article_id BIGINT UNSIGNED NULL',
+			'operation VARCHAR(64) NOT NULL',
+			'tokens_in INT UNSIGNED NULL',
+			'tokens_out INT UNSIGNED NULL',
+			'units DECIMAL(12,6) NULL',
+			'cost_usd DECIMAL(12,6) NULL',
+			'duration_ms INT UNSIGNED NULL',
+			"status VARCHAR(32) NOT NULL DEFAULT 'success'",
+			'created_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'KEY idx_usage_provider_created (provider, created_at)',
+			'KEY idx_usage_model_created (model, created_at)',
+			'KEY idx_usage_job (job_id)',
 		);
 	}
 }

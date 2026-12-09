@@ -29,16 +29,25 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
 | 07 Lifecycle | Activation, deactivation preserves tables/rows/options, reactivation, repeated activation |
 | 08 Admin & nonce | Menu registration; asset scoping; dashboard denial for anonymous; dashboard content for administrator; invalid/valid nonce at unit level + handler level (subprocess probes, since `check_admin_referer` dies by design) |
 | 09 Direct access | Every runtime PHP file exits silently without `ABSPATH` |
-| 10 Lint | `php -l` on all 26 plugin PHP files |
+| 10 Lint | `php -l` on all plugin PHP files |
+| 11 BYOK Providers | Stage 2 class autoloading, schema v2 migration/idempotency, Gemini/OpenAI headers & normalization, no URL key leaks, redirect=0 & sslverify=true, HTTP 200/3xx/4xx/5xx/`WP_Error` mapping, encrypted repo & single-active invariant, fail-closed without `ADAB_MASTER_KEY`, SQL NULL integrity in `UsageLogger`, capability/nonce probes, secret-free HTML |
 
-## Reference environment results (Tahap 1 acceptance)
+## Reference environment results
 
+### Tahap 1 acceptance
 - PHP 8.3.36 (sodium + openssl + mysqli), WordPress 7.2, MySQL 8.4.3,
-  Laragon on Windows. Suite result: **181 passed, 0 failed** (run twice;
-  identical results — the suite itself is re-runnable).
-- `php -l`: all 26 files clean (also suite 10).
+  Laragon on Windows. Suite result: **181 passed (later expanded to 198 PASS, 0 FAIL)**
+  across Stage 1 suites `01–10`.
+- `php -l`: clean.
 - Activation created exactly 10 InnoDB tables; schema version option = 1;
   administrator holds all 4 capabilities.
+
+### Stage 2 Gate 2 verification
+- Suite `11-providers.php` and Stage 2 migration/probe checks require a
+  CLI PHP 8.2+ runtime with WordPress and MySQL (`php tests/run.php`).
+  Live outbound connection tests against Google Gemini and OpenAI APIs are
+  not executed automatically without real user BYOK credentials; adapter tests
+  in Suite 11 use an injected `HttpTransport` mock sender.
 
 ## Not run / limitations (honest gaps)
 
@@ -47,10 +56,9 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
   MariaDB execution is **NOT RUN**.
 - **WordPress 6.8 exactly**: reference site runs WordPress 7.2. Only stable
   APIs (present since ≤6.8) are used, but a 6.8 run is **NOT RUN**.
-- **Authenticated browser visual check** of the dashboard: no browser
-  session is available to the automated environment. The dashboard HTML is
-  asserted via CLI rendering (capability-denied and administrator views);
-  visual/CSS confirmation in a real browser remains for manual review.
+- **Authenticated browser visual check** of the dashboard and Providers page:
+  no browser session is available to the automated environment. Visual/CSS
+  confirmation in a real browser remains for manual review.
 - **Alternative `$wpdb` prefix end-to-end install**: prefix handling is
   proven by construction (every table name derives from `$wpdb->prefix`,
   unit-checked with an explicit alternate prefix, and source-scanned for
@@ -58,6 +66,4 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
   provisioned — **NOT RUN** as a full install.
 - **FND-014** (core/other plugins unchanged): satisfied by construction and
   inspection — implementation writes only inside the plugin directory and
-  its own tables/options. Temporary probe scripts used during development
-  lived in the system temp folder and were removed; no hash-level diff of
-  Core files was performed.
+  its own tables/options.

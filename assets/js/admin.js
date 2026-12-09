@@ -1,21 +1,49 @@
 /*
- * ArchonDigital AutoBlog — admin script (Stage 1).
- * Only enhancement: mark the diagnostics submit button busy on submit so
- * a double-click cannot fire the re-check twice.
+ * ArchonDigital AutoBlog — admin script.
+ * Handles double-submit protection for diagnostics/provider forms and
+ * toggles custom model input emphasis on the Providers screen.
  */
 (function () {
 	'use strict';
 
-	var form = document.querySelector('.adab-diag-form');
-	if (!form) {
-		return;
+	var diagForm = document.querySelector('.adab-diag-form');
+	if (diagForm) {
+		diagForm.addEventListener('submit', function () {
+			var button = diagForm.querySelector('.adab-diag-btn');
+			if (button) {
+				button.disabled = true;
+				button.textContent = button.textContent.trim() + ' …';
+			}
+		});
 	}
 
-	form.addEventListener('submit', function () {
-		var button = form.querySelector('.adab-diag-btn');
-		if (button) {
-			button.disabled = true;
-			button.textContent = button.textContent.trim() + ' …';
-		}
+	var providerForms = document.querySelectorAll('.adab-providers-form, .adab-inline-form');
+	providerForms.forEach(function (form) {
+		form.addEventListener('submit', function (event) {
+			var submitter = event.submitter || form.querySelector('.adab-submit-btn');
+			if (submitter && !submitter.disabled) {
+				submitter.disabled = true;
+				submitter.textContent = submitter.textContent.trim() + ' …';
+			}
+		});
+	});
+
+	var presetSelects = document.querySelectorAll('.adab-model-preset');
+	presetSelects.forEach(function (select) {
+		var provider = select.getAttribute('data-provider');
+		var customInput = provider
+			? document.querySelector('.adab-custom-model-input[data-provider="' + provider + '"]')
+			: null;
+
+		var sync = function () {
+			if (!customInput) {
+				return;
+			}
+			var isCustom = select.value === '__custom__';
+			customInput.disabled = !isCustom;
+		};
+
+		sync();
+		select.addEventListener('change', sync);
 	});
 })();

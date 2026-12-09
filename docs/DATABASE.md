@@ -1,4 +1,4 @@
-# ArchonDigital AutoBlog — Database Schema v1
+# ArchonDigital AutoBlog — Database Schema v2
 
 All tables: InnoDB, WordPress charset/collation (`$wpdb->get_charset_collate()`),
 physical names built from the active prefix (`{$prefix}adab_<name>` — never
@@ -53,7 +53,7 @@ JSON). Indexes: `idx_batches_status`, `idx_batches_created`.
 ### adab_articles
 job_id, keyword_id NULL; title VARCHAR(255) NOT NULL; slug VARCHAR(191) NULL;
 content LONGTEXT NULL; excerpt TEXT NULL; status VARCHAR(32) DEFAULT 'draft';
-public_post_id BIGINT UNSIGNED NULL (WP post after Stage 2+ publishing);
+public_post_id BIGINT UNSIGNED NULL (WP post after Stage 3+ publishing);
 seo_title VARCHAR(255) NULL; seo_description VARCHAR(512) NULL.
 Indexes: job, keyword, status, public_post.
 
@@ -77,13 +77,19 @@ Secret fields (ciphertext only, populated in Stage 2):
 `key_nonce VARCHAR(64) NULL` (base64), `key_tag VARCHAR(64) NULL` (base64,
 OpenSSL only; Sodium embeds the tag), `key_version INT UNSIGNED DEFAULT 1`
 (master-key generation for rotation). `settings_json LONGTEXT NULL` holds
-NON-secret settings only. `is_active TINYINT DEFAULT 0`.
+NON-secret settings only (`model`, `timeout_seconds`). `is_active TINYINT DEFAULT 0`
+(at most one row has `is_active = 1`, enforced server-side via advisory lock + InnoDB transaction).
 
 ### adab_usage_logs
-provider VARCHAR(64); job_id/article_id NULL; operation VARCHAR(64);
+provider VARCHAR(64); model VARCHAR(128) NULL *(added in schema v2)*;
+job_id/article_id NULL; operation VARCHAR(64);
 tokens_in/out INT UNSIGNED NULL; units/cost_usd DECIMAL(12,6) NULL;
 duration_ms INT UNSIGNED NULL; status VARCHAR(32) DEFAULT 'success'.
-Indexes: `(provider, created_at)`, job.
+Indexes: `idx_usage_provider_created (provider, created_at)`,
+`idx_usage_model_created (model, created_at)` *(added in schema v2)*,
+`idx_usage_job (job_id)`.
+Stage 2 `connection_test` rows omit `tokens_in`, `tokens_out`, `cost_usd`,
+`job_id`, and `article_id` so MySQL stores `NULL` rather than fabricated zero metrics.
 
 ### adab_logs
 level VARCHAR(16) (debug|info|warning|error); context VARCHAR(64);

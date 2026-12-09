@@ -2,36 +2,48 @@
 
 ## Capabilities
 
-| Capability | Granted to (Stage 1) | Intended surface |
+| Capability | Granted to (Stages 1 & 2) | Intended surface |
 |---|---|---|
-| `manage_adab_settings` | administrator | Dashboard menu + diagnostics action |
+| `manage_adab_settings` | administrator | Dashboard, Providers screen, diagnostics, and provider save/test/clear actions |
 | `manage_adab_content` | administrator | Future content workflows |
 | `manage_adab_queue` | administrator | Future queue administration |
 | `view_adab_logs` | administrator | Future log viewer |
 
 Authorization always uses `current_user_can()` with these capabilities —
 never role names — so site owners may compose roles freely. Granting is
-Stage-1-scoped to administrators only (no editor/author grants), keeping
+scoped to administrators only (no editor/author grants), keeping
 the initial attack surface minimal.
 
-## Request protection
+## Request & transport protection
 
 - Every runtime PHP file exits immediately when `ABSPATH` is undefined
   (direct-access blocked; verified per-file in tests).
-- The only state-changing endpoint (dashboard diagnostics) requires
-  `manage_adab_settings` AND a valid nonce (`check_admin_referer`).
+- Every state-changing endpoint (`adab_run_diagnostics`, `adab_save_providers`,
+  `adab_test_provider`, `adab_clear_provider_key`) requires
+  `manage_adab_settings` AND a dedicated per-action nonce (`check_admin_referer`).
   Failures return a generic 403 without internal detail.
-- All input is sanitized (`sanitize_key`, `wp_unslash` + caps/nonces) and
-  all output escaped (`esc_html`/`esc_url`).
+- All input is sanitized (`sanitize_key`, `sanitize_text_field`, `wp_unslash`,
+  bounds clamping) and all output escaped (`esc_html`/`esc_attr`/`esc_url`).
+- Stored API keys are never rendered into HTML, JavaScript, URLs, logs, or
+  one-shot transient notices. Password inputs always render empty (`value=""`);
+  leaving a key field blank preserves the existing ciphertext.
+- Server-side `sodium_memzero()` is applied best-effort to local plaintext key
+  variables right after encryption or outbound requests (note: PHP cannot
+  guarantee erasure of every copy created earlier by SAPI/string internals).
+- Outbound provider checks use `wp_safe_remote_get()` with `redirection => 0`,
+  `sslverify => true`, and a `5..30s` timeout (`0` retries). API keys are sent
+  strictly in HTTP headers (`x-goog-api-key` for Gemini, `Authorization: Bearer`
+  for OpenAI), never in URL query strings or paths.
+- Upstream error bodies and request headers are never forwarded into admin
+  notices, exceptions, `adab_usage_logs`, or `adab_logs`.
 - The Logger redacts context keys matching
   `pass|secret|token|api[_-]?key|private[_-]?key|credential|auth|signature|master[_-]?key`
   (recursively) before persistence; API keys, ciphertext, and master keys
-  must never be passed to it. Migration failures log only an error code.
+  must never be passed to it.
 
 ## Secret Manager
 
-Encryption primitive for Stage 2 provider keys. Stage 1 ships no provider
-UI and stores no secrets; `adab_provider_configs` columns are ready.
+Encryption primitive for provider API keys (`adab_provider_configs`).
 
 **Algorithm priority** (detected at runtime):
 1. Sodium XChaCha20-Poly1305-IETF — 24-byte random nonce, AEAD tag embedded.

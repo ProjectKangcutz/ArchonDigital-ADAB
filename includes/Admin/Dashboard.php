@@ -11,6 +11,8 @@ namespace ArchonDigital\AutoBlog\Admin;
 use ArchonDigital\AutoBlog\Database\Database;
 use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Features\FeatureManager;
+use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
+use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
 use ArchonDigital\AutoBlog\Security\Capabilities;
 use ArchonDigital\AutoBlog\Security\SecretManager;
 
@@ -26,12 +28,22 @@ final class Dashboard {
 			return;
 		}
 
-		$existing   = Database::existing_tables();
-		$missing    = array_diff( Database::TABLES, $existing );
-		$schema_ok  = ! MigrationManager::needs_migration();
-		$secrets    = SecretManager::from_config();
-		$features   = new FeatureManager();
-		$edition    = $features->edition();
+		$existing         = Database::existing_tables();
+		$missing          = array_diff( Database::TABLES, $existing );
+		$schema_ok        = ! MigrationManager::needs_migration();
+		$secrets          = SecretManager::from_config();
+		$features         = new FeatureManager();
+		$edition          = $features->edition();
+		$provider_reg     = new ProviderRegistry();
+		$provider_repo    = new ProviderConfigRepository( $provider_reg );
+		$provider_configs = $provider_repo->get_all();
+		$active_provider  = $provider_repo->get_active_provider();
+		$configured_count = 0;
+		foreach ( $provider_configs as $cfg ) {
+			if ( ! empty( $cfg['has_key'] ) ) {
+				$configured_count++;
+			}
+		}
 
 		?>
 		<div class="wrap adab-wrap">
@@ -120,9 +132,45 @@ final class Dashboard {
 
 				<section class="adab-card">
 					<h2><?php echo esc_html__( 'Providers', 'archondigital-autoblog' ); ?></h2>
+					<?php if ( $active_provider !== null && isset( $provider_configs[ $active_provider ] ) ) : ?>
+						<?php
+						$active_adapter = $provider_reg->get( $active_provider );
+						$active_cfg     = $provider_configs[ $active_provider ];
+						?>
+						<p>
+							<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Active', 'archondigital-autoblog' ); ?></span>
+							<?php echo esc_html( $active_adapter ? $active_adapter->label() : $active_provider ); ?>
+							· <code><?php echo esc_html( (string) $active_cfg['model'] ); ?></code>
+						</p>
+						<p>
+							<?php
+							printf(
+								/* translators: %d: number of configured providers */
+								esc_html__( 'Encrypted API keys stored: %d of 2.', 'archondigital-autoblog' ),
+								(int) $configured_count
+							);
+							?>
+						</p>
+					<?php else : ?>
+						<p>
+							<span class="adab-badge adab-badge--edition"><?php echo esc_html__( 'Not configured', 'archondigital-autoblog' ); ?></span>
+							<?php
+							if ( $configured_count > 0 ) {
+								printf(
+									/* translators: %d: number of configured providers */
+									esc_html__( 'No active provider selected (%d encrypted key stored).', 'archondigital-autoblog' ),
+									(int) $configured_count
+								);
+							} else {
+								echo esc_html__( 'Configure Gemini or OpenAI BYOK keys in the Providers screen.', 'archondigital-autoblog' );
+							}
+							?>
+						</p>
+					<?php endif; ?>
 					<p>
-						<span class="adab-badge adab-badge--edition"><?php echo esc_html__( 'Not configured', 'archondigital-autoblog' ); ?></span>
-						<?php echo esc_html__( 'Provider configuration arrives in Stage 2. No API keys are stored in this stage.', 'archondigital-autoblog' ); ?>
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::PROVIDERS_SLUG ) ); ?>" class="button button-secondary">
+							<?php echo esc_html__( 'Manage Providers', 'archondigital-autoblog' ); ?>
+						</a>
 					</p>
 				</section>
 			</div>

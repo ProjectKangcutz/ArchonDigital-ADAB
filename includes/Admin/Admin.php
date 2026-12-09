@@ -12,20 +12,33 @@ namespace ArchonDigital\AutoBlog\Admin;
 use ArchonDigital\AutoBlog\Database\Database;
 use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Logging\Logger;
+use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
+use ArchonDigital\AutoBlog\Providers\ProviderException;
+use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
 use ArchonDigital\AutoBlog\Security\Capabilities;
+use ArchonDigital\AutoBlog\Security\SecretDecryptionException;
 use ArchonDigital\AutoBlog\Security\SecretManager;
+use ArchonDigital\AutoBlog\Security\SecretUnavailableException;
+use ArchonDigital\AutoBlog\Usage\UsageLogger;
 
 defined( 'ABSPATH' ) || exit;
 
 final class Admin {
 
-	public const MENU_SLUG = 'archondigital-autoblog';
-	public const NONCE_ACTION = 'adab_diagnostics';
+	public const MENU_SLUG             = 'archondigital-autoblog';
+	public const PROVIDERS_SLUG        = 'archondigital-autoblog-providers';
+	public const NONCE_ACTION          = 'adab_diagnostics';
+	public const PROVIDERS_SAVE_NONCE  = 'adab_save_providers';
+	public const PROVIDERS_TEST_NONCE  = 'adab_test_provider';
+	public const PROVIDERS_CLEAR_NONCE = 'adab_clear_provider_key';
 
 	public static function register(): void {
 		add_action( 'admin_menu', array( self::class, 'register_menu' ) );
 		add_action( 'admin_enqueue_scripts', array( self::class, 'enqueue_assets' ) );
 		add_action( 'admin_post_adab_run_diagnostics', array( self::class, 'handle_diagnostics' ) );
+		add_action( 'admin_post_adab_save_providers', array( self::class, 'handle_save_providers' ) );
+		add_action( 'admin_post_adab_test_provider', array( self::class, 'handle_test_provider' ) );
+		add_action( 'admin_post_adab_clear_provider_key', array( self::class, 'handle_clear_provider_key' ) );
 		add_action( 'admin_notices', array( self::class, 'show_diagnostics_notice' ) );
 	}
 
@@ -39,15 +52,36 @@ final class Admin {
 			'dashicons-edit-page',
 			58
 		);
+
+		add_submenu_page(
+			self::MENU_SLUG,
+			__( 'Dashboard — ArchonDigital AutoBlog', 'archondigital-autoblog' ),
+			__( 'Dashboard', 'archondigital-autoblog' ),
+			Capabilities::MANAGE_SETTINGS,
+			self::MENU_SLUG,
+			array( Dashboard::class, 'render' )
+		);
+
+		add_submenu_page(
+			self::MENU_SLUG,
+			__( 'AI Providers — ArchonDigital AutoBlog', 'archondigital-autoblog' ),
+			__( 'Providers', 'archondigital-autoblog' ),
+			Capabilities::MANAGE_SETTINGS,
+			self::PROVIDERS_SLUG,
+			array( ProvidersPage::class, 'render' )
+		);
 	}
 
 	/**
-	 * Load assets only on this plugin's own screen.
+	 * Load assets only on this plugin's own screens.
 	 *
 	 * @param string $hook_suffix Current admin page hook suffix.
 	 */
 	public static function enqueue_assets( string $hook_suffix ): void {
-		if ( strpos( $hook_suffix, self::MENU_SLUG ) === false ) {
+		if (
+			strpos( $hook_suffix, self::MENU_SLUG ) === false
+			&& strpos( $hook_suffix, self::PROVIDERS_SLUG ) === false
+		) {
 			return;
 		}
 		wp_enqueue_style(
@@ -71,14 +105,7 @@ final class Admin {
 	 * mandatory; failures die with a generic 403 (no internal detail).
 	 */
 	public static function handle_diagnostics(): void {
-		if ( ! Capabilities::can( Capabilities::MANAGE_SETTINGS ) ) {
-			wp_die(
-				esc_html__( 'You do not have permission to perform this action.', 'archondigital-autoblog' ),
-				esc_html__( 'Forbidden', 'archondigital-autoblog' ),
-				array( 'response' => 403 )
-			);
-		}
-
+		self::require_settings_capability();
 		check_admin_referer( self::NONCE_ACTION );
 
 		$tables_ok   = Database::all_tables_exist();
@@ -112,6 +139,285 @@ final class Admin {
 	}
 
 	/**
+	 * Persist provider configurations and optional encrypted API keys.
+	 */
+	public static function handle_save_providers(): void {
+		self::require_settings_capability();
+		check_admin_referer( self::PROVIDERS_SAVE_NONCE );
+
+		$registry = new ProviderRegistry();
+		$repo     = new ProviderConfigRepository( $registry );
+
+		$raw_active = isset( $_POST['active_provider'] )
+			? sanitize_key( wp_unslash( $_POST['active_provider'] ) )
+			: 'none';
+		$active_target = ( $raw_active !== '' && $raw_active !== 'none' ) ? $raw_active : null;
+
+		$raw_providers = isset( $_POST['providers'] ) && is_array( $_POST['providers'] )
+			? wp_unslash( $_POST['providers'] ) // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+			: array();
+
+		$configs = array();
+		foreach ( $registry->all() as $id => $adapter ) {
+			$entry = isset( $raw_providers[ $id ] ) && is_array( $raw_providers[ $id ] )
+				? $raw_providers[ $id ]
+				: array();
+
+			$preset = isset( $entry['model_preset'] ) ? sanitize_text_field( (string) $entry['model_preset'] ) : '';
+			$custom = isset( $entry['model_custom'] ) ? sanitize_text_field( (string) $entry['model_custom'] ) : '';
+			$direct = isset( $entry['model'] ) ? sanitize_text_field( (string) $entry['model'] ) : '';
+
+			if ( $preset === '__custom__' ) {
+				$model = $custom;
+			} elseif ( $preset !== '' ) {
+				$model = $preset;
+			} elseif ( $direct !== '' ) {
+				$model = $direct;
+			} else {
+				$model = $custom !== '' ? $custom : $adapter->default_model();
+			}
+
+			$timeout = isset( $entry['timeout_seconds'] )
+				? (int) $entry['timeout_seconds']
+				: ProviderConfigRepository::DEFAULT_TIMEOUT_SECONDS;
+
+			$api_key = isset( $entry['api_key'] ) && is_string( $entry['api_key'] )
+				? trim( $entry['api_key'] )
+				: '';
+
+			$configs[ $id ] = array(
+				'model'           => $model,
+				'timeout_seconds' => $timeout,
+				'api_key'         => $api_key,
+			);
+		}
+
+		try {
+			$repo->save_all( $active_target, $configs );
+			Logger::info(
+				'providers',
+				'Provider settings saved.',
+				array( 'active_provider' => $active_target ?? 'none' )
+			);
+			self::store_providers_notice(
+				'success',
+				__( 'Provider settings saved.', 'archondigital-autoblog' )
+			);
+		} catch ( SecretUnavailableException $e ) {
+			Logger::warning( 'providers', 'Provider save blocked: master key unavailable.' );
+			self::store_providers_notice(
+				'error',
+				__( 'Cannot save API key: master key encryption is unavailable. Configure ADAB_MASTER_KEY first.', 'archondigital-autoblog' )
+			);
+		} catch ( ProviderException $e ) {
+			Logger::warning(
+				'providers',
+				'Provider save validation failed.',
+				array( 'error_code' => $e->error_code() )
+			);
+			self::store_providers_notice( 'error', $e->getMessage() );
+		} catch ( \Throwable $e ) {
+			Logger::error( 'providers', 'Unexpected failure saving provider settings.' );
+			self::store_providers_notice(
+				'error',
+				__( 'Failed to save provider settings.', 'archondigital-autoblog' )
+			);
+		} finally {
+			foreach ( $configs as $id => $entry ) {
+				if ( isset( $configs[ $id ]['api_key'] ) && is_string( $configs[ $id ]['api_key'] ) && $configs[ $id ]['api_key'] !== '' && function_exists( 'sodium_memzero' ) ) {
+					sodium_memzero( $configs[ $id ]['api_key'] );
+				}
+			}
+		}
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+		exit;
+	}
+
+	/**
+	 * Execute a bounded server-side connection test for a configured provider.
+	 */
+	public static function handle_test_provider(): void {
+		self::require_settings_capability();
+		check_admin_referer( self::PROVIDERS_TEST_NONCE );
+
+		$provider_id = isset( $_POST['provider'] )
+			? sanitize_key( wp_unslash( $_POST['provider'] ) )
+			: '';
+
+		$registry = new ProviderRegistry();
+		$adapter  = $registry->get( $provider_id );
+		if ( $adapter === null ) {
+			self::store_providers_notice(
+				'error',
+				__( 'Unsupported provider selected for connection test.', 'archondigital-autoblog' )
+			);
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+			exit;
+		}
+
+		$repo      = new ProviderConfigRepository( $registry );
+		$config    = $repo->get( $provider_id );
+		$model     = isset( $config['model'] ) ? (string) $config['model'] : $adapter->default_model();
+		$timeout   = ProviderConfigRepository::connection_test_timeout(
+			isset( $config['timeout_seconds'] ) ? (int) $config['timeout_seconds'] : ProviderConfigRepository::DEFAULT_TIMEOUT_SECONDS
+		);
+		$plain_key = null;
+
+		try {
+			$plain_key = $repo->decrypt_key( $provider_id );
+		} catch ( SecretUnavailableException $e ) {
+			Logger::warning( 'providers', 'Provider test aborted: master key unavailable.', array( 'provider' => $provider_id ) );
+			self::store_providers_notice(
+				'error',
+				__( 'Cannot decrypt stored API key: master key encryption is unavailable.', 'archondigital-autoblog' )
+			);
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+			exit;
+		} catch ( SecretDecryptionException $e ) {
+			Logger::error( 'providers', 'Provider test aborted: stored key decryption failed.', array( 'provider' => $provider_id ) );
+			self::store_providers_notice(
+				'error',
+				__( 'Stored API key could not be decrypted. Clear the stored key and save a new one.', 'archondigital-autoblog' )
+			);
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+			exit;
+		}
+
+		if ( ! is_string( $plain_key ) || $plain_key === '' ) {
+			self::store_providers_notice(
+				'warning',
+				__( 'No encrypted API key is stored for this provider yet. Save an API key before testing.', 'archondigital-autoblog' )
+			);
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+			exit;
+		}
+
+		try {
+			$result = $adapter->test_connection( $plain_key, $model, $timeout );
+		} finally {
+			if ( function_exists( 'sodium_memzero' ) ) {
+				sodium_memzero( $plain_key );
+			}
+		}
+
+		$status = $result->ok
+			? 'success'
+			: ( $result->error_code !== '' ? $result->error_code : 'error' );
+
+		UsageLogger::record(
+			array(
+				'provider'    => $result->provider,
+				'model'       => $result->model,
+				'operation'   => 'connection_test',
+				'duration_ms' => $result->duration_ms,
+				'status'      => $status,
+				'tokens_in'   => null,
+				'tokens_out'  => null,
+				'cost_usd'    => null,
+				'job_id'      => null,
+				'article_id'  => null,
+			)
+		);
+
+		Logger::info(
+			'providers',
+			'Provider connection test executed.',
+			array(
+				'provider'    => $result->provider,
+				'model'       => $result->model,
+				'ok'          => $result->ok,
+				'http_status' => $result->http_status,
+				'duration_ms' => $result->duration_ms,
+				'error_code'  => $result->error_code,
+			)
+		);
+
+		self::store_providers_notice(
+			$result->ok ? 'success' : 'error',
+			sprintf( '%s (%d ms)', $result->message, $result->duration_ms )
+		);
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+		exit;
+	}
+
+	/**
+	 * Explicitly clear a stored encrypted provider API key.
+	 */
+	public static function handle_clear_provider_key(): void {
+		self::require_settings_capability();
+		check_admin_referer( self::PROVIDERS_CLEAR_NONCE );
+
+		$provider_id = isset( $_POST['provider'] )
+			? sanitize_key( wp_unslash( $_POST['provider'] ) )
+			: '';
+
+		$registry = new ProviderRegistry();
+		if ( ! $registry->has( $provider_id ) ) {
+			self::store_providers_notice(
+				'error',
+				__( 'Unsupported provider selected.', 'archondigital-autoblog' )
+			);
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+			exit;
+		}
+
+		$repo = new ProviderConfigRepository( $registry );
+		$ok   = $repo->clear_key( $provider_id );
+
+		Logger::info(
+			'providers',
+			'Stored provider API key cleared.',
+			array(
+				'provider' => $provider_id,
+				'cleared'  => $ok,
+			)
+		);
+
+		self::store_providers_notice(
+			$ok ? 'success' : 'error',
+			$ok
+				? __( 'Stored API key cleared and provider deactivated.', 'archondigital-autoblog' )
+				: __( 'Unable to clear stored API key.', 'archondigital-autoblog' )
+		);
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+		exit;
+	}
+
+	/**
+	 * Per-user one-shot transient key for Providers page feedback.
+	 */
+	public static function providers_notice_key(): string {
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		return 'adab_prov_notice_' . $user_id;
+	}
+
+	private static function store_providers_notice( string $type, string $message ): void {
+		if ( function_exists( 'set_transient' ) ) {
+			set_transient(
+				self::providers_notice_key(),
+				array(
+					'type'    => $type,
+					'message' => $message,
+				),
+				60
+			);
+		}
+	}
+
+	private static function require_settings_capability(): void {
+		if ( ! Capabilities::can( Capabilities::MANAGE_SETTINGS ) ) {
+			wp_die(
+				esc_html__( 'You do not have permission to perform this action.', 'archondigital-autoblog' ),
+				esc_html__( 'Forbidden', 'archondigital-autoblog' ),
+				array( 'response' => 403 )
+			);
+		}
+	}
+
+	/**
 	 * Whether the current admin request is rendering this plugin's screen.
 	 */
 	public static function is_plugin_screen(): bool {
@@ -119,12 +425,14 @@ final class Admin {
 			$screen = get_current_screen();
 			if ( is_object( $screen ) && isset( $screen->id ) ) {
 				return $screen->id === 'toplevel_page_' . self::MENU_SLUG
-					|| strpos( (string) $screen->id, self::MENU_SLUG ) !== false;
+					|| strpos( (string) $screen->id, self::MENU_SLUG ) !== false
+					|| strpos( (string) $screen->id, self::PROVIDERS_SLUG ) !== false;
 			}
 		}
 
 		if ( isset( $_GET['page'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			return sanitize_key( wp_unslash( $_GET['page'] ) ) === self::MENU_SLUG; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$page = sanitize_key( wp_unslash( $_GET['page'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			return $page === self::MENU_SLUG || $page === self::PROVIDERS_SLUG;
 		}
 
 		return false;

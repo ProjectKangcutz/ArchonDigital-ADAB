@@ -75,7 +75,14 @@ final class TestRunner {
 }
 
 function run_probe( string $probe ): void {
-	if ( $probe === 'cap-denied' ) {
+	$cap_denied_probes = array(
+		'cap-denied'                  => array( Admin::class, 'handle_diagnostics' ),
+		'providers-save-cap-denied'   => array( Admin::class, 'handle_save_providers' ),
+		'providers-test-cap-denied'   => array( Admin::class, 'handle_test_provider' ),
+		'providers-clear-cap-denied'  => array( Admin::class, 'handle_clear_provider_key' ),
+	);
+
+	if ( isset( $cap_denied_probes[ $probe ] ) ) {
 		wp_set_current_user( 0 );
 		add_filter(
 			'wp_die_handler',
@@ -89,7 +96,7 @@ function run_probe( string $probe ): void {
 				};
 			}
 		);
-		Admin::handle_diagnostics();
+		call_user_func( $cap_denied_probes[ $probe ] );
 		echo "HANDLER_RETURNED_WITHOUT_DYING\n";
 		return;
 	}
@@ -121,10 +128,25 @@ function run_probe( string $probe ): void {
 		return;
 	}
 
+	$nonce_invalid_probes = array(
+		'providers-save-nonce-invalid'  => array( 'adab_save_providers', array( Admin::class, 'handle_save_providers' ) ),
+		'providers-test-nonce-invalid'  => array( 'adab_test_provider', array( Admin::class, 'handle_test_provider' ) ),
+		'providers-clear-nonce-invalid' => array( 'adab_clear_provider_key', array( Admin::class, 'handle_clear_provider_key' ) ),
+	);
+
+	if ( isset( $nonce_invalid_probes[ $probe ] ) ) {
+		list( $action, $callable ) = $nonce_invalid_probes[ $probe ];
+		$_POST    = array( 'action' => $action );
+		$_REQUEST = $_POST;
+		call_user_func( $callable ); // Expected to wp_die() inside.
+		echo "HANDLER_RETURNED_WITHOUT_DYING\n";
+		return;
+	}
+
 	echo "UNKNOWN_PROBE\n";
 }
 
-echo "ArchonDigital AutoBlog — Tahap 1 test suite\n";
+echo "ArchonDigital AutoBlog — Stage 1 & 2 test suite\n";
 echo 'PHP ' . PHP_VERSION . ' | WordPress ' . get_bloginfo( 'version' ) . "\n";
 
 $runner = new TestRunner();
