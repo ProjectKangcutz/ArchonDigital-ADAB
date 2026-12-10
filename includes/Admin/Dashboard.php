@@ -39,6 +39,10 @@ final class Dashboard {
 		$provider_repo    = new ProviderConfigRepository( $provider_reg );
 		$provider_configs = $provider_repo->get_all();
 		$active_provider  = $provider_repo->get_active_provider();
+		$active_cfg       = ( $active_provider !== null && isset( $provider_configs[ $active_provider ] ) )
+			? $provider_configs[ $active_provider ]
+			: null;
+		$active_ready     = is_array( $active_cfg ) && ! empty( $active_cfg['has_key'] );
 		$configured_count = 0;
 		foreach ( $provider_configs as $cfg ) {
 			if ( ! empty( $cfg['has_key'] ) ) {
@@ -133,14 +137,13 @@ final class Dashboard {
 
 				<section class="adab-card">
 					<h2><?php echo esc_html__( 'Providers', 'archondigital-autoblog' ); ?></h2>
-					<?php if ( $active_provider !== null && isset( $provider_configs[ $active_provider ] ) ) : ?>
+					<?php if ( $active_ready ) : ?>
 						<?php
-						$active_adapter = $provider_reg->get( $active_provider );
-						$active_cfg     = $provider_configs[ $active_provider ];
+						$active_adapter = $provider_reg->get( (string) $active_provider );
 						?>
 						<p>
 							<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Active', 'archondigital-autoblog' ); ?></span>
-							<?php echo esc_html( $active_adapter ? $active_adapter->label() : $active_provider ); ?>
+							<?php echo esc_html( $active_adapter ? $active_adapter->label() : (string) $active_provider ); ?>
 							· <code><?php echo esc_html( (string) $active_cfg['model'] ); ?></code>
 						</p>
 						<p>
@@ -156,7 +159,14 @@ final class Dashboard {
 						<p>
 							<span class="adab-badge adab-badge--edition"><?php echo esc_html__( 'Not configured', 'archondigital-autoblog' ); ?></span>
 							<?php
-							if ( $configured_count > 0 ) {
+							if ( $active_provider !== null && is_array( $active_cfg ) ) {
+								$active_adapter = $provider_reg->get( $active_provider );
+								printf(
+									/* translators: %s: active provider display name */
+									esc_html__( 'Active provider (%s) has no API key stored yet.', 'archondigital-autoblog' ),
+									esc_html( $active_adapter ? $active_adapter->label() : $active_provider )
+								);
+							} elseif ( $configured_count > 0 ) {
 								printf(
 									/* translators: %d: number of configured providers */
 									esc_html__( 'No active provider selected (%d encrypted key stored).', 'archondigital-autoblog' ),

@@ -9,6 +9,9 @@
 
 use ArchonDigital\AutoBlog\Admin\Admin;
 use ArchonDigital\AutoBlog\Admin\Dashboard;
+use ArchonDigital\AutoBlog\Database\Database;
+use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
+use ArchonDigital\AutoBlog\Security\SecretManager;
 
 $runner->suite( '08 Admin dashboard & nonce (FND-010..012)' );
 
@@ -41,21 +44,81 @@ $runner->assert( strpos( $denied_html, 'do not have permission' ) !== false, 'da
 $runner->assert( strpos( $denied_html, 'Plugin Foundation' ) === false, 'denied output leaks no dashboard content' );
 
 // Authorized administrator sees the dashboard (FND-010 content).
+// Isolate provider_configs so local site configuration never masks unconfigured vs active states,
+// and restore existing rows in finally (matching Suites 11 and 12).
 $admins = get_users( array( 'role' => 'administrator', 'number' => 1 ) );
 if ( $admins ) {
-	wp_set_current_user( $admins[0]->ID );
-	ob_start();
-	Dashboard::render();
-	$html = ob_get_clean();
-	$runner->assert( strpos( $html, 'ArchonDigital AutoBlog' ) !== false, 'dashboard shows plugin name' );
-	$runner->assert( strpos( $html, '10 of 10 present' ) !== false, 'dashboard shows 10 of 10 tables' );
-	$runner->assert( strpos( $html, 'Not configured' ) !== false, 'dashboard states providers not configured (Stage 2)' );
-	$runner->assert(
-		strpos( $html, 'Single-article WordPress draft generation is available' ) !== false
-			&& strpos( $html, 'Bulk generation, web research, automated publishing, and scheduling remain deferred' ) !== false,
-		'dashboard reflects Stage 3 single-draft generation and deferred Stage 4 features'
+	global $wpdb;
+	$cfg_table     = Database::table_name( 'provider_configs' );
+	$existing_cfgs = $wpdb->get_results(
+		$wpdb->prepare( "SELECT * FROM {$cfg_table} WHERE name = %s", ProviderConfigRepository::DEFAULT_NAME ), // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		ARRAY_A
 	);
-	$runner->assert( strpos( $html, Admin::NONCE_ACTION ) !== false || strpos( $html, '_wpnonce' ) !== false, 'diagnostics form carries a nonce field' );
+
+	wp_set_current_user( $admins[0]->ID );
+	try {
+		$wpdb->query(
+			$wpdb->prepare( "DELETE FROM {$cfg_table} WHERE name = %s", ProviderConfigRepository::DEFAULT_NAME ) // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		);
+
+		ob_start();
+		Dashboard::render();
+		$html = ob_get_clean();
+		$runner->assert( strpos( $html, 'ArchonDigital AutoBlog' ) !== false, 'dashboard shows plugin name' );
+		$runner->assert( strpos( $html, '10 of 10 present' ) !== false, 'dashboard shows 10 of 10 tables' );
+		$runner->assert( strpos( $html, 'Not configured' ) !== false, 'dashboard states providers not configured (Stage 2)' );
+		$runner->assert(
+			strpos( $html, 'Single-article WordPress draft generation is available' ) !== false
+				&& strpos( $html, 'Bulk generation, web research, automated publishing, and scheduling remain deferred' ) !== false,
+			'dashboard reflects Stage 3 single-draft generation and deferred Stage 4 features'
+		);
+		$runner->assert( strpos( $html, Admin::NONCE_ACTION ) !== false || strpos( $html, '_wpnonce' ) !== false, 'diagnostics form carries a nonce field' );
+
+		// Regression: active provider selected without an encrypted API key still reports Not configured.
+		$prov_repo = new ProviderConfigRepository();
+		$prov_repo->set_active_provider( 'gemini' );
+		ob_start();
+		Dashboard::render();
+		$html_no_key = ob_get_clean();
+		$runner->assert( strpos( $html_no_key, 'Not configured' ) !== false, 'dashboard keeps Not configured when active provider has no API key' );
+		$runner->assert( strpos( $html_no_key, 'has no API key stored yet' ) !== false, 'dashboard explains missing API key for active provider' );
+
+		// Regression: configured active provider shows Active status alongside Stage 3 banner.
+		$test_secrets = new SecretManager( base64_encode( random_bytes( 32 ) ) );
+		$prov_repo->save_all(
+			'gemini',
+			array(
+				'gemini' => array(
+					'model'   => 'gemini-3.8-flash',
+					'api_key' => 'AIzaTestDashboard_' . bin2hex( random_bytes( 4 ) ),
+				),
+			),
+			$test_secrets
+		);
+		ob_start();
+		Dashboard::render();
+		$html_active = ob_get_clean();
+		$runner->assert(
+			strpos( $html_active, '>Active<' ) !== false
+				&& strpos( $html_active, 'Gemini' ) !== false
+				&& strpos( $html_active, 'gemini-3.8-flash' ) !== false,
+			'dashboard shows Active provider and model once API key is configured'
+		);
+		$runner->assert(
+			strpos( $html_active, 'Single-article WordPress draft generation is available' ) !== false,
+			'dashboard keeps Stage 3 single-draft banner when provider is active'
+		);
+	} finally {
+		$wpdb->query(
+			$wpdb->prepare( "DELETE FROM {$cfg_table} WHERE name = %s", ProviderConfigRepository::DEFAULT_NAME ) // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		);
+		if ( is_array( $existing_cfgs ) ) {
+			foreach ( $existing_cfgs as $row ) {
+				unset( $row['id'] );
+				$wpdb->insert( $cfg_table, $row ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			}
+		}
+	}
 
 	// FND-012 (unit level): bad nonce fails verification, good nonce passes.
 	$runner->assert( wp_verify_nonce( 'invalid-nonce-value', Admin::NONCE_ACTION ) === false, 'invalid nonce rejected by wp_verify_nonce()' );
