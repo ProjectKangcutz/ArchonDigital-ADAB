@@ -11,6 +11,7 @@ namespace ArchonDigital\AutoBlog\Admin;
 
 use ArchonDigital\AutoBlog\Database\Database;
 use ArchonDigital\AutoBlog\Database\MigrationManager;
+use ArchonDigital\AutoBlog\Generation\ArticleRepository;
 use ArchonDigital\AutoBlog\Generation\GenerationRequest;
 use ArchonDigital\AutoBlog\Generation\GenerationService;
 use ArchonDigital\AutoBlog\Logging\Logger;
@@ -44,6 +45,7 @@ final class Admin {
 		add_action( 'admin_post_adab_test_provider', array( self::class, 'handle_test_provider' ) );
 		add_action( 'admin_post_adab_clear_provider_key', array( self::class, 'handle_clear_provider_key' ) );
 		add_action( 'admin_post_adab_generate_article', array( self::class, 'handle_generate_article' ) );
+		add_action( 'add_meta_boxes_post', array( self::class, 'register_draft_meta_box' ) );
 		add_action( 'admin_notices', array( self::class, 'show_diagnostics_notice' ) );
 	}
 
@@ -422,8 +424,17 @@ final class Admin {
 		$result  = ( new GenerationService() )->generate_and_save_draft( $request, $user_id );
 
 		$message = $result['message'];
-		if ( $result['ok'] && ! $result['deduplicated'] && $result['duration_ms'] > 0 ) {
-			$message = sprintf( '%s (%d ms)', $result['message'], $result['duration_ms'] );
+		if ( $result['ok'] ) {
+			if ( ! empty( $result['keyword'] ) ) {
+				$message .= ' ' . sprintf(
+					/* translators: %s: primary focus keyword */
+					__( 'Primary Keyword: %s', 'archondigital-autoblog' ),
+					$result['keyword']
+				);
+			}
+			if ( ! $result['deduplicated'] && $result['duration_ms'] > 0 ) {
+				$message = sprintf( '%s (%d ms)', $message, $result['duration_ms'] );
+			}
 		}
 
 		self::store_generate_notice( $result['ok'] ? 'success' : 'error', $message );
@@ -435,6 +446,47 @@ final class Admin {
 
 		wp_safe_redirect( add_query_arg( $redirect_args, admin_url( 'admin.php' ) ) );
 		exit;
+	}
+
+	/**
+	 * Display stored Primary Keyword in WordPress Edit Draft screen.
+	 *
+	 * @param \WP_Post|mixed $post Current post object.
+	 */
+	public static function register_draft_meta_box( $post ): void {
+		if ( ! Capabilities::can( Capabilities::MANAGE_CONTENT ) || ! is_object( $post ) || empty( $post->ID ) ) {
+			return;
+		}
+		if ( ArticleRepository::get_primary_keyword( (int) $post->ID ) === '' ) {
+			return;
+		}
+		if ( function_exists( 'add_meta_box' ) ) {
+			add_meta_box(
+				'adab-generation-metadata',
+				__( 'ArchonDigital AutoBlog', 'archondigital-autoblog' ),
+				array( self::class, 'render_draft_meta_box' ),
+				'post',
+				'side',
+				'default'
+			);
+		}
+	}
+
+	/**
+	 * Render read-only Primary Keyword metadata box on Edit Draft.
+	 *
+	 * @param \WP_Post|mixed $post Current post object.
+	 */
+	public static function render_draft_meta_box( $post ): void {
+		if ( ! Capabilities::can( Capabilities::MANAGE_CONTENT ) || ! is_object( $post ) || empty( $post->ID ) ) {
+			return;
+		}
+		$keyword = ArticleRepository::get_primary_keyword( (int) $post->ID );
+		if ( $keyword === '' ) {
+			return;
+		}
+		echo '<p><strong>' . esc_html__( 'Primary Keyword:', 'archondigital-autoblog' ) . '</strong><br />'
+			. '<code>' . esc_html( $keyword ) . '</code></p>';
 	}
 
 	/**

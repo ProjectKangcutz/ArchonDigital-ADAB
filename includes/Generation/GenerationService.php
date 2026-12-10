@@ -86,6 +86,7 @@ final class GenerationService {
 	 *   deduplicated:bool,
 	 *   article_id:?int,
 	 *   post_id:?int,
+	 *   keyword:string,
 	 *   provider:string,
 	 *   model:string,
 	 *   tokens_in:?int,
@@ -114,11 +115,14 @@ final class GenerationService {
 			// 1. Check persisted record by idempotency key before touching provider.
 			$existing = $this->articles->find_by_idempotency_key( $request->idempotency_key );
 			if ( $existing !== null ) {
+				$existing_pid = isset( $existing['public_post_id'] ) ? (int) $existing['public_post_id'] : null;
+				$existing_kw  = $existing_pid !== null ? ArticleRepository::get_primary_keyword( $existing_pid ) : '';
 				return array(
 					'ok'           => true,
 					'deduplicated' => true,
 					'article_id'   => (int) $existing['id'],
-					'post_id'      => isset( $existing['public_post_id'] ) ? (int) $existing['public_post_id'] : null,
+					'post_id'      => $existing_pid,
+					'keyword'      => $existing_kw !== '' ? $existing_kw : $request->keyword,
 					'provider'     => '',
 					'model'        => '',
 					'tokens_in'    => null,
@@ -130,13 +134,16 @@ final class GenerationService {
 			}
 
 			// 2. Check and recover any orphan WordPress Draft matching this token.
-			$recovered = $this->articles->recover_orphan_draft_by_token( $request->idempotency_key, $user_id );
+			$recovered = $this->articles->recover_orphan_draft_by_token( $request->idempotency_key, $user_id, $request->keyword );
 			if ( $recovered !== null ) {
+				$recovered_pid = isset( $recovered['public_post_id'] ) ? (int) $recovered['public_post_id'] : null;
+				$recovered_kw  = $recovered_pid !== null ? ArticleRepository::get_primary_keyword( $recovered_pid ) : '';
 				return array(
 					'ok'           => true,
 					'deduplicated' => true,
 					'article_id'   => (int) $recovered['id'],
-					'post_id'      => isset( $recovered['public_post_id'] ) ? (int) $recovered['public_post_id'] : null,
+					'post_id'      => $recovered_pid,
+					'keyword'      => $recovered_kw !== '' ? $recovered_kw : $request->keyword,
 					'provider'     => '',
 					'model'        => '',
 					'tokens_in'    => null,
@@ -274,7 +281,10 @@ final class GenerationService {
 
 			// 6. Validate and sanitize generated output structure.
 			try {
-				$validated = ArticleValidator::validate( $gen->raw_text );
+				$validated = ArticleValidator::validate(
+					$gen->raw_text,
+					$prompt_payload['available_categories'] ?? null
+				);
 			} catch ( ProviderException $e ) {
 				UsageLogger::record(
 					array(
@@ -312,7 +322,7 @@ final class GenerationService {
 			// 7. Persist WordPress Draft + plugin tables with compensation.
 			try {
 				$saved = $this->articles->save_with_wp_draft(
-					$validated,
+					$validated + array( 'keyword' => $request->keyword ),
 					$request->idempotency_key,
 					$user_id
 				);
@@ -383,11 +393,14 @@ final class GenerationService {
 				'generation',
 				'Article draft generated.',
 				array(
-					'provider'   => $gen->provider,
-					'model'      => $gen->model,
-					'article_id' => $article_id,
-					'post_id'    => $post_id,
-					'word_count' => $validated['word_count'],
+					'provider'    => $gen->provider,
+					'model'       => $gen->model,
+					'article_id'  => $article_id,
+					'post_id'     => $post_id,
+					'word_count'  => $validated['word_count'],
+					'category_id' => $validated['category_id'],
+					'tag_count'   => count( $validated['tags'] ),
+					'has_keyword' => $request->keyword !== '',
 				)
 			);
 
@@ -396,6 +409,7 @@ final class GenerationService {
 				'deduplicated' => false,
 				'article_id'   => $article_id,
 				'post_id'      => $post_id,
+				'keyword'      => $request->keyword,
 				'provider'     => $gen->provider,
 				'model'        => $gen->model,
 				'tokens_in'    => $gen->tokens_in,
@@ -417,6 +431,7 @@ final class GenerationService {
 	 *   deduplicated:bool,
 	 *   article_id:?int,
 	 *   post_id:?int,
+	 *   keyword:string,
 	 *   provider:string,
 	 *   model:string,
 	 *   tokens_in:?int,
@@ -440,6 +455,7 @@ final class GenerationService {
 			'deduplicated' => false,
 			'article_id'   => null,
 			'post_id'      => null,
+			'keyword'      => '',
 			'provider'     => $provider,
 			'model'        => $model,
 			'tokens_in'    => $tokens_in,

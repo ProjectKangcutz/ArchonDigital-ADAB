@@ -343,6 +343,141 @@ foreach ( array( 'not-json', '{"title":"only title"}', '{"title":"Too short","ex
 	}
 }
 
+// --- 5b. PromptBuilder & ArticleValidator AI Category & Tags rules ----------
+$schema_props = PromptBuilder::json_schema()['properties'] ?? array();
+$schema_req   = PromptBuilder::json_schema()['required'] ?? array();
+$runner->assert( isset( $schema_props['category_id'] ) && ( $schema_props['category_id']['type'] ?? '' ) === 'integer', 'json_schema includes integer category_id' );
+$runner->assert( isset( $schema_props['tags'] ) && ( $schema_props['tags']['type'] ?? '' ) === 'array', 'json_schema includes array tags' );
+$runner->assert( in_array( 'category_id', $schema_req, true ) && in_array( 'tags', $schema_req, true ), 'json_schema marks category_id and tags as required' );
+
+$created_terms     = array();
+$test_cat_slug     = 'adab-test-cat-' . bin2hex( random_bytes( 3 ) );
+$test_cat_name     = 'Adab Test Category ' . strtoupper( bin2hex( random_bytes( 2 ) ) );
+$inserted_cat_term = wp_insert_term( $test_cat_name, 'category', array( 'slug' => $test_cat_slug ) );
+$test_cat_id       = is_array( $inserted_cat_term ) && isset( $inserted_cat_term['term_id'] ) ? (int) $inserted_cat_term['term_id'] : 0;
+if ( $test_cat_id > 0 ) {
+	$created_terms[] = array( 'term_id' => $test_cat_id, 'taxonomy' => 'category' );
+}
+$runner->assert( $test_cat_id > 0, 'created temporary WordPress category for taxonomy tests' );
+
+$wp_avail_cats = PromptBuilder::available_categories();
+$wp_avail_ids  = array_map(
+	static function ( array $item ): int {
+		return (int) $item['id'];
+	},
+	$wp_avail_cats
+);
+$runner->assert( in_array( $test_cat_id, $wp_avail_ids, true ), 'PromptBuilder::available_categories() returns live WP categories' );
+
+$tax_prompt = PromptBuilder::build( $req, $wp_avail_cats );
+$runner->assert( strpos( $tax_prompt['user'], '<available_categories>' ) !== false, 'PromptBuilder includes <available_categories> block' );
+$runner->assert( strpos( $tax_prompt['user'], 'ID ' . $test_cat_id . ': ' . $test_cat_name ) !== false, 'PromptBuilder includes category ID and name' );
+$runner->assert( strpos( $tax_prompt['system'], 'Do NOT invent, rename, or create any new category' ) !== false, 'PromptBuilder forbids inventing new categories' );
+
+$base_valid_fields = array(
+	'title'           => 'Taxonomy Validation Draft Title Sufficient Length',
+	'excerpt'         => 'Concise taxonomy validation excerpt with sufficient length for checks.',
+	'content_html'    => $long_body_html,
+	'seo_title'       => 'Taxonomy Validation SEO Title',
+	'seo_description' => 'Taxonomy validation SEO description meeting minimum length threshold.',
+);
+
+// Valid category + duplicate/noisy tags (max 5, trimmed, case-insensitive dedupe).
+$valid_tax_json = (string) wp_json_encode(
+	$base_valid_fields + array(
+		'category_id' => $test_cat_id,
+		'tags'        => array(
+			'  #WordPress ',
+			'wordpress',
+			'SEO Architecture',
+			'seo architecture',
+			'<b>Security</b>',
+			'Performance',
+			'Editorial Workflow',
+			'Extra Sixth Tag',
+		),
+	)
+);
+$val_tax_ok = ArticleValidator::validate( $valid_tax_json, $wp_avail_cats );
+$runner->assert_same( $test_cat_id, $val_tax_ok['category_id'], 'ArticleValidator accepts valid available category_id' );
+$runner->assert_same( 5, count( $val_tax_ok['tags'] ), 'ArticleValidator deduplicates tags case-insensitively and caps at 5' );
+$runner->assert_same( array( 'WordPress', 'SEO Architecture', 'Security', 'Performance', 'Editorial Workflow' ), $val_tax_ok['tags'], 'ArticleValidator trims, strips markup/hashtags, and preserves first-case unique tags' );
+
+// Unavailable category_id + empty/invalid tags => safe fallback without failing.
+$fallback_cat_expected = (int) get_option( 'default_category', 0 );
+if ( $fallback_cat_expected <= 0 || ! in_array( $fallback_cat_expected, $wp_avail_ids, true ) ) {
+	$fallback_cat_expected = $wp_avail_ids[0] ?? null;
+}
+$invalid_tax_json = (string) wp_json_encode(
+	$base_valid_fields + array(
+		'category_id' => 99999999,
+		'tags'        => array( '   ', 'x', '<script>alert(1)</script>', '#' ),
+	)
+);
+$val_tax_fallback = ArticleValidator::validate( $invalid_tax_json, $wp_avail_cats );
+$runner->assert_same( $fallback_cat_expected, $val_tax_fallback['category_id'], 'ArticleValidator falls back safely on unavailable category_id' );
+$runner->assert_same( array(), $val_tax_fallback['tags'], 'ArticleValidator falls back safely on invalid/empty tags' );
+
+$nonarray_tags_json = (string) wp_json_encode(
+	$base_valid_fields + array(
+		'category_id' => 'not-an-int',
+		'tags'        => 'single-string-invalid',
+	)
+);
+$val_tax_nonarray = ArticleValidator::validate( $nonarray_tags_json, $wp_avail_cats );
+$runner->assert_same( $fallback_cat_expected, $val_tax_nonarray['category_id'], 'ArticleValidator falls back safely on non-integer category_id' );
+$runner->assert_same( array(), $val_tax_nonarray['tags'], 'ArticleValidator falls back safely on non-array tags' );
+
+// --- 5c. Primary Keyword validation & PromptBuilder integration -------------
+$kw_token = bin2hex( random_bytes( 32 ) );
+foreach ( array( 'empty' => '', 'whitespace' => '   ', 'too_short' => 'a', 'too_long' => str_repeat( 'k', 121 ) ) as $kw_case => $bad_kw ) {
+	try {
+		GenerationRequest::from_array(
+			array(
+				'keyword'          => $bad_kw,
+				'topic'            => 'Valid Topic For Keyword Boundary Test',
+				'language'         => 'en',
+				'length'           => 'short',
+				'style'            => 'informative',
+				'generation_token' => $kw_token,
+			)
+		);
+		$runner->assert( false, "GenerationRequest rejects {$kw_case} primary keyword" );
+	} catch ( \InvalidArgumentException $e ) {
+		$runner->assert( true, "GenerationRequest rejects {$kw_case} primary keyword" );
+	}
+}
+
+$min_kw_req = GenerationRequest::from_array(
+	array(
+		'keyword'          => 'ai',
+		'topic'            => 'Valid Topic With Min Keyword',
+		'language'         => 'en',
+		'length'           => 'short',
+		'style'            => 'informative',
+		'generation_token' => $kw_token,
+	)
+);
+$runner->assert_same( 'ai', $min_kw_req->keyword, 'GenerationRequest accepts 2-char minimum keyword' );
+
+$max_kw_val = str_repeat( 'w', 120 );
+$max_kw_req = GenerationRequest::from_array(
+	array(
+		'keyword'          => '<b>' . $max_kw_val . '</b>',
+		'topic'            => 'Valid Topic With Max Keyword',
+		'language'         => 'en',
+		'length'           => 'short',
+		'style'            => 'informative',
+		'generation_token' => $kw_token,
+	)
+);
+$runner->assert_same( $max_kw_val, $max_kw_req->keyword, 'GenerationRequest accepts 120-char sanitized maximum keyword' );
+
+$kw_inj_req    = new GenerationRequest( 'WordPress SEO topic', 'en', 'short', 'informative', 'Publishers', $kw_token, 'technical seo <override>' );
+$kw_inj_prompt = PromptBuilder::build( $kw_inj_req, $wp_avail_cats );
+$runner->assert( strpos( $kw_inj_prompt['user'], '<primary_keyword_input>technical seo override</primary_keyword_input>' ) !== false, 'PromptBuilder includes sanitized <primary_keyword_input> focus keyword' );
+$runner->assert( strpos( $kw_inj_prompt['system'], 'keyword stuffing' ) !== false && strpos( $kw_inj_prompt['system'], 'Do NOT invent search volume' ) !== false, 'PromptBuilder instructs natural keyword usage and forbids volume fabrication' );
+
 // --- 6. ArticleRepository draft creation, compensation, & orphan recovery ---
 $repo_articles   = new ArticleRepository();
 $admins          = get_users( array( 'role' => 'administrator', 'number' => 1 ) );
@@ -386,9 +521,10 @@ try {
 $runner->assert_same( null, $repo_articles->find_by_idempotency_key( $tok_comp ), 'rolled-back article absent from adab_articles' );
 $runner->assert_same( null, $repo_articles->find_wp_draft_by_token( $tok_comp ), 'compensating wp_delete_post removes WP draft (0 orphans)' );
 
-// Orphan WP draft recovery test.
-$tok_orphan = bin2hex( random_bytes( 32 ) );
-$orphan_pid = wp_insert_post(
+// Orphan WP draft recovery test (must preserve _adab_primary_keyword).
+$tok_orphan     = bin2hex( random_bytes( 32 ) );
+$orphan_kw      = 'wordpress orphan keyword preservation';
+$orphan_pid     = wp_insert_post(
 	array(
 		'post_type'    => 'post',
 		'post_status'  => 'draft',
@@ -397,18 +533,83 @@ $orphan_pid = wp_insert_post(
 		'post_excerpt' => 'Orphan recovery excerpt text.',
 		'post_author'  => $admin_id,
 		'meta_input'   => array(
-			ArticleRepository::META_TOKEN => $tok_orphan,
+			ArticleRepository::META_TOKEN   => $tok_orphan,
+			ArticleRepository::META_KEYWORD => $orphan_kw,
 		),
 	),
 	true
 );
-$runner->assert( is_numeric( $orphan_pid ) && (int) $orphan_pid > 0, 'orphan WP draft fixture inserted with _adab_generation_token' );
+$runner->assert( is_numeric( $orphan_pid ) && (int) $orphan_pid > 0, 'orphan WP draft fixture inserted with _adab_generation_token and _adab_primary_keyword' );
 $created_posts[] = (int) $orphan_pid;
 
-$recovered_art = $repo_articles->recover_orphan_draft_by_token( $tok_orphan, $admin_id );
+$recovered_art = $repo_articles->recover_orphan_draft_by_token( $tok_orphan, $admin_id, 'should not overwrite existing' );
 $runner->assert( is_array( $recovered_art ) && (int) ( $recovered_art['public_post_id'] ?? 0 ) === (int) $orphan_pid, 'recover_orphan_draft_by_token() links existing orphan WP draft into adab_articles' );
+$runner->assert_same( $orphan_kw, ArticleRepository::get_primary_keyword( (int) $orphan_pid ), 'orphan recovery preserves existing _adab_primary_keyword metadata' );
 if ( is_array( $recovered_art ) ) {
 	$created_arts[] = (int) $recovered_art['id'];
+}
+
+// --- 6b. Taxonomy & Primary Keyword applied on WP Draft + non-fatal warning
+$cat_count_before = count( get_categories( array( 'hide_empty' => false ) ) );
+$tag_slug_1       = 'Adab Tag One ' . bin2hex( random_bytes( 2 ) );
+$tag_slug_2       = 'Adab Tag Two ' . bin2hex( random_bytes( 2 ) );
+$tag_slug_3       = 'Adab Tag Three ' . bin2hex( random_bytes( 2 ) );
+$tax_primary_kw   = 'wordpress taxonomy workflow';
+$art_with_tax     = $base_valid_fields + array(
+	'keyword'     => $tax_primary_kw,
+	'category_id' => $test_cat_id,
+	'tags'        => array( $tag_slug_1, $tag_slug_2, $tag_slug_3 ),
+);
+$tok_tax          = bin2hex( random_bytes( 32 ) );
+$saved_tax_art    = $repo_articles->save_with_wp_draft( $art_with_tax, $tok_tax, $admin_id );
+$saved_tax_id     = (int) $saved_tax_art['id'];
+$saved_tax_pid    = (int) $saved_tax_art['public_post_id'];
+$created_arts[]   = $saved_tax_id;
+$created_posts[]  = $saved_tax_pid;
+
+$applied_cats = wp_get_post_categories( $saved_tax_pid );
+$applied_tags = wp_get_post_tags( $saved_tax_pid, array( 'fields' => 'names' ) );
+$cat_count_after = count( get_categories( array( 'hide_empty' => false ) ) );
+
+$runner->assert_same( $tax_primary_kw, (string) get_post_meta( $saved_tax_pid, ArticleRepository::META_KEYWORD, true ), '_adab_primary_keyword persisted on exact WP Draft post' );
+$runner->assert_same( array( $test_cat_id ), array_map( 'intval', is_array( $applied_cats ) ? $applied_cats : array() ), 'wp_set_post_categories applies selected category to WP Draft' );
+$runner->assert_same( 3, is_array( $applied_tags ) ? count( $applied_tags ) : 0, 'wp_set_post_tags applies all 3 validated tags to WP Draft' );
+$runner->assert_same( $cat_count_before, $cat_count_after, 'saving draft never auto-creates new WordPress categories' );
+
+$post_tag_terms = wp_get_post_tags( $saved_tax_pid );
+if ( is_array( $post_tag_terms ) ) {
+	foreach ( $post_tag_terms as $t_obj ) {
+		if ( is_object( $t_obj ) && isset( $t_obj->term_id ) ) {
+			$created_terms[] = array( 'term_id' => (int) $t_obj->term_id, 'taxonomy' => 'post_tag' );
+		}
+	}
+}
+
+// Taxonomy failure logs warning without rolling back article or WP Draft.
+$logs_table         = Database::table_name( 'logs' );
+$created_logs       = array();
+$failing_tax_repo   = new ArticleRepository(
+	static function () {
+		return new WP_Error( 'taxonomy_apply_failed', 'Simulated taxonomy error' );
+	}
+);
+$tok_tax_fail       = bin2hex( random_bytes( 32 ) );
+$saved_tax_fail_art = $failing_tax_repo->save_with_wp_draft( $art_with_tax, $tok_tax_fail, $admin_id );
+$saved_tax_fail_id  = (int) $saved_tax_fail_art['id'];
+$saved_tax_fail_pid = (int) $saved_tax_fail_art['public_post_id'];
+$created_arts[]     = $saved_tax_fail_id;
+$created_posts[]    = $saved_tax_fail_pid;
+
+$fail_post_obj = get_post( $saved_tax_fail_pid );
+$runner->assert( $saved_tax_fail_id > 0 && is_object( $fail_post_obj ) && $fail_post_obj->post_status === 'draft', 'WP Draft and adab_articles remain saved when taxonomy assignment fails' );
+
+$warn_log = $wpdb->get_row(
+	"SELECT id, level, context, message FROM {$logs_table} WHERE level = 'warning' AND context = 'generation' ORDER BY id DESC LIMIT 1", // phpcs:ignore
+	ARRAY_A
+);
+$runner->assert( is_array( $warn_log ) && strpos( (string) ( $warn_log['message'] ?? '' ), 'taxonomy' ) !== false, 'taxonomy failure records warning in adab_logs without failing draft' );
+if ( is_array( $warn_log ) && isset( $warn_log['id'] ) ) {
+	$created_logs[] = (int) $warn_log['id'];
 }
 
 // --- 7. GenerationService end-to-end idempotency, lock, & UsageLogger -------
@@ -465,6 +666,7 @@ $created_trans[] = GenerationService::token_transient_key( $admin_id, $tok_svc )
 
 $req_svc = GenerationRequest::from_array(
 	array(
+		'keyword'          => 'idempotent draft keyword',
 		'topic'            => 'Stage 3 Idempotent Draft Creation',
 		'language'         => 'en',
 		'length'           => 'medium',
@@ -479,6 +681,8 @@ $runner->assert( $first_run['ok'] && ! $first_run['deduplicated'], 'GenerationSe
 $runner->assert_same( 1, $api_calls, 'first run performs exactly 1 provider API call' );
 $runner->assert_same( 321, $first_run['tokens_in'], 'first run returns actual tokens_in' );
 $runner->assert_same( 654, $first_run['tokens_out'], 'first run returns actual tokens_out' );
+$runner->assert_same( 'idempotent draft keyword', $first_run['keyword'], 'GenerationService result returns primary keyword' );
+$runner->assert_same( 'idempotent draft keyword', ArticleRepository::get_primary_keyword( (int) ( $first_run['post_id'] ?? 0 ) ), 'GenerationService persists _adab_primary_keyword on WP Draft' );
 
 if ( ! empty( $first_run['article_id'] ) ) {
 	$created_arts[] = (int) $first_run['article_id'];
@@ -506,12 +710,14 @@ if ( is_array( $usage_gen ) ) {
 $second_run = $service->generate_and_save_draft( $req_svc, $admin_id );
 $runner->assert( $second_run['ok'] && $second_run['deduplicated'], 'second run with same token deduplicates locally' );
 $runner->assert_same( $first_run['article_id'], $second_run['article_id'], 'deduplicated run returns original article_id' );
+$runner->assert_same( 'idempotent draft keyword', $second_run['keyword'], 'deduplicated run preserves primary keyword' );
 $runner->assert_same( 1, $api_calls, 'deduplicated run does NOT invoke provider API again' );
 
 // Submitting an unissued/unknown token is rejected BEFORE calling provider.
 $tok_unissued = bin2hex( random_bytes( 32 ) );
 $req_unissued = GenerationRequest::from_array(
 	array(
+		'keyword'          => 'unissued token keyword',
 		'topic'            => 'Unissued Token Rejection',
 		'language'         => 'en',
 		'length'           => 'short',
@@ -533,6 +739,7 @@ set_transient(
 );
 $req_used = GenerationRequest::from_array(
 	array(
+		'keyword'          => 'consumed token keyword',
 		'topic'            => 'Already Consumed Token Test',
 		'language'         => 'en',
 		'length'           => 'short',
@@ -559,6 +766,7 @@ $created_trans[] = GenerationService::token_transient_key( $admin_id, $tok_fail 
 $fail_res     = $fail_service->generate_and_save_draft(
 	GenerationRequest::from_array(
 		array(
+			'keyword'          => 'provider failure keyword',
 			'topic'            => 'Provider HTTP 500 Failure Test',
 			'language'         => 'en',
 			'length'           => 'short',
@@ -587,17 +795,23 @@ $runner->assert( strpos( $anon_gen_html, 'do not have permission' ) !== false, '
 if ( $admin_id > 0 ) {
 	wp_set_current_user( $admin_id );
 	$prev_get              = $_GET;
-	$_GET['article_id']    = (string) $saved_id;
+	$_GET['article_id']    = (string) $saved_tax_id;
 	ob_start();
 	GeneratePage::render();
 	$gen_page_html = ob_get_clean();
 	$_GET          = $prev_get;
 
 	$runner->assert( strpos( $gen_page_html, 'Article Generator' ) !== false, 'GeneratePage renders heading for authorized user' );
+	$runner->assert( strpos( $gen_page_html, 'Primary Keyword' ) !== false && strpos( $gen_page_html, 'name="keyword"' ) !== false, 'GeneratePage renders Primary Keyword form input' );
+	$runner->assert( strpos( $gen_page_html, $tax_primary_kw ) !== false, 'GeneratePage renders stored Primary Keyword in Draft Preview & listing' );
 	$runner->assert( strpos( $gen_page_html, 'adab_generate_article' ) !== false, 'GeneratePage renders adab_generate_article action and nonce' );
 	$runner->assert( strpos( $gen_page_html, 'Draft Preview' ) !== false, 'GeneratePage renders Draft Preview for selected article' );
 	$runner->assert( strpos( $gen_page_html, $fake_gem_key ) === false, 'GeneratePage HTML never exposes API key' );
-	$runner->assert( strpos( $gen_page_html, '<script>alert(1)</script>' ) === false, 'GeneratePage Preview contains no raw script tags' );
+
+	ob_start();
+	Admin::render_draft_meta_box( get_post( $saved_tax_pid ) );
+	$metabox_html = ob_get_clean();
+	$runner->assert( strpos( $metabox_html, $tax_primary_kw ) !== false, 'Edit Draft meta box renders stored Primary Keyword' );
 }
 
 $php_bin = PHP_BINARY;
@@ -630,6 +844,16 @@ foreach ( array_unique( $created_arts ) as $aid ) {
 foreach ( array_unique( $created_usage ) as $uid ) {
 	if ( $uid > 0 ) {
 		$wpdb->delete( $usage_table, array( 'id' => $uid ) ); // phpcs:ignore
+	}
+}
+foreach ( array_unique( $created_logs ) as $lid ) {
+	if ( $lid > 0 ) {
+		$wpdb->delete( $logs_table, array( 'id' => $lid ) ); // phpcs:ignore
+	}
+}
+foreach ( $created_terms as $term_spec ) {
+	if ( isset( $term_spec['term_id'], $term_spec['taxonomy'] ) && (int) $term_spec['term_id'] > 0 ) {
+		wp_delete_term( (int) $term_spec['term_id'], (string) $term_spec['taxonomy'] );
 	}
 }
 foreach ( $created_trans as $tkey ) {

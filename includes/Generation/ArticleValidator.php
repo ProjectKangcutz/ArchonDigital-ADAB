@@ -3,9 +3,12 @@
  * Validates and sanitizes AI-generated JSON payloads before persistence.
  *
  * Separates structural/safety validation from factual verification:
- * - Rejects malformed JSON, missing fields, insufficient word/heading
+ * - Rejects malformed JSON, missing core fields, insufficient word/heading
  *   structure, or excessively short/empty output.
  * - Sanitizes HTML via wp_kses_post() and demotes accidental <h1> tags to <h2>.
+ * - Validates AI-selected `category_id` against truly available WordPress
+ *   categories and sanitizes/deduplicates `tags` (max 5), falling back safely
+ *   when taxonomy fields are invalid or missing so article saving never fails.
  * - Does NOT verify external factual truth (human editorial review required).
  *
  * @package ArchonDigital\AutoBlog
@@ -28,21 +31,27 @@ final class ArticleValidator {
 	public const MAX_CONTENT_CHARS   = 30000;
 	public const MAX_SEO_TITLE_LEN   = 255;
 	public const MAX_SEO_DESC_LEN    = 512;
+	public const MIN_TAG_LEN         = 2;
+	public const MAX_TAG_LEN         = 60;
+	public const MAX_TAGS            = 5;
 
 	/**
 	 * Parse, validate, and sanitize a raw JSON string from a provider adapter.
 	 *
+	 * @param array<int,array{id:int,name?:string}|int>|null $available_categories Optional category list override.
 	 * @return array{
 	 *   title:string,
 	 *   excerpt:string,
 	 *   content_html:string,
 	 *   seo_title:string,
 	 *   seo_description:string,
-	 *   word_count:int
+	 *   word_count:int,
+	 *   category_id:?int,
+	 *   tags:string[]
 	 * }
-	 * @throws ProviderException On invalid JSON, missing fields, or inadequate structure/length.
+	 * @throws ProviderException On invalid JSON, missing core fields, or inadequate structure/length.
 	 */
-	public static function validate( string $raw_text ): array {
+	public static function validate( string $raw_text, ?array $available_categories = null ): array {
 		$clean_json = self::strip_bom_and_fence( $raw_text );
 		$decoded    = json_decode( $clean_json, true );
 
@@ -130,6 +139,10 @@ final class ArticleValidator {
 		}
 		$seo_desc = self::truncate_clean( $seo_desc, self::MAX_SEO_DESC_LEN );
 
+		$categories  = $available_categories ?? PromptBuilder::available_categories();
+		$category_id = self::validate_category_id( $decoded['category_id'] ?? null, $categories );
+		$tags        = self::validate_tags( $decoded['tags'] ?? null );
+
 		return array(
 			'title'           => $title,
 			'excerpt'         => $excerpt,
@@ -137,7 +150,104 @@ final class ArticleValidator {
 			'seo_title'       => $seo_title,
 			'seo_description' => $seo_desc,
 			'word_count'      => $word_count,
+			'category_id'     => $category_id,
+			'tags'            => $tags,
 		);
+	}
+
+	/**
+	 * Validate AI-selected category_id against truly available categories,
+	 * falling back safely to WordPress default_category (or first available).
+	 *
+	 * @param mixed                                    $raw_category_id
+	 * @param array<int,array{id:int,name?:string}|int> $available_categories
+	 */
+	private static function validate_category_id( $raw_category_id, array $available_categories ): ?int {
+		$available_ids = array();
+		foreach ( $available_categories as $entry ) {
+			if ( is_int( $entry ) && $entry > 0 ) {
+				$available_ids[] = $entry;
+			} elseif ( is_array( $entry ) && isset( $entry['id'] ) && (int) $entry['id'] > 0 ) {
+				$available_ids[] = (int) $entry['id'];
+			}
+		}
+		$available_ids = array_values( array_unique( $available_ids ) );
+
+		if ( empty( $available_ids ) ) {
+			return null;
+		}
+
+		$candidate = null;
+		if ( is_int( $raw_category_id ) ) {
+			$candidate = $raw_category_id;
+		} elseif ( is_string( $raw_category_id ) && (bool) preg_match( '/^\s*\d+\s*$/', $raw_category_id ) ) {
+			$candidate = (int) trim( $raw_category_id );
+		}
+
+		if ( $candidate !== null && $candidate > 0 && in_array( $candidate, $available_ids, true ) ) {
+			return $candidate;
+		}
+
+		if ( function_exists( 'get_option' ) ) {
+			$default_id = (int) get_option( 'default_category', 0 );
+			if ( $default_id > 0 && in_array( $default_id, $available_ids, true ) ) {
+				return $default_id;
+			}
+		}
+
+		return $available_ids[0];
+	}
+
+	/**
+	 * Sanitize, trim, case-insensitively deduplicate, and cap tags to MAX_TAGS.
+	 * Invalid or empty tag inputs fall back safely to an empty array.
+	 *
+	 * @param mixed $raw_tags
+	 * @return string[]
+	 */
+	private static function validate_tags( $raw_tags ): array {
+		if ( ! is_array( $raw_tags ) ) {
+			return array();
+		}
+
+		$clean_tags = array();
+		$seen       = array();
+
+		foreach ( $raw_tags as $item ) {
+			if ( ! is_string( $item ) && ! is_int( $item ) && ! is_float( $item ) ) {
+				continue;
+			}
+
+			$raw = (string) $item;
+			if ( function_exists( 'sanitize_text_field' ) ) {
+				$raw = sanitize_text_field( $raw );
+			}
+			$tag = self::clean_plain_text( $raw );
+			$tag = trim( ltrim( $tag, "# \t" ) );
+
+			if ( self::str_len( $tag ) < self::MIN_TAG_LEN ) {
+				continue;
+			}
+
+			$tag = self::truncate_clean( $tag, self::MAX_TAG_LEN );
+			if ( self::str_len( $tag ) < self::MIN_TAG_LEN ) {
+				continue;
+			}
+
+			$norm = function_exists( 'mb_strtolower' ) ? mb_strtolower( $tag, 'UTF-8' ) : strtolower( $tag );
+			if ( isset( $seen[ $norm ] ) ) {
+				continue;
+			}
+
+			$seen[ $norm ] = true;
+			$clean_tags[]  = $tag;
+
+			if ( count( $clean_tags ) >= self::MAX_TAGS ) {
+				break;
+			}
+		}
+
+		return $clean_tags;
 	}
 
 	private static function strip_bom_and_fence( string $text ): string {

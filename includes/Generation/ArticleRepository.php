@@ -21,6 +21,7 @@
 namespace ArchonDigital\AutoBlog\Generation;
 
 use ArchonDigital\AutoBlog\Database\Database;
+use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
 
 defined( 'ABSPATH' ) || exit;
@@ -29,6 +30,14 @@ final class ArticleRepository {
 
 	public const META_TOKEN      = '_adab_generation_token';
 	public const META_ARTICLE_ID = '_adab_article_id';
+	public const META_KEYWORD    = '_adab_primary_keyword';
+
+	/** @var callable|null */
+	private $taxonomy_applier;
+
+	public function __construct( ?callable $taxonomy_applier = null ) {
+		$this->taxonomy_applier = $taxonomy_applier;
+	}
 
 	/**
 	 * @return array<string,mixed>|null
@@ -140,11 +149,13 @@ final class ArticleRepository {
 	/**
 	 * Detect and recover an orphan WordPress Draft tagged with the given
 	 * generation token when no matching `adab_articles` row exists yet.
-	 * Deletes malformed orphan drafts so no orphan state persists.
+	 * Preserves `_adab_primary_keyword` already stored on the draft (or sets
+	 * the fallback keyword when absent). Deletes malformed orphan drafts so no
+	 * orphan state persists.
 	 *
 	 * @return array<string,mixed>|null Recovered article row, or null if no valid orphan existed.
 	 */
-	public function recover_orphan_draft_by_token( string $token, int $user_id = 0 ): ?array {
+	public function recover_orphan_draft_by_token( string $token, int $user_id = 0, string $fallback_keyword = '' ): ?array {
 		$existing = $this->find_by_idempotency_key( $token );
 		if ( $existing !== null ) {
 			return $existing;
@@ -198,9 +209,25 @@ final class ArticleRepository {
 
 		if ( function_exists( 'update_post_meta' ) ) {
 			update_post_meta( $orphan_post_id, self::META_ARTICLE_ID, $article_id );
+
+			$existing_keyword = self::get_primary_keyword( $orphan_post_id );
+			$clean_fallback   = self::sanitize_keyword( $fallback_keyword );
+			if ( $existing_keyword === '' && $clean_fallback !== '' ) {
+				update_post_meta( $orphan_post_id, self::META_KEYWORD, $clean_fallback );
+			}
 		}
 
 		return $this->find_by_id( $article_id );
+	}
+
+	/**
+	 * Read persisted `_adab_primary_keyword` metadata from a WordPress post.
+	 */
+	public static function get_primary_keyword( int $post_id ): string {
+		if ( $post_id <= 0 || ! function_exists( 'get_post_meta' ) ) {
+			return '';
+		}
+		return trim( (string) get_post_meta( $post_id, self::META_KEYWORD, true ) );
 	}
 
 	/**
@@ -216,7 +243,10 @@ final class ArticleRepository {
 	 *   excerpt:string,
 	 *   content_html:string,
 	 *   seo_title:string,
-	 *   seo_description:string
+	 *   seo_description:string,
+	 *   keyword?:string,
+	 *   category_id?:?int,
+	 *   tags?:string[]
 	 * } $article
 	 * @param callable|null $before_commit_hook Optional test hook executed inside transaction before COMMIT.
 	 * @return array<string,mixed>
@@ -228,7 +258,17 @@ final class ArticleRepository {
 		int $user_id,
 		?callable $before_commit_hook = null
 	): array {
-		$slug = $this->build_slug( $article['title'] );
+		$slug    = $this->build_slug( $article['title'] );
+		$keyword = isset( $article['keyword'] ) && is_string( $article['keyword'] )
+			? self::sanitize_keyword( $article['keyword'] )
+			: '';
+
+		$meta_input = array(
+			self::META_TOKEN => $idempotency_key,
+		);
+		if ( $keyword !== '' ) {
+			$meta_input[ self::META_KEYWORD ] = $keyword;
+		}
 
 		$post_data = array(
 			'post_type'    => 'post',
@@ -238,9 +278,7 @@ final class ArticleRepository {
 			'post_excerpt' => $article['excerpt'],
 			'post_name'    => $slug,
 			'post_author'  => $user_id > 0 ? $user_id : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 ),
-			'meta_input'   => array(
-				self::META_TOKEN => $idempotency_key,
-			),
+			'meta_input'   => $meta_input,
 		);
 
 		$post_id = wp_insert_post( $post_data, true );
@@ -299,7 +337,140 @@ final class ArticleRepository {
 			);
 		}
 
+		// Apply category & tags strictly to the newly created WP Draft after
+		// DB commit; taxonomy failures log a warning without breaking the draft.
+		$this->apply_taxonomies( $post_id, $article, $article_id );
+
 		return $saved;
+	}
+
+	/**
+	 * Apply validated WordPress category and tags onto the target WordPress Draft.
+	 * Never creates new categories and never fails or rolls back a saved draft.
+	 *
+	 * @param array<string,mixed> $article
+	 */
+	private function apply_taxonomies( int $post_id, array $article, int $article_id ): void {
+		$post = function_exists( 'get_post' ) ? get_post( $post_id ) : null;
+		if ( ! is_object( $post ) || (int) ( $post->ID ?? 0 ) !== $post_id || (string) ( $post->post_status ?? '' ) !== 'draft' ) {
+			Logger::warning(
+				'generation',
+				'Skipped taxonomy assignment: target post is not a valid WordPress draft.',
+				array(
+					'article_id' => $article_id,
+					'post_id'    => $post_id,
+				)
+			);
+			return;
+		}
+
+		$category_id = isset( $article['category_id'] ) && is_numeric( $article['category_id'] ) && (int) $article['category_id'] > 0
+			? (int) $article['category_id']
+			: null;
+
+		$tags = array();
+		if ( isset( $article['tags'] ) && is_array( $article['tags'] ) ) {
+			foreach ( $article['tags'] as $tag ) {
+				if ( is_string( $tag ) && trim( $tag ) !== '' ) {
+					$tags[] = trim( $tag );
+				}
+			}
+		}
+
+		if ( $this->taxonomy_applier !== null ) {
+			try {
+				$custom_res = call_user_func( $this->taxonomy_applier, $post_id, $category_id, $tags );
+				if ( $custom_res === false || ( function_exists( 'is_wp_error' ) && is_wp_error( $custom_res ) ) ) {
+					Logger::warning(
+						'generation',
+						'Failed to apply draft taxonomy assignment.',
+						array(
+							'article_id'  => $article_id,
+							'post_id'     => $post_id,
+							'category_id' => $category_id,
+							'tag_count'   => count( $tags ),
+						)
+					);
+				}
+			} catch ( \Throwable $e ) {
+				Logger::warning(
+					'generation',
+					'Draft taxonomy assignment threw an error without rolling back article.',
+					array(
+						'article_id' => $article_id,
+						'post_id'    => $post_id,
+					)
+				);
+			}
+			return;
+		}
+
+		if ( $category_id !== null && function_exists( 'wp_set_post_categories' ) ) {
+			try {
+				$cat_exists = ! function_exists( 'term_exists' ) || (bool) term_exists( $category_id, 'category' );
+				if ( ! $cat_exists ) {
+					Logger::warning(
+						'generation',
+						'Skipped category assignment because category ID does not exist.',
+						array(
+							'article_id'  => $article_id,
+							'post_id'     => $post_id,
+							'category_id' => $category_id,
+						)
+					);
+				} else {
+					$cat_res = wp_set_post_categories( $post_id, array( $category_id ), false );
+					if ( $cat_res === false || empty( $cat_res ) || ( function_exists( 'is_wp_error' ) && is_wp_error( $cat_res ) ) ) {
+						Logger::warning(
+							'generation',
+							'Failed to assign category to WordPress draft.',
+							array(
+								'article_id'  => $article_id,
+								'post_id'     => $post_id,
+								'category_id' => $category_id,
+							)
+						);
+					}
+				}
+			} catch ( \Throwable $e ) {
+				Logger::warning(
+					'generation',
+					'Category assignment threw an error without rolling back article.',
+					array(
+						'article_id'  => $article_id,
+						'post_id'     => $post_id,
+						'category_id' => $category_id,
+					)
+				);
+			}
+		}
+
+		if ( ! empty( $tags ) && function_exists( 'wp_set_post_tags' ) ) {
+			try {
+				$tag_res = wp_set_post_tags( $post_id, $tags, false );
+				if ( $tag_res === false || empty( $tag_res ) || ( function_exists( 'is_wp_error' ) && is_wp_error( $tag_res ) ) ) {
+					Logger::warning(
+						'generation',
+						'Failed to assign tags to WordPress draft.',
+						array(
+							'article_id' => $article_id,
+							'post_id'    => $post_id,
+							'tag_count'  => count( $tags ),
+						)
+					);
+				}
+			} catch ( \Throwable $e ) {
+				Logger::warning(
+					'generation',
+					'Tag assignment threw an error without rolling back article.',
+					array(
+						'article_id' => $article_id,
+						'post_id'    => $post_id,
+						'tag_count'  => count( $tags ),
+					)
+				);
+			}
+		}
 	}
 
 	/**
@@ -384,6 +555,19 @@ final class ArticleRepository {
 			$wpdb->last_error = '';
 			throw $e;
 		}
+	}
+
+	private static function sanitize_keyword( string $keyword ): string {
+		if ( function_exists( 'sanitize_text_field' ) ) {
+			$keyword = sanitize_text_field( $keyword );
+		}
+		$keyword = (string) preg_replace( '/[\x00-\x1F\x7F]+/u', ' ', $keyword );
+		$keyword = (string) preg_replace( '/\s+/u', ' ', $keyword );
+		$keyword = trim( $keyword );
+		if ( function_exists( 'mb_substr' ) ) {
+			return mb_substr( $keyword, 0, GenerationRequest::MAX_KEYWORD_LEN, 'UTF-8' );
+		}
+		return substr( $keyword, 0, GenerationRequest::MAX_KEYWORD_LEN );
 	}
 
 	private function build_slug( string $title ): string {

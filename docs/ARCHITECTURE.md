@@ -35,10 +35,10 @@ archondigital-autoblog/
 │   │   ├── ProviderRegistry.php         Registry for supported providers
 │   │   └── ProviderConfigRepository.php Encrypted CRUD + atomic single-active-provider consistency
 │   ├── Generation/
-│   │   ├── GenerationRequest.php        Validated immutable Stage 3 input DTO + 64-hex token
-│   │   ├── PromptBuilder.php            Separated system/user prompt + 5-field JSON Schema + token ceilings
-│   │   ├── ArticleValidator.php         JSON validation, <h1>→<h2> demotion, wp_kses_post() sanitization
-│   │   ├── ArticleRepository.php        WP Draft creation (`_adab_generation_token`) + compensation/recovery + InnoDB persistence
+│   │   ├── GenerationRequest.php        Validated immutable Stage 3 input DTO + Primary Keyword (2–120 chars) + 64-hex token
+│   │   ├── PromptBuilder.php            Separated system/user prompt + 7-field JSON Schema + WP categories + keyword focus
+│   │   ├── ArticleValidator.php         JSON validation, <h1>→<h2> demotion, wp_kses_post(), category/tag validation + fallbacks
+│   │   ├── ArticleRepository.php        WP Draft creation (`_adab_generation_token`, `_adab_primary_keyword`) + taxonomy assignment + recovery
 │   │   └── GenerationService.php        Advisory lock, one-time token consumption, 0-retry generation, usage logging
 │   ├── Usage/
 │   │   └── UsageLogger.php      Usage & connection-test logger to `adab_usage_logs` (SQL NULL safe)

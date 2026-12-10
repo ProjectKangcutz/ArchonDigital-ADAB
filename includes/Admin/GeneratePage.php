@@ -128,6 +128,26 @@ final class GeneratePage {
 					<?php wp_nonce_field( Admin::GENERATE_NONCE ); ?>
 
 					<div class="adab-field">
+						<label for="adab-gen-keyword">
+							<?php echo esc_html__( 'Primary Keyword', 'archondigital-autoblog' ); ?>
+						</label>
+						<input
+							type="text"
+							id="adab-gen-keyword"
+							name="keyword"
+							value=""
+							minlength="<?php echo esc_attr( (string) GenerationRequest::MIN_KEYWORD_LEN ); ?>"
+							maxlength="<?php echo esc_attr( (string) GenerationRequest::MAX_KEYWORD_LEN ); ?>"
+							required
+							class="regular-text"
+							placeholder="<?php echo esc_attr__( 'e.g., core web vitals wordpress', 'archondigital-autoblog' ); ?>"
+						/>
+						<p class="description">
+							<?php echo esc_html__( 'Required focus keyword (2–120 characters). Used naturally as the primary SEO focus of the draft.', 'archondigital-autoblog' ); ?>
+						</p>
+					</div>
+
+					<div class="adab-field">
 						<label for="adab-gen-topic">
 							<?php echo esc_html__( 'Article Topic', 'archondigital-autoblog' ); ?>
 						</label>
@@ -222,9 +242,45 @@ final class GeneratePage {
 						<?php echo esc_html__( 'Saved strictly as a WordPress Draft. Review facts, tone, and formatting in the editor before publishing.', 'archondigital-autoblog' ); ?>
 					</p>
 
+					<?php
+					$preview_categories = ( $preview_post_id > 0 && function_exists( 'get_the_category' ) )
+						? get_the_category( $preview_post_id )
+						: array();
+					$preview_cat_names  = array();
+					if ( is_array( $preview_categories ) ) {
+						foreach ( $preview_categories as $cat_term ) {
+							if ( is_object( $cat_term ) && isset( $cat_term->name ) ) {
+								$preview_cat_names[] = (string) $cat_term->name;
+							}
+						}
+					}
+					$preview_tags      = ( $preview_post_id > 0 && function_exists( 'get_the_tags' ) )
+						? get_the_tags( $preview_post_id )
+						: false;
+					$preview_tag_names = array();
+					if ( is_array( $preview_tags ) ) {
+						foreach ( $preview_tags as $tag_term ) {
+							if ( is_object( $tag_term ) && isset( $tag_term->name ) ) {
+								$preview_tag_names[] = (string) $tag_term->name;
+							}
+						}
+					}
+					?>
+					<?php
+					$preview_keyword = ArticleRepository::get_primary_keyword( $preview_post_id );
+					?>
 					<dl>
 						<dt><?php echo esc_html__( 'Title', 'archondigital-autoblog' ); ?></dt>
 						<dd><strong><?php echo esc_html( (string) ( $preview_article['title'] ?? '' ) ); ?></strong></dd>
+
+						<dt><?php echo esc_html__( 'Primary Keyword', 'archondigital-autoblog' ); ?></dt>
+						<dd><?php echo $preview_keyword !== '' ? '<code>' . esc_html( $preview_keyword ) . '</code>' : '—'; ?></dd>
+
+						<dt><?php echo esc_html__( 'Category', 'archondigital-autoblog' ); ?></dt>
+						<dd><?php echo ! empty( $preview_cat_names ) ? esc_html( implode( ', ', $preview_cat_names ) ) : '—'; ?></dd>
+
+						<dt><?php echo esc_html__( 'Tags', 'archondigital-autoblog' ); ?></dt>
+						<dd><?php echo ! empty( $preview_tag_names ) ? esc_html( implode( ', ', $preview_tag_names ) ) : '—'; ?></dd>
 
 						<dt><?php echo esc_html__( 'Excerpt', 'archondigital-autoblog' ); ?></dt>
 						<dd><?php echo esc_html( (string) ( $preview_article['excerpt'] ?? '' ) ); ?></dd>
@@ -262,6 +318,7 @@ final class GeneratePage {
 							<tr>
 								<th><?php echo esc_html__( 'ID', 'archondigital-autoblog' ); ?></th>
 								<th><?php echo esc_html__( 'Title', 'archondigital-autoblog' ); ?></th>
+								<th><?php echo esc_html__( 'Primary Keyword', 'archondigital-autoblog' ); ?></th>
 								<th><?php echo esc_html__( 'Status', 'archondigital-autoblog' ); ?></th>
 								<th><?php echo esc_html__( 'Created (UTC)', 'archondigital-autoblog' ); ?></th>
 								<th><?php echo esc_html__( 'Actions', 'archondigital-autoblog' ); ?></th>
@@ -272,6 +329,7 @@ final class GeneratePage {
 								<?php
 								$row_id      = isset( $row['id'] ) ? (int) $row['id'] : 0;
 								$row_post_id = isset( $row['public_post_id'] ) ? (int) $row['public_post_id'] : 0;
+								$row_keyword = ArticleRepository::get_primary_keyword( $row_post_id );
 								$edit_url    = ( $row_post_id > 0 && function_exists( 'get_edit_post_link' ) )
 									? get_edit_post_link( $row_post_id, 'raw' )
 									: null;
@@ -286,6 +344,7 @@ final class GeneratePage {
 								<tr>
 									<td><?php echo esc_html( (string) $row_id ); ?></td>
 									<td><?php echo esc_html( (string) ( $row['title'] ?? '' ) ); ?></td>
+									<td><?php echo $row_keyword !== '' ? '<code>' . esc_html( $row_keyword ) . '</code>' : '—'; ?></td>
 									<td>
 										<span class="adab-badge adab-badge--ok">
 											<?php echo esc_html( (string) ( $row['status'] ?? 'draft' ) ); ?>
