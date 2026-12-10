@@ -21,6 +21,7 @@ use ArchonDigital\AutoBlog\Admin\GeneratePage;
 use ArchonDigital\AutoBlog\Database\Database;
 use ArchonDigital\AutoBlog\Database\Installer;
 use ArchonDigital\AutoBlog\Database\MigrationManager;
+use ArchonDigital\AutoBlog\Features\FeatureManager;
 use ArchonDigital\AutoBlog\Generation\ArticleRepository;
 use ArchonDigital\AutoBlog\Generation\ArticleValidator;
 use ArchonDigital\AutoBlog\Generation\GenerationRequest;
@@ -34,6 +35,7 @@ use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
 use ArchonDigital\AutoBlog\Providers\TextGenerationInterface;
+use ArchonDigital\AutoBlog\Security\SecretManager;
 
 $runner->suite( '12 Stage 3 AI Article Generation & Schema v3' );
 
@@ -140,7 +142,7 @@ try {
 	$post_transport->post_json( 'http://insecure.example.test/api', array(), array(), 30 );
 	$runner->assert( false, 'post_json() rejects non-HTTPS URL' );
 } catch ( ProviderException $e ) {
-	$runner->assert_same( 'insecure_transport', $e->error_code(), 'post_json() rejects non-HTTPS with insecure_transport' );
+	$runner->assert_same( 'insecure_url', $e->error_code(), 'post_json() rejects non-HTTPS with insecure_url' );
 }
 
 // --- 4. Gemini & OpenAI mock generation adapters ----------------------------
@@ -207,6 +209,8 @@ $runner->assert_same( $fake_gem_key, $gem_captured[0]['args']['headers']['x-goog
 $gem_sent_body = json_decode( (string) ( $gem_captured[0]['args']['body'] ?? '' ), true );
 $runner->assert_same( 'application/json', $gem_sent_body['generationConfig']['responseMimeType'] ?? '', 'Gemini sets responseMimeType application/json' );
 $runner->assert( isset( $gem_sent_body['generationConfig']['responseJsonSchema']['properties']['content_html'] ), 'Gemini includes responseJsonSchema' );
+$runner->assert_same( 3, $gem_sent_body['generationConfig']['responseJsonSchema']['properties']['tags']['minItems'] ?? 0, 'Gemini responseJsonSchema keeps tags.minItems = 3' );
+$runner->assert_same( 5, $gem_sent_body['generationConfig']['responseJsonSchema']['properties']['tags']['maxItems'] ?? 0, 'Gemini responseJsonSchema keeps tags.maxItems = 5' );
 
 // Gemini error branches: MAX_TOKENS, SAFETY, promptFeedback.blockReason.
 $gem_cases = array(
@@ -266,6 +270,13 @@ $oai_sent_body = json_decode( (string) ( $oai_captured[0]['args']['body'] ?? '' 
 $runner->assert( ! array_key_exists( 'temperature', $oai_sent_body ), 'OpenAI request omits temperature parameter' );
 $runner->assert_same( 'json_schema', $oai_sent_body['text']['format']['type'] ?? '', 'OpenAI configures text.format json_schema' );
 $runner->assert_same( true, $oai_sent_body['text']['format']['strict'] ?? false, 'OpenAI sets text.format.strict = true' );
+$oai_tags_schema = $oai_sent_body['text']['format']['schema']['properties']['tags'] ?? array();
+$runner->assert(
+	! array_key_exists( 'minItems', $oai_tags_schema ) && ! array_key_exists( 'maxItems', $oai_tags_schema ),
+	'OpenAI strict schema strips unsupported minItems/maxItems from tags'
+);
+$runner->assert_same( 'array', $oai_tags_schema['type'] ?? '', 'OpenAI strict schema retains array type on tags' );
+$runner->assert_same( 'string', $oai_tags_schema['items']['type'] ?? '', 'OpenAI strict schema retains string items type on tags' );
 
 // OpenAI error branches: refusal, incomplete(content_filter), incomplete(max_output_tokens), omitted usage => NULL.
 $oai_cases = array(
@@ -549,6 +560,42 @@ if ( is_array( $recovered_art ) ) {
 	$created_arts[] = (int) $recovered_art['id'];
 }
 
+// L-1 regression: literal backslashes survive wp_insert_post() without loss or double-escaping,
+// and UTF-8 truncation handles multi-byte strings cleanly.
+$slash_kw      = 'C:\\laragon\\www\\adab';
+$slash_title   = 'Path Handling C:\\laragon\\www and Regex \\d+ Guide';
+$slash_excerpt = 'Use C:\\laragon\\www and pattern \\d+ safely in WordPress drafts.';
+$slash_body    = '<p>Verify local path <code>C:\\laragon\\www\\wp-content</code> and pattern <code>\\d+</code> survive storage cleanly.</p>'
+	. '<h2>Verification</h2>'
+	. '<p>' . str_repeat( 'Structured paragraph verifying WordPress slashing behavior without backslash loss. ', 16 ) . '</p>';
+$tok_slash     = bin2hex( random_bytes( 32 ) );
+$saved_slash   = $repo_articles->save_with_wp_draft(
+	array(
+		'title'           => $slash_title,
+		'excerpt'         => $slash_excerpt,
+		'content_html'    => $slash_body,
+		'seo_title'       => $slash_title,
+		'seo_description' => $slash_excerpt,
+		'keyword'         => $slash_kw,
+		'category_id'     => $test_cat_id,
+		'tags'            => array(),
+	),
+	$tok_slash,
+	$admin_id
+);
+$slash_pid       = (int) $saved_slash['public_post_id'];
+$created_arts[]  = (int) $saved_slash['id'];
+$created_posts[] = $slash_pid;
+$slash_post      = get_post( $slash_pid );
+$runner->assert_same( $slash_title, $slash_post ? $slash_post->post_title : '', 'save_with_wp_draft() preserves single backslashes in WP post_title (no loss/double-escape)' );
+$runner->assert( $slash_post && strpos( $slash_post->post_content, 'C:\\laragon\\www\\wp-content' ) !== false && strpos( $slash_post->post_content, 'C:\\\\laragon' ) === false, 'save_with_wp_draft() preserves literal backslashes in WP post_content' );
+$runner->assert_same( $slash_kw, ArticleRepository::get_primary_keyword( $slash_pid ), 'save_with_wp_draft() preserves literal backslashes in _adab_primary_keyword' );
+$runner->assert_same( $slash_title, (string) ( $saved_slash['title'] ?? '' ), 'adab_articles matches WP post title without double-escaping' );
+
+$utf8_sample    = str_repeat( 'é', 300 );
+$utf8_truncated = ArticleRepository::utf8_truncate( $utf8_sample, 255 );
+$runner->assert( strlen( $utf8_truncated ) === 510 && preg_match( '//u', $utf8_truncated ) === 1, 'utf8_truncate() cuts multi-byte UTF-8 safely at 255 characters' );
+
 // --- 6b. Taxonomy & Primary Keyword applied on WP Draft + non-fatal warning
 $cat_count_before = count( get_categories( array( 'hide_empty' => false ) ) );
 $tag_slug_1       = 'Adab Tag One ' . bin2hex( random_bytes( 2 ) );
@@ -784,6 +831,91 @@ $fail_usage_id = (int) $wpdb->get_var( "SELECT id FROM {$usage_table} WHERE oper
 if ( $fail_usage_id > 0 ) {
 	$created_usage[] = $fail_usage_id;
 }
+
+// M-1: Token remains 'pending' (not consumed) on no_active_provider, secret_unavailable, and missing_key,
+// then succeeds when the same token is re-submitted after configuration is fixed.
+$tok_preflight     = GenerationService::issue_token( $admin_id );
+$tok_preflight_key = GenerationService::token_transient_key( $admin_id, $tok_preflight );
+$created_trans[]   = $tok_preflight_key;
+$req_preflight     = GenerationRequest::from_array(
+	array(
+		'keyword'          => 'preflight token keyword',
+		'topic'            => 'Token Preservation Across Pre-Flight Config Checks',
+		'language'         => 'en',
+		'length'           => 'short',
+		'style'            => 'informative',
+		'generation_token' => $tok_preflight,
+	)
+);
+
+// 1) no_active_provider
+$svc_cfg_repo->set_active_provider( null );
+$res_no_active = $service->generate_and_save_draft( $req_preflight, $admin_id );
+$tok_after_1   = get_transient( $tok_preflight_key );
+$runner->assert_same( 'no_active_provider', $res_no_active['error_code'], 'pre-flight returns no_active_provider when no provider is active' );
+$runner->assert_same( 'pending', is_array( $tok_after_1 ) ? ( $tok_after_1['status'] ?? '' ) : '', 'token remains pending after no_active_provider' );
+$runner->assert_same( 1, $api_calls, 'no_active_provider triggers 0 provider API calls' );
+
+// 2) secret_unavailable
+$svc_cfg_repo->set_active_provider( 'gemini' );
+$svc_no_secret = new GenerationService(
+	$svc_registry,
+	$svc_cfg_repo,
+	$repo_articles,
+	new FeatureManager( FeatureManager::EDITION_FREE ),
+	new SecretManager( '' )
+);
+$res_no_secret = $svc_no_secret->generate_and_save_draft( $req_preflight, $admin_id );
+$tok_after_2   = get_transient( $tok_preflight_key );
+$runner->assert_same( 'secret_unavailable', $res_no_secret['error_code'], 'pre-flight returns secret_unavailable when master key is unavailable' );
+$runner->assert_same( 'pending', is_array( $tok_after_2 ) ? ( $tok_after_2['status'] ?? '' ) : '', 'token remains pending after secret_unavailable' );
+$runner->assert_same( 1, $api_calls, 'secret_unavailable triggers 0 provider API calls' );
+
+// 3) missing_key
+$svc_cfg_repo->clear_key( 'gemini' );
+$svc_cfg_repo->set_active_provider( 'gemini' );
+$res_missing_key = $service->generate_and_save_draft( $req_preflight, $admin_id );
+$tok_after_3     = get_transient( $tok_preflight_key );
+$runner->assert_same( 'missing_key', $res_missing_key['error_code'], 'pre-flight returns missing_key when active provider has no stored key' );
+$runner->assert_same( 'pending', is_array( $tok_after_3 ) ? ( $tok_after_3['status'] ?? '' ) : '', 'token remains pending after missing_key' );
+$runner->assert_same( 1, $api_calls, 'missing_key triggers 0 provider API calls' );
+
+// 4) Re-configure key and re-submit the SAME preserved token => succeeds once, then locks out reuse.
+$svc_cfg_repo->save_all(
+	'gemini',
+	array(
+		'gemini' => array(
+			'model'           => 'gemini-3.8-flash',
+			'timeout_seconds' => 45,
+			'api_key'         => $fake_gem_key,
+		),
+	)
+);
+$res_recovered_tok = $service->generate_and_save_draft( $req_preflight, $admin_id );
+$tok_after_4       = get_transient( $tok_preflight_key );
+$runner->assert( $res_recovered_tok['ok'] && ! $res_recovered_tok['deduplicated'], 'preserved pending token succeeds once provider/key are ready' );
+$runner->assert_same( 2, $api_calls, 'valid submission after pre-flight recovery performs exactly 1 API call' );
+$runner->assert_same( 'completed', is_array( $tok_after_4 ) ? ( $tok_after_4['status'] ?? '' ) : '', 'token transitions to completed after real generation' );
+if ( ! empty( $res_recovered_tok['article_id'] ) ) {
+	$created_arts[] = (int) $res_recovered_tok['article_id'];
+}
+if ( ! empty( $res_recovered_tok['post_id'] ) ) {
+	$created_posts[] = (int) $res_recovered_tok['post_id'];
+}
+$preflight_usage_id = (int) $wpdb->get_var(
+	$wpdb->prepare(
+		"SELECT id FROM {$usage_table} WHERE operation = 'article_generation' AND article_id = %d ORDER BY id DESC LIMIT 1",
+		(int) ( $res_recovered_tok['article_id'] ?? 0 )
+	)
+); // phpcs:ignore
+if ( $preflight_usage_id > 0 ) {
+	$created_usage[] = $preflight_usage_id;
+}
+
+// L-2: Free edition explicitly enables article_generation via FeatureManager.
+$free_features = new FeatureManager( FeatureManager::EDITION_FREE );
+$runner->assert( $free_features->is_available( 'article_generation' ), 'FeatureManager Free edition permits Stage 3 article_generation' );
+$runner->assert( ! $free_features->is_available( 'bulk_generation' ), 'FeatureManager keeps bulk_generation locked and unimplemented' );
 
 // --- 8. GeneratePage rendering & capability/nonce subprocess probes ---------
 wp_set_current_user( 0 );

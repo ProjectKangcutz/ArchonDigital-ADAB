@@ -76,8 +76,17 @@ $v2_messages = Installer::install_schema_v2();
 $runner->assert_same( array(), $v2_messages, 'install_schema_v2() is idempotent on re-run' );
 
 update_option( 'adab_schema_version', 1 );
-$runner->assert( MigrationManager::run_pending(), 'MigrationManager upgrades cleanly from v1 to v2' );
-$runner->assert_same( 2, MigrationManager::current_version(), 'schema version advances to TARGET_VERSION 2' );
+$runner->assert( MigrationManager::run_pending(), 'MigrationManager upgrades cleanly from v1 through TARGET_VERSION' );
+$runner->assert_same( MigrationManager::TARGET_VERSION, MigrationManager::current_version(), 'schema version advances to MigrationManager::TARGET_VERSION' );
+$post_mig_indexes = $wpdb->get_col(
+	$wpdb->prepare(
+		"SELECT DISTINCT INDEX_NAME
+		 FROM information_schema.STATISTICS
+		 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s",
+		$usage_table
+	)
+);
+$runner->assert( in_array( 'idx_usage_model_created', $post_mig_indexes, true ), 'Stage 2 index idx_usage_model_created preserved after migration from v1' );
 
 // --- 3. Provider adapters: model normalization, auth headers, no URL key ---
 $captured_requests = array();

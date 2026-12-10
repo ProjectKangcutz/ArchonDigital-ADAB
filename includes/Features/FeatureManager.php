@@ -102,6 +102,13 @@ final class FeatureManager {
 	}
 
 	/**
+	 * Whether a feature is both entitled for the active edition and implemented.
+	 */
+	public function is_available( string $feature ): bool {
+		return $this->entitled( $feature ) && $this->is_implemented( $feature );
+	}
+
+	/**
 	 * @return array<string,array{min:string,stage:int,implemented:bool}>
 	 */
 	public static function registry(): array {

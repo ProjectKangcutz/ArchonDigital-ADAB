@@ -39,6 +39,10 @@ $runner->assert_same( 'free', $invalid->edition(), 'invalid edition falls back t
 $upper = new FeatureManager( 'PREMIUM' );
 $runner->assert_same( 'premium', $upper->edition(), 'edition matching is case-insensitive' );
 
+$runner->assert( $free->is_available( 'article_generation' ), 'free is_available(article_generation) is true' );
+$runner->assert( ! $free->is_available( 'bulk_generation' ), 'free is_available(bulk_generation) is false' );
+$runner->assert( ! $premium->is_available( 'bulk_generation' ), 'premium is_available(bulk_generation) is false until implemented' );
+
 $registry = FeatureManager::registry();
 $runner->assert( isset( $registry['keyword_research'] ), 'registry contains keyword_research' );
 $runner->assert_same( 'premium', $registry['keyword_research']['min'], 'keyword_research requires premium' );

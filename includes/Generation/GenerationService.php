@@ -22,12 +22,14 @@
 
 namespace ArchonDigital\AutoBlog\Generation;
 
+use ArchonDigital\AutoBlog\Features\FeatureManager;
 use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
 use ArchonDigital\AutoBlog\Providers\TextGenerationInterface;
 use ArchonDigital\AutoBlog\Security\SecretDecryptionException;
+use ArchonDigital\AutoBlog\Security\SecretManager;
 use ArchonDigital\AutoBlog\Security\SecretUnavailableException;
 use ArchonDigital\AutoBlog\Usage\UsageLogger;
 
@@ -46,14 +48,24 @@ final class GenerationService {
 	/** @var ArticleRepository */
 	private $articles;
 
+	/** @var FeatureManager */
+	private $features;
+
+	/** @var SecretManager|null */
+	private $secrets;
+
 	public function __construct(
 		?ProviderRegistry $registry = null,
 		?ProviderConfigRepository $config_repo = null,
-		?ArticleRepository $articles = null
+		?ArticleRepository $articles = null,
+		?FeatureManager $features = null,
+		?SecretManager $secrets = null
 	) {
 		$this->registry    = $registry ?? new ProviderRegistry();
 		$this->config_repo = $config_repo ?? new ProviderConfigRepository( $this->registry );
 		$this->articles    = $articles ?? new ArticleRepository();
+		$this->features    = $features ?? new FeatureManager();
+		$this->secrets     = $secrets;
 	}
 
 	/**
@@ -98,6 +110,13 @@ final class GenerationService {
 	 */
 	public function generate_and_save_draft( GenerationRequest $request, int $user_id ): array {
 		global $wpdb;
+
+		if ( ! $this->features->entitled( 'article_generation' ) || ! $this->features->is_implemented( 'article_generation' ) ) {
+			return $this->failure_result(
+				'feature_unavailable',
+				__( 'Single-article generation is unavailable for the current edition or stage.', 'archondigital-autoblog' )
+			);
+		}
 
 		$lock_name = 'adab_gen_' . sha1( $user_id . '|' . $request->idempotency_key );
 		$locked    = isset( $wpdb )
@@ -154,7 +173,7 @@ final class GenerationService {
 				);
 			}
 
-			// 3. Validate and consume the one-time form token BEFORE calling provider.
+			// 3. Verify the one-time form token is still pending (without consuming it yet).
 			$tok_key   = self::token_transient_key( $user_id, $request->idempotency_key );
 			$tok_state = function_exists( 'get_transient' ) ? get_transient( $tok_key ) : false;
 			if ( ! is_array( $tok_state ) || ( $tok_state['status'] ?? '' ) !== 'pending' ) {
@@ -164,18 +183,7 @@ final class GenerationService {
 				);
 			}
 
-			if ( function_exists( 'set_transient' ) ) {
-				set_transient(
-					$tok_key,
-					array(
-						'status'     => 'processing',
-						'started_at' => time(),
-					),
-					self::TOKEN_TTL_SECONDS
-				);
-			}
-
-			// 4. Resolve active provider and configured model/timeout (no automatic fallback).
+			// 4. Verify active provider, interface, and master key readiness BEFORE consuming token.
 			$active_id = $this->config_repo->get_active_provider();
 			if ( $active_id === null ) {
 				return $this->failure_result(
@@ -203,7 +211,7 @@ final class GenerationService {
 
 			$plain_key = null;
 			try {
-				$plain_key = $this->config_repo->decrypt_key( $active_id );
+				$plain_key = $this->config_repo->decrypt_key( $active_id, $this->secrets );
 			} catch ( SecretUnavailableException $e ) {
 				Logger::warning( 'generation', 'Generation aborted: master key unavailable.', array( 'provider' => $active_id ) );
 				return $this->failure_result(
@@ -223,6 +231,9 @@ final class GenerationService {
 			}
 
 			if ( ! is_string( $plain_key ) || trim( $plain_key ) === '' ) {
+				if ( is_string( $plain_key ) && $plain_key !== '' && function_exists( 'sodium_memzero' ) ) {
+					sodium_memzero( $plain_key );
+				}
 				return $this->failure_result(
 					'missing_key',
 					__( 'No encrypted API key is stored for the active provider.', 'archondigital-autoblog' ),
@@ -231,10 +242,22 @@ final class GenerationService {
 				);
 			}
 
-			// 5. Execute single non-retried API call OUTSIDE any DB transaction.
-			$prompt_payload = PromptBuilder::build( $request );
+			// 5. Consume the one-time token ONLY after all pre-flight checks succeed,
+			// then execute a single non-retried API call OUTSIDE any DB transaction.
 			try {
-				$gen = $adapter->generate( $plain_key, $model, $prompt_payload, $timeout );
+				if ( function_exists( 'set_transient' ) ) {
+					set_transient(
+						$tok_key,
+						array(
+							'status'     => 'processing',
+							'started_at' => time(),
+						),
+						self::TOKEN_TTL_SECONDS
+					);
+				}
+
+				$prompt_payload = PromptBuilder::build( $request );
+				$gen            = $adapter->generate( $plain_key, $model, $prompt_payload, $timeout );
 			} finally {
 				if ( function_exists( 'sodium_memzero' ) ) {
 					sodium_memzero( $plain_key );

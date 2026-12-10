@@ -183,17 +183,17 @@ final class ArticleRepository {
 		$excerpt  = trim( (string) ( $post->post_excerpt ?? '' ) );
 		$slug     = $this->build_slug( $title );
 		$author   = $user_id > 0 ? $user_id : (int) ( $post->post_author ?? 0 );
-		$seo_desc = $excerpt !== '' ? substr( $excerpt, 0, 512 ) : '';
+		$seo_desc = $excerpt !== '' ? self::utf8_truncate( $excerpt, 512 ) : '';
 
 		try {
 			$article_id = $this->insert_plugin_records_tx(
 				array(
 					'idempotency_key' => $token,
-					'title'           => substr( $title, 0, 255 ),
+					'title'           => self::utf8_truncate( $title, 255 ),
 					'slug'            => $slug,
 					'content'         => $content,
 					'excerpt'         => $excerpt,
-					'seo_title'       => substr( $title, 0, 255 ),
+					'seo_title'       => self::utf8_truncate( $title, 255 ),
 					'seo_description' => $seo_desc,
 				),
 				$orphan_post_id,
@@ -213,7 +213,7 @@ final class ArticleRepository {
 			$existing_keyword = self::get_primary_keyword( $orphan_post_id );
 			$clean_fallback   = self::sanitize_keyword( $fallback_keyword );
 			if ( $existing_keyword === '' && $clean_fallback !== '' ) {
-				update_post_meta( $orphan_post_id, self::META_KEYWORD, $clean_fallback );
+				update_post_meta( $orphan_post_id, self::META_KEYWORD, self::slash_for_wp( $clean_fallback ) );
 			}
 		}
 
@@ -273,12 +273,12 @@ final class ArticleRepository {
 		$post_data = array(
 			'post_type'    => 'post',
 			'post_status'  => 'draft',
-			'post_title'   => $article['title'],
-			'post_content' => $article['content_html'],
-			'post_excerpt' => $article['excerpt'],
-			'post_name'    => $slug,
+			'post_title'   => self::slash_for_wp( $article['title'] ),
+			'post_content' => self::slash_for_wp( $article['content_html'] ),
+			'post_excerpt' => self::slash_for_wp( $article['excerpt'] ),
+			'post_name'    => self::slash_for_wp( $slug ),
 			'post_author'  => $user_id > 0 ? $user_id : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 ),
-			'meta_input'   => $meta_input,
+			'meta_input'   => self::slash_for_wp( $meta_input ),
 		);
 
 		$post_id = wp_insert_post( $post_data, true );
@@ -564,10 +564,36 @@ final class ArticleRepository {
 		$keyword = (string) preg_replace( '/[\x00-\x1F\x7F]+/u', ' ', $keyword );
 		$keyword = (string) preg_replace( '/\s+/u', ' ', $keyword );
 		$keyword = trim( $keyword );
-		if ( function_exists( 'mb_substr' ) ) {
-			return mb_substr( $keyword, 0, GenerationRequest::MAX_KEYWORD_LEN, 'UTF-8' );
+		return self::utf8_truncate( $keyword, GenerationRequest::MAX_KEYWORD_LEN );
+	}
+
+	/**
+	 * Truncate a UTF-8 string safely by character count (PHP 8.2+ compatible),
+	 * with PCRE `/u` fallback when mbstring is absent.
+	 */
+	public static function utf8_truncate( string $text, int $max_chars ): string {
+		if ( $max_chars <= 0 || $text === '' ) {
+			return '';
 		}
-		return substr( $keyword, 0, GenerationRequest::MAX_KEYWORD_LEN );
+		if ( function_exists( 'mb_substr' ) ) {
+			return mb_substr( $text, 0, $max_chars, 'UTF-8' );
+		}
+		if ( preg_match( '/^.{0,' . $max_chars . '}/us', $text, $matches ) === 1 ) {
+			return $matches[0];
+		}
+		return substr( $text, 0, $max_chars );
+	}
+
+	/**
+	 * Apply WordPress wp_slash() once to strings/arrays passed to wp_insert_post()
+	 * or update_post_meta() so WordPress's internal wp_unslash() preserves literal backslashes.
+	 *
+	 * @template T of string|array<string,mixed>
+	 * @param T $value
+	 * @return T
+	 */
+	private static function slash_for_wp( $value ) {
+		return function_exists( 'wp_slash' ) ? wp_slash( $value ) : $value;
 	}
 
 	private function build_slug( string $title ): string {

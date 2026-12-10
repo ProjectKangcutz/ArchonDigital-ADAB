@@ -1,7 +1,8 @@
 <?php
 /**
- * Stage 1 dashboard: foundation status only. Generation, research,
- * publishing, and automation do not exist yet and are labeled as such.
+ * Plugin status dashboard: foundation, BYOK providers, and Stage 3
+ * single-draft generation overview. Bulk generation, research,
+ * automated publishing, and scheduling remain deferred.
  *
  * @package ArchonDigital\AutoBlog
  */
@@ -53,7 +54,7 @@ final class Dashboard {
 					<?php
 					printf(
 						/* translators: %s: plugin version */
-						esc_html__( 'Foundation stage (Tahap 1) · Version %s', 'archondigital-autoblog' ),
+						esc_html__( 'Single-Draft AI Engine (Stage 3) · Version %s', 'archondigital-autoblog' ),
 						esc_html( ADAB_VERSION )
 					);
 					?>
@@ -62,8 +63,8 @@ final class Dashboard {
 
 			<div class="notice adab-notice">
 				<p>
-					<strong><?php echo esc_html__( 'Foundation build:', 'archondigital-autoblog' ); ?></strong>
-					<?php echo esc_html__( 'Content generation, research, publishing, and automation are not available in this stage. This page verifies the plugin foundation only.', 'archondigital-autoblog' ); ?>
+					<strong><?php echo esc_html__( 'Stage 3 active:', 'archondigital-autoblog' ); ?></strong>
+					<?php echo esc_html__( 'Single-article WordPress draft generation is available on the Generate Article screen. Bulk generation, web research, automated publishing, and scheduling remain deferred to later stages.', 'archondigital-autoblog' ); ?>
 				</p>
 			</div>
 

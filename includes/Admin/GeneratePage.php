@@ -13,6 +13,7 @@
 
 namespace ArchonDigital\AutoBlog\Admin;
 
+use ArchonDigital\AutoBlog\Features\FeatureManager;
 use ArchonDigital\AutoBlog\Generation\ArticleRepository;
 use ArchonDigital\AutoBlog\Generation\GenerationRequest;
 use ArchonDigital\AutoBlog\Generation\GenerationService;
@@ -42,8 +43,10 @@ final class GeneratePage {
 		$active_model   = ( is_array( $active_cfg ) && ! empty( $active_cfg['model'] ) )
 			? (string) $active_cfg['model']
 			: ( $active_adapter !== null ? $active_adapter->default_model() : '' );
+		$features       = new FeatureManager();
+		$feature_ready  = $features->is_available( 'article_generation' );
 		$secrets_ready  = SecretManager::from_config()->is_available();
-		$can_generate   = $active_id !== null && $active_adapter !== null && $has_key && $secrets_ready;
+		$can_generate   = $feature_ready && $active_id !== null && $active_adapter !== null && $has_key && $secrets_ready;
 
 		$articles_repo   = new ArticleRepository();
 		$selected_id     = isset( $_GET['article_id'] ) ? absint( $_GET['article_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
@@ -101,7 +104,9 @@ final class GeneratePage {
 					<p>
 						<span class="adab-badge adab-badge--warn"><?php echo esc_html__( 'Not Ready', 'archondigital-autoblog' ); ?></span>
 						<?php
-						if ( ! $secrets_ready ) {
+						if ( ! $feature_ready ) {
+							echo esc_html__( 'Single-article generation is unavailable for the active edition or stage.', 'archondigital-autoblog' );
+						} elseif ( ! $secrets_ready ) {
 							echo esc_html__( 'Secret encryption (ADAB_MASTER_KEY) is unavailable on this host.', 'archondigital-autoblog' );
 						} elseif ( $active_id === null || $active_adapter === null ) {
 							echo esc_html__( 'No active AI provider is selected.', 'archondigital-autoblog' );

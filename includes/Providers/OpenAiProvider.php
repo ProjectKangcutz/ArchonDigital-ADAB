@@ -307,7 +307,7 @@ final class OpenAiProvider implements ProviderInterface, TextGenerationInterface
 					'type'   => 'json_schema',
 					'name'   => 'adab_article_draft',
 					'strict' => true,
-					'schema' => $prompt_payload['json_schema'],
+					'schema' => self::strict_json_schema( $prompt_payload['json_schema'] ),
 				),
 			);
 		}
@@ -477,6 +477,63 @@ final class OpenAiProvider implements ProviderInterface, TextGenerationInterface
 			'',
 			__( 'OpenAI article generation completed.', 'archondigital-autoblog' )
 		);
+	}
+
+	/**
+	 * Recursively strip JSON Schema validation keywords unsupported by OpenAI
+	 * Responses API `text.format` with `strict: true` (e.g., minItems/maxItems).
+	 *
+	 * @param array<string,mixed> $schema
+	 * @return array<string,mixed>
+	 */
+	public static function strict_json_schema( array $schema ): array {
+		$unsupported = array(
+			'minItems',
+			'maxItems',
+			'uniqueItems',
+			'minLength',
+			'maxLength',
+			'pattern',
+			'minimum',
+			'maximum',
+			'exclusiveMinimum',
+			'exclusiveMaximum',
+			'multipleOf',
+			'format',
+		);
+
+		$out = array();
+		foreach ( $schema as $key => $value ) {
+			if ( in_array( (string) $key, $unsupported, true ) ) {
+				continue;
+			}
+			if ( $key === 'properties' && is_array( $value ) ) {
+				$props = array();
+				foreach ( $value as $prop_name => $prop_schema ) {
+					$props[ $prop_name ] = is_array( $prop_schema )
+						? self::strict_json_schema( $prop_schema )
+						: $prop_schema;
+				}
+				$out['properties'] = $props;
+				continue;
+			}
+			if ( $key === 'items' && is_array( $value ) ) {
+				$out['items'] = self::strict_json_schema( $value );
+				continue;
+			}
+			if ( $key === 'anyOf' && is_array( $value ) ) {
+				$out['anyOf'] = array_map(
+					static function ( $branch ) {
+						return is_array( $branch ) ? self::strict_json_schema( $branch ) : $branch;
+					},
+					$value
+				);
+				continue;
+			}
+			$out[ $key ] = $value;
+		}
+
+		return $out;
 	}
 
 	private function map_http_failure( string $model, int $status, int $duration ): GenerationResult {

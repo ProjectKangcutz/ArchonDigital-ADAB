@@ -50,7 +50,11 @@ if ( $admins ) {
 	$runner->assert( strpos( $html, 'ArchonDigital AutoBlog' ) !== false, 'dashboard shows plugin name' );
 	$runner->assert( strpos( $html, '10 of 10 present' ) !== false, 'dashboard shows 10 of 10 tables' );
 	$runner->assert( strpos( $html, 'Not configured' ) !== false, 'dashboard states providers not configured (Stage 2)' );
-	$runner->assert( strpos( $html, 'not available in this stage' ) !== false, 'dashboard states generation features unavailable' );
+	$runner->assert(
+		strpos( $html, 'Single-article WordPress draft generation is available' ) !== false
+			&& strpos( $html, 'Bulk generation, web research, automated publishing, and scheduling remain deferred' ) !== false,
+		'dashboard reflects Stage 3 single-draft generation and deferred Stage 4 features'
+	);
 	$runner->assert( strpos( $html, Admin::NONCE_ACTION ) !== false || strpos( $html, '_wpnonce' ) !== false, 'diagnostics form carries a nonce field' );
 
 	// FND-012 (unit level): bad nonce fails verification, good nonce passes.
