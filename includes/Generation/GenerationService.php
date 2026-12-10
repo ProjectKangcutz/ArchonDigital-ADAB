@@ -1,21 +1,20 @@
 <?php
 /**
- * Stage 3 single-article generation orchestrator.
+ * Stage 3 & 4 single-article generation orchestrator (AI-only and Web Research).
  *
  * Execution invariants:
  * - Acquires a non-blocking MySQL advisory lock per (user, token) so parallel
  *   identical submissions cannot run concurrently.
+ * - Verifies entitlement (Free for ai_only; Premium for web_research) and
+ *   preflight provider/research readiness BEFORE consuming the one-time token.
  * - Verifies existing `adab_articles.idempotency_key`, recovers any orphan WP
- *   Draft matching `_adab_generation_token`, and consumes the one-time form
- *   token BEFORE making any outbound provider API call.
- * - Executes the provider HTTP POST outside any database transaction, with 0
- *   automatic retries and no fallback to another provider/model.
+ *   Draft matching `_adab_generation_token`, and prevents duplicate generation.
+ * - Executes outbound Tavily search and LLM POST requests outside any DB
+ *   transaction, with 0 automatic retries and zero silent fallback to AI-only
+ *   when Web Research fails or yields 0 valid sources.
  * - Best-effort wipes decrypted API key material via sodium_memzero().
- * - Logs actual token usage (or SQL NULL when omitted by provider) and always
- *   keeps `cost_usd = NULL` in `adab_usage_logs`.
- * - Boundary note: if local persistence crashes after the provider completes,
- *   external API billing may still have occurred (no exactly-once claim across
- *   external provider boundaries).
+ * - Logs LLM usage and at most ONE Tavily `web_research` usage row per run,
+ *   keeping `cost_usd = NULL`.
  *
  * @package ArchonDigital\AutoBlog
  */
@@ -28,6 +27,15 @@ use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
 use ArchonDigital\AutoBlog\Providers\TextGenerationInterface;
+use ArchonDigital\AutoBlog\Research\KeywordAnalyzer;
+use ArchonDigital\AutoBlog\Research\ResearchConfigRepository;
+use ArchonDigital\AutoBlog\Research\ResearchContextBuilder;
+use ArchonDigital\AutoBlog\Research\ResearchProviderInterface;
+use ArchonDigital\AutoBlog\Research\ResearchProviderRegistry;
+use ArchonDigital\AutoBlog\Research\ResearchReferenceFormatter;
+use ArchonDigital\AutoBlog\Research\ResearchRequest;
+use ArchonDigital\AutoBlog\Research\ResearchResult;
+use ArchonDigital\AutoBlog\Research\ResearchSourceRepository;
 use ArchonDigital\AutoBlog\Security\SecretDecryptionException;
 use ArchonDigital\AutoBlog\Security\SecretManager;
 use ArchonDigital\AutoBlog\Security\SecretUnavailableException;
@@ -54,18 +62,33 @@ final class GenerationService {
 	/** @var SecretManager|null */
 	private $secrets;
 
+	/** @var ResearchProviderRegistry */
+	private $research_registry;
+
+	/** @var ResearchConfigRepository */
+	private $research_config_repo;
+
+	/** @var ResearchSourceRepository */
+	private $research_sources;
+
 	public function __construct(
 		?ProviderRegistry $registry = null,
 		?ProviderConfigRepository $config_repo = null,
 		?ArticleRepository $articles = null,
 		?FeatureManager $features = null,
-		?SecretManager $secrets = null
+		?SecretManager $secrets = null,
+		?ResearchProviderRegistry $research_registry = null,
+		?ResearchConfigRepository $research_config_repo = null,
+		?ResearchSourceRepository $research_sources = null
 	) {
-		$this->registry    = $registry ?? new ProviderRegistry();
-		$this->config_repo = $config_repo ?? new ProviderConfigRepository( $this->registry );
-		$this->articles    = $articles ?? new ArticleRepository();
-		$this->features    = $features ?? new FeatureManager();
-		$this->secrets     = $secrets;
+		$this->registry             = $registry ?? new ProviderRegistry();
+		$this->config_repo          = $config_repo ?? new ProviderConfigRepository( $this->registry );
+		$this->research_sources     = $research_sources ?? new ResearchSourceRepository();
+		$this->articles             = $articles ?? new ArticleRepository( null, $this->research_sources );
+		$this->features             = $features ?? new FeatureManager();
+		$this->secrets              = $secrets;
+		$this->research_registry    = $research_registry ?? new ResearchProviderRegistry();
+		$this->research_config_repo = $research_config_repo ?? new ResearchConfigRepository( $this->research_registry );
 	}
 
 	/**
@@ -91,7 +114,8 @@ final class GenerationService {
 	}
 
 	/**
-	 * Generate a single article via the active BYOK provider and persist as WordPress Draft.
+	 * Generate a single article via the active BYOK provider (and optional Web Research)
+	 * and persist as a WordPress Draft.
 	 *
 	 * @return array{
 	 *   ok:bool,
@@ -99,6 +123,9 @@ final class GenerationService {
 	 *   article_id:?int,
 	 *   post_id:?int,
 	 *   keyword:string,
+	 *   research_mode:string,
+	 *   source_count:int,
+	 *   keyword_intent:?string,
 	 *   provider:string,
 	 *   model:string,
 	 *   tokens_in:?int,
@@ -118,6 +145,16 @@ final class GenerationService {
 			);
 		}
 
+		$is_web_research = $request->generation_mode === GenerationRequest::MODE_WEB_RESEARCH;
+		if ( $is_web_research ) {
+			if ( ! $this->features->is_available( 'source_research' ) || ! $this->features->is_available( 'keyword_research' ) ) {
+				return $this->failure_result(
+					'feature_unavailable',
+					__( 'Web Research and Keyword Research require the Premium edition.', 'archondigital-autoblog' )
+				);
+			}
+		}
+
 		$lock_name = 'adab_gen_' . sha1( $user_id . '|' . $request->idempotency_key );
 		$locked    = isset( $wpdb )
 			? (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 0 )', $lock_name ) ) // phpcs:ignore WordPress.DB.DirectDatabaseQuery
@@ -131,45 +168,57 @@ final class GenerationService {
 		}
 
 		try {
-			// 1. Check persisted record by idempotency key before touching provider.
+			// 1. Check persisted record by idempotency key before touching any provider.
 			$existing = $this->articles->find_by_idempotency_key( $request->idempotency_key );
 			if ( $existing !== null ) {
-				$existing_pid = isset( $existing['public_post_id'] ) ? (int) $existing['public_post_id'] : null;
-				$existing_kw  = $existing_pid !== null ? ArticleRepository::get_primary_keyword( $existing_pid ) : '';
+				$existing_id   = (int) $existing['id'];
+				$existing_pid  = isset( $existing['public_post_id'] ) ? (int) $existing['public_post_id'] : null;
+				$existing_kw   = $existing_pid !== null ? ArticleRepository::get_primary_keyword( $existing_pid ) : '';
+				$existing_mode = $existing_pid !== null ? ArticleRepository::get_research_mode( $existing_pid ) : GenerationRequest::MODE_AI_ONLY;
+				$source_count  = count( $this->research_sources->find_by_article_id( $existing_id ) );
 				return array(
-					'ok'           => true,
-					'deduplicated' => true,
-					'article_id'   => (int) $existing['id'],
-					'post_id'      => $existing_pid,
-					'keyword'      => $existing_kw !== '' ? $existing_kw : $request->keyword,
-					'provider'     => '',
-					'model'        => '',
-					'tokens_in'    => null,
-					'tokens_out'   => null,
-					'duration_ms'  => 0,
-					'error_code'   => '',
-					'message'      => __( 'This submission already generated a draft; returning the existing article without calling the provider again.', 'archondigital-autoblog' ),
+					'ok'             => true,
+					'deduplicated'   => true,
+					'article_id'     => $existing_id,
+					'post_id'        => $existing_pid,
+					'keyword'        => $existing_kw !== '' ? $existing_kw : $request->keyword,
+					'research_mode'  => $existing_mode,
+					'source_count'   => $source_count,
+					'keyword_intent' => null,
+					'provider'       => '',
+					'model'          => '',
+					'tokens_in'      => null,
+					'tokens_out'     => null,
+					'duration_ms'    => 0,
+					'error_code'     => '',
+					'message'        => __( 'This submission already generated a draft; returning the existing article without calling the provider again.', 'archondigital-autoblog' ),
 				);
 			}
 
 			// 2. Check and recover any orphan WordPress Draft matching this token.
 			$recovered = $this->articles->recover_orphan_draft_by_token( $request->idempotency_key, $user_id, $request->keyword );
 			if ( $recovered !== null ) {
-				$recovered_pid = isset( $recovered['public_post_id'] ) ? (int) $recovered['public_post_id'] : null;
-				$recovered_kw  = $recovered_pid !== null ? ArticleRepository::get_primary_keyword( $recovered_pid ) : '';
+				$recovered_id   = (int) $recovered['id'];
+				$recovered_pid  = isset( $recovered['public_post_id'] ) ? (int) $recovered['public_post_id'] : null;
+				$recovered_kw   = $recovered_pid !== null ? ArticleRepository::get_primary_keyword( $recovered_pid ) : '';
+				$recovered_mode = $recovered_pid !== null ? ArticleRepository::get_research_mode( $recovered_pid ) : GenerationRequest::MODE_AI_ONLY;
+				$source_count   = count( $this->research_sources->find_by_article_id( $recovered_id ) );
 				return array(
-					'ok'           => true,
-					'deduplicated' => true,
-					'article_id'   => (int) $recovered['id'],
-					'post_id'      => $recovered_pid,
-					'keyword'      => $recovered_kw !== '' ? $recovered_kw : $request->keyword,
-					'provider'     => '',
-					'model'        => '',
-					'tokens_in'    => null,
-					'tokens_out'   => null,
-					'duration_ms'  => 0,
-					'error_code'   => '',
-					'message'      => __( 'Recovered existing WordPress draft for this submission without calling the provider again.', 'archondigital-autoblog' ),
+					'ok'             => true,
+					'deduplicated'   => true,
+					'article_id'     => $recovered_id,
+					'post_id'        => $recovered_pid,
+					'keyword'        => $recovered_kw !== '' ? $recovered_kw : $request->keyword,
+					'research_mode'  => $recovered_mode,
+					'source_count'   => $source_count,
+					'keyword_intent' => null,
+					'provider'       => '',
+					'model'          => '',
+					'tokens_in'      => null,
+					'tokens_out'     => null,
+					'duration_ms'    => 0,
+					'error_code'     => '',
+					'message'        => __( 'Recovered existing WordPress draft for this submission without calling the provider again.', 'archondigital-autoblog' ),
 				);
 			}
 
@@ -183,7 +232,7 @@ final class GenerationService {
 				);
 			}
 
-			// 4. Verify active provider, interface, and master key readiness BEFORE consuming token.
+			// 4. Preflight LLM provider & master key BEFORE consuming token or calling Tavily/LLM.
 			$active_id = $this->config_repo->get_active_provider();
 			if ( $active_id === null ) {
 				return $this->failure_result(
@@ -209,63 +258,210 @@ final class GenerationService {
 				isset( $cfg['timeout_seconds'] ) ? (int) $cfg['timeout_seconds'] : ProviderConfigRepository::DEFAULT_TIMEOUT_SECONDS
 			);
 
-			$plain_key = null;
-			try {
-				$plain_key = $this->config_repo->decrypt_key( $active_id, $this->secrets );
-			} catch ( SecretUnavailableException $e ) {
-				Logger::warning( 'generation', 'Generation aborted: master key unavailable.', array( 'provider' => $active_id ) );
-				return $this->failure_result(
-					'secret_unavailable',
-					__( 'Master key encryption is unavailable. Configure ADAB_MASTER_KEY before generating articles.', 'archondigital-autoblog' ),
-					$active_id,
-					$model
-				);
-			} catch ( SecretDecryptionException $e ) {
-				Logger::error( 'generation', 'Generation aborted: stored key decryption failed.', array( 'provider' => $active_id ) );
-				return $this->failure_result(
-					'secret_decryption_failed',
-					__( 'Stored API key could not be decrypted. Re-save your API key on the Providers page.', 'archondigital-autoblog' ),
-					$active_id,
-					$model
-				);
-			}
+			$plain_key    = null;
+			$research_key = null;
 
-			if ( ! is_string( $plain_key ) || trim( $plain_key ) === '' ) {
-				if ( is_string( $plain_key ) && $plain_key !== '' && function_exists( 'sodium_memzero' ) ) {
-					sodium_memzero( $plain_key );
-				}
-				return $this->failure_result(
-					'missing_key',
-					__( 'No encrypted API key is stored for the active provider.', 'archondigital-autoblog' ),
-					$active_id,
-					$model
-				);
-			}
-
-			// 5. Consume the one-time token ONLY after all pre-flight checks succeed,
-			// then execute a single non-retried API call OUTSIDE any DB transaction.
 			try {
-				if ( function_exists( 'set_transient' ) ) {
-					set_transient(
-						$tok_key,
-						array(
-							'status'     => 'processing',
-							'started_at' => time(),
-						),
-						self::TOKEN_TTL_SECONDS
+				try {
+					$plain_key = $this->config_repo->decrypt_key( $active_id, $this->secrets );
+				} catch ( SecretUnavailableException $e ) {
+					Logger::warning( 'generation', 'Generation aborted: master key unavailable.', array( 'provider' => $active_id ) );
+					return $this->failure_result(
+						'secret_unavailable',
+						__( 'Master key encryption is unavailable. Configure ADAB_MASTER_KEY before generating articles.', 'archondigital-autoblog' ),
+						$active_id,
+						$model
+					);
+				} catch ( SecretDecryptionException $e ) {
+					Logger::error( 'generation', 'Generation aborted: stored key decryption failed.', array( 'provider' => $active_id ) );
+					return $this->failure_result(
+						'secret_decryption_failed',
+						__( 'Stored API key could not be decrypted. Re-save your API key on the Providers page.', 'archondigital-autoblog' ),
+						$active_id,
+						$model
 					);
 				}
 
-				$prompt_payload = PromptBuilder::build( $request );
+				if ( ! is_string( $plain_key ) || trim( $plain_key ) === '' ) {
+					return $this->failure_result(
+						'missing_key',
+						__( 'No encrypted API key is stored for the active provider.', 'archondigital-autoblog' ),
+						$active_id,
+						$model
+					);
+				}
+
+				// 4b. Preflight Research provider & key when Web Research mode is selected.
+				$research_adapter = null;
+				$research_timeout = ResearchConfigRepository::DEFAULT_TIMEOUT_SECONDS;
+				$research_cfg     = null;
+				if ( $is_web_research ) {
+					$res_provider_id = $this->research_config_repo->get_active_provider();
+					if ( $res_provider_id === null ) {
+						return $this->failure_result(
+							'no_active_research_provider',
+							__( 'No active Web Research provider is configured. Configure and activate Tavily on the Providers screen first.', 'archondigital-autoblog' )
+						);
+					}
+
+					$res_adapter = $this->research_registry->get( $res_provider_id );
+					if ( ! ( $res_adapter instanceof ResearchProviderInterface ) ) {
+						return $this->failure_result(
+							'unsupported_research_provider',
+							__( 'The active research provider is unsupported.', 'archondigital-autoblog' )
+						);
+					}
+					$research_adapter = $res_adapter;
+					$research_cfg     = $this->research_config_repo->get( $res_provider_id );
+					$research_timeout = ResearchConfigRepository::sanitize_timeout(
+						isset( $research_cfg['timeout_seconds'] )
+							? (int) $research_cfg['timeout_seconds']
+							: ResearchConfigRepository::DEFAULT_TIMEOUT_SECONDS
+					);
+
+					try {
+						$research_key = $this->research_config_repo->decrypt_key( $res_provider_id, $this->secrets );
+					} catch ( SecretUnavailableException $e ) {
+						Logger::warning( 'research', 'Web Research aborted: master key unavailable.', array( 'provider' => $res_provider_id ) );
+						return $this->failure_result(
+							'secret_unavailable',
+							__( 'Master key encryption is unavailable. Configure ADAB_MASTER_KEY before running Web Research.', 'archondigital-autoblog' )
+						);
+					} catch ( SecretDecryptionException $e ) {
+						Logger::error( 'research', 'Web Research aborted: stored research key decryption failed.', array( 'provider' => $res_provider_id ) );
+						return $this->failure_result(
+							'secret_decryption_failed',
+							__( 'Stored research API key could not be decrypted. Re-save your Tavily API key on the Providers page.', 'archondigital-autoblog' )
+						);
+					}
+
+					if ( ! is_string( $research_key ) || trim( $research_key ) === '' ) {
+						return $this->failure_result(
+							'research_missing_key',
+							__( 'No encrypted API key is stored for the active Web Research provider.', 'archondigital-autoblog' )
+						);
+					}
+				}
+
+				// 5. Consume the one-time token ONLY after all pre-flight checks succeed.
+				$this->set_token_state(
+					$tok_key,
+					array(
+						'status'     => 'processing',
+						'started_at' => time(),
+					)
+				);
+
+				// 5b. Run deterministic keyword analysis and Web Research (Stage 4) if requested.
+				$keyword_analysis = null;
+				$research_context = null;
+				$research_result  = null;
+				$tavily_logged    = false;
+
+				if ( $is_web_research && $research_adapter !== null && is_string( $research_key ) ) {
+					$keyword_analysis = KeywordAnalyzer::analyze( $request->keyword, $request->language );
+					$research_req     = new ResearchRequest(
+						$request->keyword,
+						$request->search_depth,
+						$keyword_analysis->suggested_topic_scope,
+						$request->max_results,
+						$request->time_range
+					);
+
+					try {
+						$research_result = $research_adapter->search( $research_key, $research_req, $research_timeout );
+					} finally {
+						self::wipe_secret( $research_key );
+					}
+
+					if ( ! $research_result->ok ) {
+						$res_err = $research_result->error_code !== '' ? $research_result->error_code : 'research_error';
+						$this->set_token_state(
+							$tok_key,
+							array(
+								'status'     => 'failed',
+								'error_code' => $res_err,
+							)
+						);
+						$this->log_research_usage_once( $research_result, $res_err, null, $tavily_logged );
+						Logger::warning(
+							'research',
+							'Web Research request failed; aborting without AI-only fallback.',
+							array(
+								'provider'    => $research_result->provider,
+								'error_code'  => $res_err,
+								'http_status' => $research_result->http_status,
+								'duration_ms' => $research_result->duration_ms,
+							)
+						);
+						return $this->failure_result(
+							$res_err,
+							$research_result->message,
+							$research_result->provider,
+							'',
+							null,
+							null,
+							$research_result->duration_ms,
+							$request->generation_mode,
+							$keyword_analysis->intent
+						);
+					}
+
+					$research_context = ResearchContextBuilder::build(
+						$research_result,
+						$keyword_analysis,
+						$request->idempotency_key
+					);
+
+					if ( ! $research_context->has_sources() ) {
+						$this->set_token_state(
+							$tok_key,
+							array(
+								'status'     => 'failed',
+								'error_code' => 'no_valid_sources',
+							)
+						);
+						$this->log_research_usage_once( $research_result, 'no_valid_sources', null, $tavily_logged );
+						Logger::warning(
+							'research',
+							'Web Research returned zero valid safe sources after validation; aborting.',
+							array(
+								'provider'       => $research_result->provider,
+								'rejected_count' => $research_context->rejected_count,
+								'duration_ms'    => $research_result->duration_ms,
+							)
+						);
+						return $this->failure_result(
+							'no_valid_sources',
+							__( 'Web Research returned no valid safe sources for this keyword. No draft was generated.', 'archondigital-autoblog' ),
+							$research_result->provider,
+							'',
+							null,
+							null,
+							$research_result->duration_ms,
+							$request->generation_mode,
+							$keyword_analysis->intent
+						);
+					}
+				}
+
+				// 6. Execute single non-retried LLM generation OUTSIDE any DB transaction.
+				$prompt_payload = PromptBuilder::build( $request, null, $research_context );
 				$gen            = $adapter->generate( $plain_key, $model, $prompt_payload, $timeout );
 			} finally {
-				if ( function_exists( 'sodium_memzero' ) ) {
-					sodium_memzero( $plain_key );
-				}
+				self::wipe_secret( $plain_key );
+				self::wipe_secret( $research_key );
 			}
 
 			if ( ! $gen->ok ) {
 				$err_status = $gen->error_code !== '' ? $gen->error_code : 'error';
+				$this->set_token_state(
+					$tok_key,
+					array(
+						'status'     => 'failed',
+						'error_code' => $err_status,
+					)
+				);
 				UsageLogger::record(
 					array(
 						'provider'    => $gen->provider,
@@ -280,6 +476,7 @@ final class GenerationService {
 						'cost_usd'    => null,
 					)
 				);
+				$this->log_research_usage_once( $research_result, $err_status, null, $tavily_logged );
 				Logger::warning(
 					'generation',
 					'Provider generation request failed.',
@@ -298,17 +495,28 @@ final class GenerationService {
 					$gen->model,
 					$gen->tokens_in,
 					$gen->tokens_out,
-					$gen->duration_ms
+					$gen->duration_ms,
+					$request->generation_mode,
+					$keyword_analysis !== null ? $keyword_analysis->intent : null
 				);
 			}
 
-			// 6. Validate and sanitize generated output structure.
+			// 7. Validate and sanitize generated output structure (and disallow ungrounded URLs in Web Research mode).
+			$allowed_urls = $research_context !== null ? $research_context->allowed_urls : null;
 			try {
 				$validated = ArticleValidator::validate(
 					$gen->raw_text,
-					$prompt_payload['available_categories'] ?? null
+					$prompt_payload['available_categories'] ?? null,
+					$allowed_urls
 				);
 			} catch ( ProviderException $e ) {
+				$this->set_token_state(
+					$tok_key,
+					array(
+						'status'     => 'failed',
+						'error_code' => 'invalid_output',
+					)
+				);
 				UsageLogger::record(
 					array(
 						'provider'    => $gen->provider,
@@ -323,6 +531,7 @@ final class GenerationService {
 						'cost_usd'    => null,
 					)
 				);
+				$this->log_research_usage_once( $research_result, 'invalid_output', null, $tavily_logged );
 				Logger::warning(
 					'generation',
 					'Generated output failed structural validation.',
@@ -338,18 +547,39 @@ final class GenerationService {
 					$gen->model,
 					$gen->tokens_in,
 					$gen->tokens_out,
-					$gen->duration_ms
+					$gen->duration_ms,
+					$request->generation_mode,
+					$keyword_analysis !== null ? $keyword_analysis->intent : null
 				);
 			}
 
-			// 7. Persist WordPress Draft + plugin tables with compensation.
+			// 8. Append deterministic References section strictly from validated sources (never LLM URLs).
+			if ( $research_context !== null && $research_context->has_sources() ) {
+				$validated['content_html'] = ResearchReferenceFormatter::append_references(
+					$validated['content_html'],
+					$research_context->sources,
+					$request->language
+				);
+			}
+
+			// 9. Persist WordPress Draft + plugin tables atomically with rollback compensation.
 			try {
 				$saved = $this->articles->save_with_wp_draft(
 					$validated + array( 'keyword' => $request->keyword ),
 					$request->idempotency_key,
-					$user_id
+					$user_id,
+					null,
+					$research_context,
+					$request->generation_mode
 				);
 			} catch ( \Throwable $e ) {
+				$this->set_token_state(
+					$tok_key,
+					array(
+						'status'     => 'failed',
+						'error_code' => 'persist_failed',
+					)
+				);
 				UsageLogger::record(
 					array(
 						'provider'    => $gen->provider,
@@ -364,6 +594,7 @@ final class GenerationService {
 						'cost_usd'    => null,
 					)
 				);
+				$this->log_research_usage_once( $research_result, 'persist_failed', null, $tavily_logged );
 				Logger::error(
 					'generation',
 					'Article persistence failed after provider response; draft rolled back.',
@@ -379,23 +610,23 @@ final class GenerationService {
 					$gen->model,
 					$gen->tokens_in,
 					$gen->tokens_out,
-					$gen->duration_ms
+					$gen->duration_ms,
+					$request->generation_mode,
+					$keyword_analysis !== null ? $keyword_analysis->intent : null
 				);
 			}
 
-			$article_id = (int) $saved['id'];
-			$post_id    = (int) $saved['public_post_id'];
+			$article_id   = (int) $saved['id'];
+			$post_id      = (int) $saved['public_post_id'];
+			$source_count = $research_context !== null ? $research_context->source_count() : 0;
 
-			if ( function_exists( 'set_transient' ) ) {
-				set_transient(
-					$tok_key,
-					array(
-						'status'     => 'completed',
-						'article_id' => $article_id,
-					),
-					self::TOKEN_TTL_SECONDS
-				);
-			}
+			$this->set_token_state(
+				$tok_key,
+				array(
+					'status'     => 'completed',
+					'article_id' => $article_id,
+				)
+			);
 
 			UsageLogger::record(
 				array(
@@ -411,35 +642,41 @@ final class GenerationService {
 					'cost_usd'    => null,
 				)
 			);
+			$this->log_research_usage_once( $research_result, 'success', $article_id, $tavily_logged );
 
 			Logger::info(
 				'generation',
 				'Article draft generated.',
 				array(
-					'provider'    => $gen->provider,
-					'model'       => $gen->model,
-					'article_id'  => $article_id,
-					'post_id'     => $post_id,
-					'word_count'  => $validated['word_count'],
-					'category_id' => $validated['category_id'],
-					'tag_count'   => count( $validated['tags'] ),
-					'has_keyword' => $request->keyword !== '',
+					'provider'      => $gen->provider,
+					'model'         => $gen->model,
+					'article_id'    => $article_id,
+					'post_id'       => $post_id,
+					'word_count'    => $validated['word_count'],
+					'category_id'   => $validated['category_id'],
+					'tag_count'     => count( $validated['tags'] ),
+					'has_keyword'   => $request->keyword !== '',
+					'research_mode' => $request->generation_mode,
+					'source_count'  => $source_count,
 				)
 			);
 
 			return array(
-				'ok'           => true,
-				'deduplicated' => false,
-				'article_id'   => $article_id,
-				'post_id'      => $post_id,
-				'keyword'      => $request->keyword,
-				'provider'     => $gen->provider,
-				'model'        => $gen->model,
-				'tokens_in'    => $gen->tokens_in,
-				'tokens_out'   => $gen->tokens_out,
-				'duration_ms'  => $gen->duration_ms,
-				'error_code'   => '',
-				'message'      => __( 'Article generated and saved as a WordPress Draft.', 'archondigital-autoblog' ),
+				'ok'             => true,
+				'deduplicated'   => false,
+				'article_id'     => $article_id,
+				'post_id'        => $post_id,
+				'keyword'        => $request->keyword,
+				'research_mode'  => $request->generation_mode,
+				'source_count'   => $source_count,
+				'keyword_intent' => $keyword_analysis !== null ? $keyword_analysis->intent : null,
+				'provider'       => $gen->provider,
+				'model'          => $gen->model,
+				'tokens_in'      => $gen->tokens_in,
+				'tokens_out'     => $gen->tokens_out,
+				'duration_ms'    => $gen->duration_ms,
+				'error_code'     => '',
+				'message'        => __( 'Article generated and saved as a WordPress Draft.', 'archondigital-autoblog' ),
 			);
 		} finally {
 			if ( isset( $wpdb ) && $locked === 1 ) {
@@ -449,12 +686,65 @@ final class GenerationService {
 	}
 
 	/**
+	 * Record Tavily/Research search usage AT MOST ONCE per generation request.
+	 */
+	private function log_research_usage_once(
+		?ResearchResult $research_result,
+		string $status,
+		?int $article_id,
+		bool &$already_logged
+	): void {
+		if ( $research_result === null || $already_logged ) {
+			return;
+		}
+		$already_logged = true;
+
+		UsageLogger::record(
+			array(
+				'provider'    => $research_result->provider,
+				'model'       => null,
+				'article_id'  => $article_id,
+				'job_id'      => null,
+				'operation'   => 'web_research',
+				'tokens_in'   => null,
+				'tokens_out'  => null,
+				'units'       => $research_result->credits_used,
+				'duration_ms' => $research_result->duration_ms,
+				'status'      => $status,
+				'cost_usd'    => null,
+			)
+		);
+	}
+
+	/**
+	 * @param array<string,mixed> $state
+	 */
+	private function set_token_state( string $tok_key, array $state ): void {
+		if ( function_exists( 'set_transient' ) ) {
+			set_transient( $tok_key, $state, self::TOKEN_TTL_SECONDS );
+		}
+	}
+
+	/**
+	 * @param mixed $secret
+	 */
+	private static function wipe_secret( &$secret ): void {
+		if ( is_string( $secret ) && $secret !== '' && function_exists( 'sodium_memzero' ) ) {
+			sodium_memzero( $secret );
+		}
+		$secret = null;
+	}
+
+	/**
 	 * @return array{
 	 *   ok:bool,
 	 *   deduplicated:bool,
 	 *   article_id:?int,
 	 *   post_id:?int,
 	 *   keyword:string,
+	 *   research_mode:string,
+	 *   source_count:int,
+	 *   keyword_intent:?string,
 	 *   provider:string,
 	 *   model:string,
 	 *   tokens_in:?int,
@@ -471,21 +761,26 @@ final class GenerationService {
 		string $model = '',
 		?int $tokens_in = null,
 		?int $tokens_out = null,
-		int $duration_ms = 0
+		int $duration_ms = 0,
+		string $research_mode = GenerationRequest::MODE_AI_ONLY,
+		?string $keyword_intent = null
 	): array {
 		return array(
-			'ok'           => false,
-			'deduplicated' => false,
-			'article_id'   => null,
-			'post_id'      => null,
-			'keyword'      => '',
-			'provider'     => $provider,
-			'model'        => $model,
-			'tokens_in'    => $tokens_in,
-			'tokens_out'   => $tokens_out,
-			'duration_ms'  => max( 0, $duration_ms ),
-			'error_code'   => $error_code,
-			'message'      => $message,
+			'ok'             => false,
+			'deduplicated'   => false,
+			'article_id'     => null,
+			'post_id'        => null,
+			'keyword'        => '',
+			'research_mode'  => $research_mode,
+			'source_count'   => 0,
+			'keyword_intent' => $keyword_intent,
+			'provider'       => $provider,
+			'model'          => $model,
+			'tokens_in'      => $tokens_in,
+			'tokens_out'     => $tokens_out,
+			'duration_ms'    => max( 0, $duration_ms ),
+			'error_code'     => $error_code,
+			'message'        => $message,
 		);
 	}
 }

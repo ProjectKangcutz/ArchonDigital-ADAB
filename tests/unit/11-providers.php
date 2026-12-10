@@ -174,7 +174,7 @@ $runner->assert( ! $res_net->ok && $res_net->error_code === 'network_error', 'WP
 
 // --- 5. Repository encryption, fail-closed, blank-key preserve, single active
 $cfg_table      = Database::table_name( 'provider_configs' );
-$existing_cfgs  = $wpdb->get_results( "SELECT * FROM {$cfg_table}", ARRAY_A ); // phpcs:ignore
+$existing_cfgs  = $wpdb->get_results( "SELECT * FROM {$cfg_table} WHERE name = 'default'", ARRAY_A ); // phpcs:ignore
 $created_usage  = array();
 
 $wpdb->query( "DELETE FROM {$cfg_table} WHERE name = 'default'" ); // phpcs:ignore

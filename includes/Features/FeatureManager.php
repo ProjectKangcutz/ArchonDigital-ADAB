@@ -33,9 +33,9 @@ final class FeatureManager {
 	private const FEATURES = array(
 		'basic_dashboard'        => array( 'min' => self::EDITION_FREE, 'stage' => 1, 'implemented' => true ),
 		'article_generation'     => array( 'min' => self::EDITION_FREE, 'stage' => 3, 'implemented' => true ),
+		'keyword_research'       => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => true ),
+		'source_research'        => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => true ),
 		// Recognized centrally; implemented in later stages.
-		'keyword_research'       => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
-		'source_research'        => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
 		'image_retrieval'        => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
 		'ai_image_generation'    => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
 		'publishing_workflow'    => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),

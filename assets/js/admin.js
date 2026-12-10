@@ -46,4 +46,23 @@
 		sync();
 		select.addEventListener('change', sync);
 	});
+
+	var modeRadios = document.querySelectorAll('.adab-gen-mode-radio');
+	var researchOptions = document.getElementById('adab-research-options');
+	if (modeRadios.length > 0 && researchOptions) {
+		var syncResearchMode = function () {
+			var checked = document.querySelector('.adab-gen-mode-radio:checked');
+			var isWeb = checked && checked.value === 'web_research';
+			if (isWeb) {
+				researchOptions.classList.remove('is-hidden');
+			} else {
+				researchOptions.classList.add('is-hidden');
+			}
+		};
+
+		syncResearchMode();
+		modeRadios.forEach(function (radio) {
+			radio.addEventListener('change', syncResearchMode);
+		});
+	}
 })();

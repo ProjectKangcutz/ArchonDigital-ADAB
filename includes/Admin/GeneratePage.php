@@ -19,6 +19,10 @@ use ArchonDigital\AutoBlog\Generation\GenerationRequest;
 use ArchonDigital\AutoBlog\Generation\GenerationService;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
+use ArchonDigital\AutoBlog\Research\ResearchConfigRepository;
+use ArchonDigital\AutoBlog\Research\ResearchProviderRegistry;
+use ArchonDigital\AutoBlog\Research\ResearchRequest;
+use ArchonDigital\AutoBlog\Research\ResearchSourceRepository;
 use ArchonDigital\AutoBlog\Security\Capabilities;
 use ArchonDigital\AutoBlog\Security\SecretManager;
 
@@ -34,23 +38,40 @@ final class GeneratePage {
 			return;
 		}
 
-		$registry       = new ProviderRegistry();
-		$repo           = new ProviderConfigRepository( $registry );
-		$active_id      = $repo->get_active_provider();
-		$active_adapter = $active_id !== null ? $registry->get( $active_id ) : null;
-		$active_cfg     = $active_id !== null ? $repo->get( $active_id ) : null;
-		$has_key        = is_array( $active_cfg ) && ! empty( $active_cfg['has_key'] );
-		$active_model   = ( is_array( $active_cfg ) && ! empty( $active_cfg['model'] ) )
+		$registry         = new ProviderRegistry();
+		$repo             = new ProviderConfigRepository( $registry );
+		$active_id        = $repo->get_active_provider();
+		$active_adapter   = $active_id !== null ? $registry->get( $active_id ) : null;
+		$active_cfg       = $active_id !== null ? $repo->get( $active_id ) : null;
+		$has_key          = is_array( $active_cfg ) && ! empty( $active_cfg['has_key'] );
+		$active_model     = ( is_array( $active_cfg ) && ! empty( $active_cfg['model'] ) )
 			? (string) $active_cfg['model']
 			: ( $active_adapter !== null ? $active_adapter->default_model() : '' );
-		$features       = new FeatureManager();
-		$feature_ready  = $features->is_available( 'article_generation' );
-		$secrets_ready  = SecretManager::from_config()->is_available();
-		$can_generate   = $feature_ready && $active_id !== null && $active_adapter !== null && $has_key && $secrets_ready;
+		$features         = new FeatureManager();
+		$feature_ready    = $features->is_available( 'article_generation' );
+		$res_entitled     = $features->is_available( 'source_research' ) && $features->is_available( 'keyword_research' );
+		$secrets_ready    = SecretManager::from_config()->is_available();
+		$can_generate     = $feature_ready && $active_id !== null && $active_adapter !== null && $has_key && $secrets_ready;
 
-		$articles_repo   = new ArticleRepository();
+		$res_registry     = new ResearchProviderRegistry();
+		$res_repo         = new ResearchConfigRepository( $res_registry );
+		$res_active_id    = $res_repo->get_active_provider();
+		$res_adapter      = $res_active_id !== null ? $res_registry->get( $res_active_id ) : null;
+		$res_cfg          = $res_active_id !== null ? $res_repo->get( $res_active_id ) : null;
+		$res_has_key      = is_array( $res_cfg ) && ! empty( $res_cfg['has_key'] );
+		$can_web_research = $can_generate && $res_entitled && $res_active_id !== null && $res_adapter !== null && $res_has_key;
+		$default_depth    = is_array( $res_cfg ) && ! empty( $res_cfg['default_search_depth'] )
+			? (string) $res_cfg['default_search_depth']
+			: ResearchRequest::DEFAULT_SEARCH_DEPTH;
+		$default_max      = is_array( $res_cfg ) && ! empty( $res_cfg['default_max_results'] )
+			? (int) $res_cfg['default_max_results']
+			: ResearchRequest::DEFAULT_MAX_RESULTS;
+
+		$sources_repo    = new ResearchSourceRepository();
+		$articles_repo   = new ArticleRepository( null, $sources_repo );
 		$selected_id     = isset( $_GET['article_id'] ) ? absint( $_GET['article_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$preview_article = $selected_id > 0 ? $articles_repo->find_by_id( $selected_id ) : null;
+		$preview_sources = ( is_array( $preview_article ) && $selected_id > 0 ) ? $sources_repo->find_by_article_id( $selected_id ) : array();
 		$recent_articles = $articles_repo->recent( 10 );
 
 		$user_id          = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
@@ -67,7 +88,7 @@ final class GeneratePage {
 			<header class="adab-hero">
 				<h1><?php echo esc_html__( 'Article Generator', 'archondigital-autoblog' ); ?></h1>
 				<p class="adab-hero-sub">
-					<?php echo esc_html__( 'Single WordPress Draft Generation · Stage 3 AI Engine', 'archondigital-autoblog' ); ?>
+					<?php echo esc_html__( 'Single WordPress Draft Generation · Stage 4 AI & Web Research Engine', 'archondigital-autoblog' ); ?>
 				</p>
 			</header>
 
@@ -123,6 +144,21 @@ final class GeneratePage {
 						</p>
 					<?php endif; ?>
 				<?php endif; ?>
+
+				<hr />
+				<p>
+					<strong><?php echo esc_html__( 'Web Research (Tavily):', 'archondigital-autoblog' ); ?></strong>
+					<?php if ( $can_web_research ) : ?>
+						<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Ready (Premium)', 'archondigital-autoblog' ); ?></span>
+						<?php echo esc_html( $res_adapter->label() ); ?>
+					<?php elseif ( ! $res_entitled ) : ?>
+						<span class="adab-badge adab-badge--edition"><?php echo esc_html__( 'Premium Required', 'archondigital-autoblog' ); ?></span>
+						<?php echo esc_html__( 'AI-Only mode works on Free; Web Research requires Premium.', 'archondigital-autoblog' ); ?>
+					<?php else : ?>
+						<span class="adab-badge adab-badge--warn"><?php echo esc_html__( 'Not Ready', 'archondigital-autoblog' ); ?></span>
+						<?php echo esc_html__( 'Configure and activate a Tavily API key on the Providers screen to enable Web Research. AI-Only remains usable.', 'archondigital-autoblog' ); ?>
+					<?php endif; ?>
+				</p>
 			</section>
 
 			<section class="adab-card adab-card--wide">
@@ -222,6 +258,75 @@ final class GeneratePage {
 						/>
 					</div>
 
+					<div class="adab-field">
+						<label><?php echo esc_html__( 'Generation Mode', 'archondigital-autoblog' ); ?></label>
+						<fieldset class="adab-radio-group">
+							<label class="adab-radio-option">
+								<input type="radio" name="generation_mode" value="ai_only" checked="checked" class="adab-gen-mode-radio" />
+								<span><?php echo esc_html__( 'AI-Only (Free)', 'archondigital-autoblog' ); ?></span>
+							</label>
+							<label class="adab-radio-option">
+								<input type="radio" name="generation_mode" value="web_research" class="adab-gen-mode-radio" <?php disabled( ! $can_web_research ); ?> />
+								<span>
+									<?php echo esc_html__( 'Web Research (Premium · Tavily)', 'archondigital-autoblog' ); ?>
+									<?php if ( ! $res_entitled ) : ?>
+										<span class="adab-badge adab-badge--edition"><?php echo esc_html__( 'Premium', 'archondigital-autoblog' ); ?></span>
+									<?php elseif ( ! $can_web_research ) : ?>
+										<span class="adab-badge adab-badge--warn"><?php echo esc_html__( 'Configure Tavily first', 'archondigital-autoblog' ); ?></span>
+									<?php endif; ?>
+								</span>
+							</label>
+						</fieldset>
+					</div>
+
+					<div class="adab-research-options" id="adab-research-options">
+						<div class="adab-form-grid">
+							<div class="adab-field">
+								<label for="adab-gen-depth">
+									<?php echo esc_html__( 'Search Depth', 'archondigital-autoblog' ); ?>
+								</label>
+								<select id="adab-gen-depth" name="search_depth" <?php disabled( ! $can_web_research ); ?>>
+									<option value="basic" <?php selected( $default_depth === 'basic' ); ?>>
+										<?php echo esc_html__( 'Basic (default · 1 credit)', 'archondigital-autoblog' ); ?>
+									</option>
+									<option value="advanced" <?php selected( $default_depth === 'advanced' ); ?>>
+										<?php echo esc_html__( 'Advanced (2 credits)', 'archondigital-autoblog' ); ?>
+									</option>
+								</select>
+							</div>
+
+							<div class="adab-field">
+								<label for="adab-gen-max-results">
+									<?php echo esc_html__( 'Max Research Sources (1–8)', 'archondigital-autoblog' ); ?>
+								</label>
+								<input
+									type="number"
+									id="adab-gen-max-results"
+									name="max_results"
+									value="<?php echo esc_attr( (string) $default_max ); ?>"
+									min="<?php echo esc_attr( (string) ResearchRequest::MIN_RESULTS ); ?>"
+									max="<?php echo esc_attr( (string) ResearchRequest::MAX_RESULTS ); ?>"
+									step="1"
+									class="small-text"
+									<?php disabled( ! $can_web_research ); ?>
+								/>
+							</div>
+
+							<div class="adab-field">
+								<label for="adab-gen-time-range">
+									<?php echo esc_html__( 'Time Range (optional)', 'archondigital-autoblog' ); ?>
+								</label>
+								<select id="adab-gen-time-range" name="time_range" <?php disabled( ! $can_web_research ); ?>>
+									<option value=""><?php echo esc_html__( 'Any time', 'archondigital-autoblog' ); ?></option>
+									<option value="day"><?php echo esc_html__( 'Past 24 hours (day)', 'archondigital-autoblog' ); ?></option>
+									<option value="week"><?php echo esc_html__( 'Past week (week)', 'archondigital-autoblog' ); ?></option>
+									<option value="month"><?php echo esc_html__( 'Past month (month)', 'archondigital-autoblog' ); ?></option>
+									<option value="year"><?php echo esc_html__( 'Past year (year)', 'archondigital-autoblog' ); ?></option>
+								</select>
+							</div>
+						</div>
+					</div>
+
 					<p class="adab-save-row">
 						<button type="submit" class="button button-primary adab-submit-btn" <?php disabled( ! $can_generate ); ?>>
 							<?php echo esc_html__( 'Generate Draft', 'archondigital-autoblog' ); ?>
@@ -273,6 +378,7 @@ final class GeneratePage {
 					?>
 					<?php
 					$preview_keyword = ArticleRepository::get_primary_keyword( $preview_post_id );
+					$preview_mode    = ArticleRepository::get_research_mode( $preview_post_id );
 					?>
 					<dl>
 						<dt><?php echo esc_html__( 'Title', 'archondigital-autoblog' ); ?></dt>
@@ -280,6 +386,13 @@ final class GeneratePage {
 
 						<dt><?php echo esc_html__( 'Primary Keyword', 'archondigital-autoblog' ); ?></dt>
 						<dd><?php echo $preview_keyword !== '' ? '<code>' . esc_html( $preview_keyword ) . '</code>' : '—'; ?></dd>
+
+						<dt><?php echo esc_html__( 'Generation Mode', 'archondigital-autoblog' ); ?></dt>
+						<dd>
+							<span class="adab-badge adab-badge--edition">
+								<?php echo esc_html( $preview_mode === GenerationRequest::MODE_WEB_RESEARCH ? __( 'Web Research', 'archondigital-autoblog' ) : __( 'AI-Only', 'archondigital-autoblog' ) ); ?>
+							</span>
+						</dd>
 
 						<dt><?php echo esc_html__( 'Category', 'archondigital-autoblog' ); ?></dt>
 						<dd><?php echo ! empty( $preview_cat_names ) ? esc_html( implode( ', ', $preview_cat_names ) ) : '—'; ?></dd>
@@ -300,6 +413,37 @@ final class GeneratePage {
 					<div class="adab-preview-body">
 						<?php echo wp_kses_post( (string) ( $preview_article['content'] ?? '' ) ); ?>
 					</div>
+
+					<?php if ( ! empty( $preview_sources ) ) : ?>
+						<div class="adab-preview-sources">
+							<h3><?php echo esc_html__( 'Research Sources Used', 'archondigital-autoblog' ); ?></h3>
+							<ul>
+								<?php foreach ( $preview_sources as $src ) : ?>
+									<?php
+									$raw_src_url = isset( $src['source_url'] ) ? (string) $src['source_url'] : '';
+									$safe_url    = esc_url( $raw_src_url, array( 'http', 'https' ) );
+									$src_title   = isset( $src['title'] ) && trim( (string) $src['title'] ) !== ''
+										? (string) $src['title']
+										: (string) ( $src['domain'] ?? $raw_src_url );
+									if ( $safe_url === '' ) {
+										continue;
+									}
+									?>
+									<li>
+										<a href="<?php echo $safe_url; ?>" target="_blank" rel="noopener noreferrer">
+											<?php echo esc_html( $src_title ); ?>
+										</a>
+										<?php if ( ! empty( $src['domain'] ) ) : ?>
+											&mdash; <span><?php echo esc_html( (string) $src['domain'] ); ?></span>
+										<?php endif; ?>
+										<?php if ( ! empty( $src['published_date'] ) ) : ?>
+											<span>(<?php echo esc_html( (string) $src['published_date'] ); ?>)</span>
+										<?php endif; ?>
+									</li>
+								<?php endforeach; ?>
+							</ul>
+						</div>
+					<?php endif; ?>
 
 					<?php if ( is_string( $preview_edit_link ) && $preview_edit_link !== '' ) : ?>
 						<p class="adab-preview-actions">

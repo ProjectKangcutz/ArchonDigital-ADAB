@@ -32,6 +32,7 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
 | 10 Lint | `php -l` on all plugin PHP files |
 | 11 BYOK Providers | Stage 2 class autoloading, schema v2 migration/idempotency, Gemini/OpenAI headers & normalization, no URL key leaks, redirect=0 & sslverify=true, HTTP 200/3xx/4xx/5xx/`WP_Error` mapping, encrypted repo & single-active invariant, fail-closed without `ADAB_MASTER_KEY`, SQL NULL integrity in `UsageLogger`, capability/nonce probes, secret-free HTML |
 | 12 Article Generation | Stage 3 class autoloading, schema v3 (`idempotency_key` + `uq_articles_idempotency`) & v2→v3 migration, `HttpTransport::post_json()` (`5..120s`, HTTPS-only), Gemini & OpenAI mock generation (no `temperature`, `thought` filtering, reasoning-before-message, `refusal`/`incomplete`/`SAFETY`), `GenerationRequest` Primary Keyword (`2–120` chars), `PromptBuilder` & `ArticleValidator` (`wp_kses_post`, `<h1>`→`<h2>`, WP category validation & tag dedupe/fallbacks), WP Draft creation (`_adab_primary_keyword` + taxonomy assignment/resilience + compensation rollback + orphan recovery), `GenerationService` deduplication & `UsageLogger`, `GeneratePage` & capability/nonce probes |
+| 13 Web Research Engine | Stage 4 class autoloading, schema v4 (`adab_research_sources` columns/indexes + `v3→v4` migration), `HttpTransport` 2 MiB response cap (`response_too_large`), `TavilyProvider` (`GET /usage` 0-credit check, `POST /search` clamped `1..8`, `include_answer/images/raw_content=false`, `include_usage=true`, HTTP `302/400/401/403/429/432/433/500` mapping, 0 retries), `KeywordAnalyzer` 5 intents (0 API calls), `ResearchContextBuilder` SSRF/URL validation + tracking/fragment stripping + SHA-256 deduplication + delimiter stripping, `ArticleValidator` link allowlist & `ResearchReferenceFormatter` (`References`/`Referensi`), `ResearchConfigRepository` isolation from LLM rows, Free vs Premium gate enforcement, `ai_only` regression without Tavily, full E2E mock `web_research` Draft + single `web_research` usage row + `keyword_id` metric preservation, fail-closed on Tavily error/`no_valid_sources`, dual-NULL guard & InnoDB rollback leaving 0 orphan sources, `ProvidersPage`/`GeneratePage`/Draft meta box rendering, & `research_*` capability/nonce probes |
 
 ## Reference environment results
 
@@ -43,27 +44,37 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
 - Activation created exactly 10 InnoDB tables; schema version option = 1;
   administrator holds all 4 capabilities.
 
-### Stage 2 & Stage 3 verification
-- Suites `11-providers.php` and `12-generation.php`, schema migrations (`v1→v2→v3`),
-  and subprocess probes require a CLI PHP 8.2+ runtime with WordPress and MySQL
-  (`php tests/run.php`).
-- Adapter and generation tests in Suites 11 and 12 use an injected `HttpTransport`
-  mock sender. Live outbound generation tests across the 4 Stage 3 presets
+### Stage 2–4 verification
+- Suites `11-providers.php`, `12-generation.php`, and `13-research.php`, schema
+  migrations (`v1→v2→v3→v4`), and subprocess capability/nonce probes require a
+  CLI PHP 8.2+ runtime with WordPress and MySQL (`php tests/run.php`).
+- In this container environment (no `php` binary, no live WordPress/MySQL
+  instance), Stage 4 PHP syntax (`php -l`) and CLI suite execution
+  (`php tests/run.php`) are **NOT RUN** and must be verified locally on
+  Laragon/WordPress before Stage 4 acceptance.
+- Adapter and generation tests in Suites 11, 12, and 13 use an injected
+  `HttpTransport` mock sender. Live outbound generation across LLM presets
   (`gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gpt-6.2-sol`, `gpt-6.2-astra`)
-  require real user BYOK credentials in a live WordPress environment and remain
-  **NOT RUN** until executed manually with live keys.
+  and live Tavily `/usage` + `/search` require real BYOK credentials in a live
+  WordPress environment and remain **NOT RUN**.
 
 ## Not run / limitations (honest gaps)
 
+- **Stage 4 PHP syntax (`php -l`) & runtime suite (`php tests/run.php`)**:
+  **NOT RUN** in the container environment (`php` binary and WordPress/MySQL
+  absent); required on Laragon before acceptance.
 - **MariaDB 10.6**: no MariaDB instance in the reference environment.
   DDL was written conservatively for compatibility (see DATABASE.md), but
   MariaDB execution is **NOT RUN**.
 - **WordPress 6.8 exactly**: reference site runs WordPress 7.2. Only stable
   APIs (present since ≤6.8) are used, but a 6.8 run is **NOT RUN**.
-- **Live 4-preset AI generation (`gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gpt-6.2-sol`, `gpt-6.2-astra`)**: **NOT RUN** in automated suite (no live API keys in test environment).
-- **Authenticated browser visual check** of the Dashboard, Providers, and Generate Article screens:
-  no browser session is available to the automated environment. Visual/CSS
-  confirmation in a real browser remains for manual review.
+- **Live LLM & Tavily BYOK requests**: **NOT RUN** in automated suite (no live
+  API keys in test environment).
+- **Authenticated browser visual check** of the Dashboard, Providers (LLM & Web
+  Research), Generate Article (AI-Only vs Web Research toggle), and Edit Draft
+  meta box screens: no browser session is available to the automated
+  environment. Visual/CSS confirmation in a real browser remains for manual
+  review.
 - **Alternative `$wpdb` prefix end-to-end install**: prefix handling is
   proven by construction (every table name derives from `$wpdb->prefix`,
   unit-checked with an explicit alternate prefix, and source-scanned for

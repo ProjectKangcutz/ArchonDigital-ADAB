@@ -1,4 +1,4 @@
-# ArchonDigital AutoBlog — Database Schema v3
+# ArchonDigital AutoBlog — Database Schema v4
 
 All tables: InnoDB, WordPress charset/collation (`$wpdb->get_charset_collate()`),
 physical names built from the active prefix (`{$prefix}adab_<name>` — never
@@ -65,23 +65,47 @@ article_id BIGINT UNSIGNED NOT NULL; version_number INT UNSIGNED NOT NULL;
 title/content/change_note NULL; created_by BIGINT UNSIGNED NULL (WP user).
 UNIQUE `uq_article_version (article_id, version_number)` — one row per version.
 
-### adab_research_sources
-article_id NOT NULL; job_id NULL (traceability); url_hash CHAR(64) NOT NULL
-(SHA-256 of normalized URL); source_url TEXT NOT NULL; title/snippet/domain;
-relevance_score DECIMAL(5,4) NULL. UNIQUE `uq_source_per_article
-(article_id, url_hash)` — same source cannot attach twice to one article.
+### adab_research_sources *(upgraded in schema v4)*
+| Column | Type | Notes |
+|---|---|---|
+| article_id | BIGINT UNSIGNED NULL | Linked `adab_articles.id`; nullable in v4 for session-staged sources |
+| job_id | BIGINT UNSIGNED NULL | Optional batch/job traceability |
+| provider | VARCHAR(64) NOT NULL DEFAULT 'tavily' | Research provider ID (`tavily`) |
+| research_token | VARCHAR(64) NULL | 64-hex generation/session correlation token |
+| url_hash | CHAR(64) NOT NULL | SHA-256 of normalized canonical URL |
+| source_url | TEXT NOT NULL | Validated `http`/`https` public URL (tracking params & fragments stripped) |
+| title | VARCHAR(255) NULL | Plain-text sanitized title |
+| snippet | TEXT NULL | Plain-text sanitized excerpt (`<= 500` chars) |
+| extracted_content | LONGTEXT NULL | Reserved (`NULL` when `include_raw_content=false`) |
+| domain | VARCHAR(191) NULL | Normalized hostname |
+| relevance_score | DECIMAL(5,4) NULL | Clamped `0.0000..1.0000` |
+| published_date | VARCHAR(64) NULL | Validated date string or `NULL` |
+| fetched_at | DATETIME NULL | UTC retrieval timestamp |
+| created_at | DATETIME NOT NULL | UTC insert timestamp |
+
+Indexes: `UNIQUE uq_source_per_article (article_id, url_hash)`,
+`UNIQUE uq_source_per_session (research_token, url_hash)`,
+`KEY idx_research_article (article_id)`, `KEY idx_research_token (research_token)`.
+Application invariant: `ResearchSourceRepository::save_sources()` rejects rows
+where both `article_id` and `research_token` are empty/null so MySQL/MariaDB
+NULL-unique semantics cannot bypass deduplication.
 
 ### adab_provider_configs
 provider VARCHAR(64) NOT NULL; name VARCHAR(128) DEFAULT 'default';
 UNIQUE `uq_provider_name (provider, name)`.
-Secret fields (ciphertext only, populated in Stage 2):
+- LLM providers (`gemini`, `openai`) use `name = 'default'`.
+- Research providers (`tavily`) use `name = 'research'`, strictly isolated from
+  LLM provider queries, locking (`adab_res_cfg_*`), and `is_active` state.
+Secret fields (ciphertext only, populated in Stage 2/4):
 `encrypted_key TEXT NULL`, `key_alg VARCHAR(64) NULL`
 (`sodium-xchacha20poly1305-ietf` | `openssl-aes-256-gcm`),
 `key_nonce VARCHAR(64) NULL` (base64), `key_tag VARCHAR(64) NULL` (base64,
 OpenSSL only; Sodium embeds the tag), `key_version INT UNSIGNED DEFAULT 1`
 (master-key generation for rotation). `settings_json LONGTEXT NULL` holds
-NON-secret settings only (`model`, `timeout_seconds`). `is_active TINYINT DEFAULT 0`
-(at most one row has `is_active = 1`, enforced server-side via advisory lock + InnoDB transaction).
+NON-secret settings only (e.g., `model`, `timeout_seconds`,
+`default_search_depth`, `default_max_results`). `is_active TINYINT DEFAULT 0`
+(at most one active row per `name` scope, enforced server-side via advisory lock
++ InnoDB transaction).
 
 ### adab_usage_logs
 provider VARCHAR(64); model VARCHAR(128) NULL *(added in schema v2)*;
@@ -91,10 +115,15 @@ duration_ms INT UNSIGNED NULL; status VARCHAR(32) DEFAULT 'success'.
 Indexes: `idx_usage_provider_created (provider, created_at)`,
 `idx_usage_model_created (model, created_at)` *(added in schema v2)*,
 `idx_usage_job (job_id)`.
-Stage 2 `connection_test` rows omit `tokens_in`, `tokens_out`, `cost_usd`,
-`job_id`, and `article_id` so MySQL stores `NULL` rather than fabricated zero metrics.
-Stage 3 `article_generation` rows store actual provider `tokens_in` / `tokens_out`
-when reported by the API (otherwise SQL `NULL`) and always keep `cost_usd = NULL`.
+Stage 2 `connection_test` and Stage 4 `research_connection_test` rows omit
+`tokens_in`, `tokens_out`, `cost_usd`, `job_id`, and `article_id` so MySQL stores
+`NULL` rather than fabricated zero metrics (`research_connection_test` also keeps
+`model = NULL` and `units = NULL`).
+Stage 3/4 `article_generation` rows store actual provider `tokens_in` /
+`tokens_out` when reported by the API (otherwise SQL `NULL`) and always keep
+`cost_usd = NULL`. Stage 4 `web_research` rows record at most one row per run
+with `provider = 'tavily'`, `model = NULL`, `units = usage.credits` when
+reported by Tavily (otherwise `NULL`), and `cost_usd = NULL`.
 
 ### adab_logs
 level VARCHAR(16) (debug|info|warning|error); context VARCHAR(64);

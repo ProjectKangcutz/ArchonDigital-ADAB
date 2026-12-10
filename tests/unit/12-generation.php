@@ -112,8 +112,8 @@ $v3_messages = Installer::install_schema_v3();
 $runner->assert_same( array(), $v3_messages, 'install_schema_v3() is idempotent on re-run' );
 
 update_option( 'adab_schema_version', 2 );
-$runner->assert( MigrationManager::run_pending(), 'MigrationManager upgrades cleanly from v2 to v3' );
-$runner->assert_same( 3, MigrationManager::current_version(), 'schema version advances to TARGET_VERSION 3' );
+$runner->assert( MigrationManager::run_pending(), 'MigrationManager upgrades cleanly from v2 through TARGET_VERSION' );
+$runner->assert_same( MigrationManager::TARGET_VERSION, MigrationManager::current_version(), 'schema version advances to MigrationManager::TARGET_VERSION' );
 
 // --- 3. HttpTransport::post_json() hardening --------------------------------
 $captured_posts = array();
@@ -660,7 +660,7 @@ if ( is_array( $warn_log ) && isset( $warn_log['id'] ) ) {
 }
 
 // --- 7. GenerationService end-to-end idempotency, lock, & UsageLogger -------
-$existing_cfgs   = $wpdb->get_results( "SELECT * FROM {$cfg_table}", ARRAY_A ); // phpcs:ignore
+$existing_cfgs   = $wpdb->get_results( "SELECT * FROM {$cfg_table} WHERE name = 'default'", ARRAY_A ); // phpcs:ignore
 $prev_master_env = getenv( 'ADAB_MASTER_KEY' );
 $need_temp_env   = ! ( defined( 'ADAB_MASTER_KEY' ) && is_string( ADAB_MASTER_KEY ) && ADAB_MASTER_KEY !== '' )
 	&& ( $prev_master_env === false || $prev_master_env === '' );

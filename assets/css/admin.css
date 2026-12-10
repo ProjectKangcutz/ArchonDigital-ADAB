@@ -247,6 +247,51 @@
 	margin: 14px 0 0;
 }
 
+.adab-research-provider-box {
+	background: #f9fbfd;
+	border: 1px solid #dfe6ef;
+	border-radius: 8px;
+	padding: 14px 16px;
+	margin-top: 12px;
+}
+
+.adab-research-provider-box h3 {
+	margin: 0 0 10px;
+	font-size: 15px;
+	color: #10243b;
+}
+
+.adab-research-options {
+	background: #f3f6fa;
+	border: 1px solid #dfe6ef;
+	border-radius: 8px;
+	padding: 12px 14px;
+	margin-top: 12px;
+}
+
+.adab-research-options.is-hidden {
+	display: none;
+}
+
+.adab-preview-sources {
+	background: #f3f6fa;
+	border: 1px solid #dfe6ef;
+	border-radius: 8px;
+	padding: 14px 18px;
+	margin-top: 14px;
+}
+
+.adab-preview-sources h3 {
+	margin: 0 0 8px;
+	font-size: 14px;
+	color: #10243b;
+}
+
+.adab-preview-sources ul {
+	margin: 0;
+	padding-left: 18px;
+}
+
 @media (max-width: 600px) {
 	.adab-hero,
 	.adab-notice,

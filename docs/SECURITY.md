@@ -2,10 +2,10 @@
 
 ## Capabilities
 
-| Capability | Granted to (Stages 1–3) | Intended surface |
+| Capability | Granted to (Stages 1–4) | Intended surface |
 |---|---|---|
-| `manage_adab_settings` | administrator | Dashboard, Providers screen, diagnostics, and provider save/test/clear actions |
-| `manage_adab_content` | administrator | Generate Article screen, single-article generation endpoint, Draft preview |
+| `manage_adab_settings` | administrator | Dashboard, Providers screen (LLM & Web Research BYOK), diagnostics, and provider save/test/clear actions |
+| `manage_adab_content` | administrator | Generate Article screen, single-article generation endpoint, Draft preview, Edit Draft meta box |
 | `manage_adab_queue` | administrator | Future queue administration |
 | `view_adab_logs` | administrator | Future log viewer |
 
@@ -20,15 +20,31 @@ the initial attack surface minimal.
   (direct-access blocked; verified per-file in tests).
 - Every state-changing endpoint enforces its dedicated capability AND nonce
   (`check_admin_referer`): `adab_run_diagnostics`, `adab_save_providers`,
-  `adab_test_provider`, and `adab_clear_provider_key` require `manage_adab_settings`;
+  `adab_test_provider`, `adab_clear_provider_key`,
+  `adab_save_research_provider`, `adab_test_research_provider`, and
+  `adab_clear_research_key` require `manage_adab_settings`;
   `adab_generate_article` requires `manage_adab_content`. Failures return a
   generic 403 without internal detail.
 - All input is sanitized (`sanitize_key`, `sanitize_text_field`, `wp_unslash`,
   bounds clamping) and all output escaped (`esc_html`/`esc_attr`/`esc_url`).
-- Stage 3 prompt construction separates trusted system instructions from
-  untrusted topic/audience inputs wrapped in `<topic_input>` / `<audience_input>`
-  with `<` and `>` stripped; model-generated HTML is sanitized via
-  `wp_kses_post()` (with `<h1>` demoted to `<h2>`) before storage or preview.
+- Prompt construction separates trusted system instructions from untrusted user
+  inputs (`<topic_input>`, `<audience_input>`, `<primary_keyword_input>`,
+  `<keyword_intent>`) and untrusted Web Research snippets
+  (`<research_sources type="untrusted_data">`) with `<` and `>` stripped;
+  model-generated HTML is sanitized via `wp_kses_post()` (with `<h1>` demoted to
+  `<h2>`) before storage or preview.
+- **Web Research URL / SSRF hardening & link allowlist**:
+  - WordPress PHP never fetches result URLs returned by Tavily.
+  - `ResearchContextBuilder` validates every source URL: strictly `http`/`https`,
+    no embedded `user:pass@` credentials, blocks `localhost`/`.localhost`/`.local`/
+    `.internal`/`.localdomain`, blocks obfuscated decimal/hex/octal IPv4 forms,
+    rejects private/loopback/link-local/CGNAT/multicast/reserved IPv4 & IPv6
+    ranges (including `::ffff:0:0/96` IPv4-mapped IPv6), and strips `#fragment` +
+    tracking query params (`utm_*`, `fbclid`, `gclid`, etc.).
+  - In `web_research` mode, `ArticleValidator` strips any `<a href>` whose URL is
+    not in the validated source allowlist down to plain inner text, and
+    `ResearchReferenceFormatter` appends links strictly with `esc_url()` +
+    `rel="noopener noreferrer"`.
 - Stored API keys are never rendered into HTML, JavaScript, URLs, logs, or
   one-shot transient notices. Password inputs always render empty (`value=""`);
   leaving a key field blank preserves the existing ciphertext.
@@ -36,11 +52,12 @@ the initial attack surface minimal.
   variables right after encryption or outbound requests (note: PHP cannot
   guarantee erasure of every copy created earlier by SAPI/string internals).
 - Outbound provider requests use `HttpTransport` (`wp_safe_remote_get()` bounded
-  `5..30s` for metadata tests; `wp_safe_remote_post()` bounded `5..120s` for
-  generation) with HTTPS-only enforcement, `redirection => 0`, `sslverify => true`,
-  and `0` automatic retries. API keys are sent strictly in HTTP headers
-  (`x-goog-api-key` for Gemini, `Authorization: Bearer` for OpenAI), never in
-  URL query strings or paths.
+  `5..30s` for metadata/usage tests; `wp_safe_remote_post()` bounded `5..120s`
+  for generation and `5..60s` for Tavily search) with HTTPS-only enforcement,
+  `redirection => 0`, `sslverify => true`, `limit_response_size => 2 MiB + 1`
+  (2 MiB hard body cap), and `0` automatic retries. API keys are sent strictly
+  in HTTP headers (`x-goog-api-key` for Gemini, `Authorization: Bearer` for
+  OpenAI and Tavily), never in URL query strings or paths.
 - Upstream error bodies and request headers are never forwarded into admin
   notices, exceptions, `adab_usage_logs`, or `adab_logs`.
 - Idempotency guarantees prevent duplicate local draft creation and duplicate
@@ -119,8 +136,10 @@ for OpenSSL payloads, so a ciphertext cannot be transplanted between rows.
 `FeatureManager` is the single source of truth for Free/Premium. Edition
 sources (priority): constructor argument (tests) → `ADAB_EDITION` constant
 → `adab_edition` filter → `free`. Entitlement (`entitled()`) is separate
-from implementation (`is_implemented()`, Stages 1–3 = dashboard,
-`provider_byok`, `article_generation` for Free; Premium capabilities such as
-research, AI images, bulk generation, and publishing workflow remain unimplemented
-at Stage 3), so deferred features are tracked centrally without pretending they
-exist. No license server or activation system exists in Stage 3.
+from implementation (`is_implemented()`): Stages 1–4 mark `basic_dashboard` and
+single-draft `article_generation` (`ai_only`) implemented for Free, and
+`keyword_research` + `source_research` (`web_research`) implemented for Premium.
+Premium capabilities such as AI images, bulk generation, queue/scheduling, and
+publishing workflow remain `implemented: false` in Stage 4, so deferred features
+are tracked centrally without pretending they exist. No license server or
+activation system exists in Stage 4.

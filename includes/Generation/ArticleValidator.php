@@ -17,6 +17,7 @@
 namespace ArchonDigital\AutoBlog\Generation;
 
 use ArchonDigital\AutoBlog\Providers\ProviderException;
+use ArchonDigital\AutoBlog\Research\ResearchContextBuilder;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -39,6 +40,7 @@ final class ArticleValidator {
 	 * Parse, validate, and sanitize a raw JSON string from a provider adapter.
 	 *
 	 * @param array<int,array{id:int,name?:string}|int>|null $available_categories Optional category list override.
+	 * @param string[]|null                                  $allowed_source_urls  Optional allowlist of validated research URLs.
 	 * @return array{
 	 *   title:string,
 	 *   excerpt:string,
@@ -51,7 +53,11 @@ final class ArticleValidator {
 	 * }
 	 * @throws ProviderException On invalid JSON, missing core fields, or inadequate structure/length.
 	 */
-	public static function validate( string $raw_text, ?array $available_categories = null ): array {
+	public static function validate(
+		string $raw_text,
+		?array $available_categories = null,
+		?array $allowed_source_urls = null
+	): array {
 		$clean_json = self::strip_bom_and_fence( $raw_text );
 		$decoded    = json_decode( $clean_json, true );
 
@@ -92,7 +98,11 @@ final class ArticleValidator {
 
 		$content_html = function_exists( 'wp_kses_post' )
 			? trim( wp_kses_post( $raw_html ) )
-			: trim( strip_tags( $raw_html, '<h2><h3><h4><p><ul><ol><li><strong><em><blockquote><code><pre><br>' ) );
+			: trim( strip_tags( $raw_html, '<h2><h3><h4><p><ul><ol><li><strong><em><blockquote><code><pre><br><a>' ) );
+
+		if ( $allowed_source_urls !== null ) {
+			$content_html = self::strip_disallowed_links( $content_html, $allowed_source_urls );
+		}
 
 		if ( $content_html === '' || self::str_len( $content_html ) > self::MAX_CONTENT_CHARS ) {
 			throw new ProviderException(
@@ -248,6 +258,51 @@ final class ArticleValidator {
 		}
 
 		return $clean_tags;
+	}
+
+	/**
+	 * In Web Research mode, strip any `<a href="...">text</a>` whose URL does
+	 * not match the validated research source allowlist down to plain text.
+	 *
+	 * @param string[] $allowed_source_urls
+	 */
+	private static function strip_disallowed_links( string $html, array $allowed_source_urls ): string {
+		$allow_map = array();
+		foreach ( $allowed_source_urls as $url ) {
+			if ( ! is_string( $url ) ) {
+				continue;
+			}
+			$norm = ResearchContextBuilder::normalize_and_validate_url( $url );
+			if ( $norm !== null ) {
+				$allow_map[ $norm ] = true;
+			}
+		}
+
+		$result = preg_replace_callback(
+			'/<a\b([^>]*)>(.*?)<\/a>/is',
+			static function ( array $matches ) use ( $allow_map ): string {
+				$attrs      = $matches[1];
+				$inner_html = $matches[2];
+				$plain_text = self::clean_plain_text( $inner_html );
+
+				if ( preg_match( '/\bhref\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))/i', $attrs, $href_m ) !== 1 ) {
+					return $plain_text;
+				}
+				$raw_href = $href_m[1] !== '' ? $href_m[1] : ( $href_m[2] !== '' ? $href_m[2] : ( $href_m[3] ?? '' ) );
+				$decoded  = html_entity_decode( $raw_href, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+				$norm     = ResearchContextBuilder::normalize_and_validate_url( $decoded );
+
+				if ( $norm === null || ! isset( $allow_map[ $norm ] ) ) {
+					return $plain_text;
+				}
+
+				$safe_url = function_exists( 'esc_url' ) ? esc_url( $norm, array( 'http', 'https' ) ) : htmlspecialchars( $norm, ENT_QUOTES, 'UTF-8' );
+				return '<a href="' . $safe_url . '" target="_blank" rel="noopener noreferrer">' . $inner_html . '</a>';
+			},
+			$html
+		);
+
+		return is_string( $result ) ? $result : $html;
 	}
 
 	private static function strip_bom_and_fence( string $text ): string {

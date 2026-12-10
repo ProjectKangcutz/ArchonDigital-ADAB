@@ -19,7 +19,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class MigrationManager {
 
-	public const TARGET_VERSION = 3;
+	public const TARGET_VERSION = 4;
 	private const OPTION_KEY    = 'adab_schema_version';
 
 	public static function current_version(): int {
@@ -84,6 +84,9 @@ final class MigrationManager {
 			},
 			3 => static function () {
 				Installer::install_schema_v3();
+			},
+			4 => static function () {
+				Installer::install_schema_v4();
 			},
 		);
 	}

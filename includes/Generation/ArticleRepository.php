@@ -23,20 +23,31 @@ namespace ArchonDigital\AutoBlog\Generation;
 use ArchonDigital\AutoBlog\Database\Database;
 use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
+use ArchonDigital\AutoBlog\Research\KeywordAnalysisResult;
+use ArchonDigital\AutoBlog\Research\ResearchContext;
+use ArchonDigital\AutoBlog\Research\ResearchSourceRepository;
 
 defined( 'ABSPATH' ) || exit;
 
 final class ArticleRepository {
 
-	public const META_TOKEN      = '_adab_generation_token';
-	public const META_ARTICLE_ID = '_adab_article_id';
-	public const META_KEYWORD    = '_adab_primary_keyword';
+	public const META_TOKEN         = '_adab_generation_token';
+	public const META_ARTICLE_ID    = '_adab_article_id';
+	public const META_KEYWORD       = '_adab_primary_keyword';
+	public const META_RESEARCH_MODE = '_adab_research_mode';
 
 	/** @var callable|null */
 	private $taxonomy_applier;
 
-	public function __construct( ?callable $taxonomy_applier = null ) {
+	/** @var ResearchSourceRepository */
+	private $research_sources;
+
+	public function __construct(
+		?callable $taxonomy_applier = null,
+		?ResearchSourceRepository $research_sources = null
+	) {
 		$this->taxonomy_applier = $taxonomy_applier;
+		$this->research_sources = $research_sources ?? new ResearchSourceRepository();
 	}
 
 	/**
@@ -217,6 +228,13 @@ final class ArticleRepository {
 			}
 		}
 
+		$attached_sources = $this->research_sources->attach_to_article( $token, $article_id );
+		if ( $attached_sources > 0 && function_exists( 'update_post_meta' ) ) {
+			if ( self::get_research_mode( $orphan_post_id ) !== GenerationRequest::MODE_WEB_RESEARCH ) {
+				update_post_meta( $orphan_post_id, self::META_RESEARCH_MODE, GenerationRequest::MODE_WEB_RESEARCH );
+			}
+		}
+
 		return $this->find_by_id( $article_id );
 	}
 
@@ -228,6 +246,19 @@ final class ArticleRepository {
 			return '';
 		}
 		return trim( (string) get_post_meta( $post_id, self::META_KEYWORD, true ) );
+	}
+
+	/**
+	 * Read persisted `_adab_research_mode` metadata from a WordPress post.
+	 */
+	public static function get_research_mode( int $post_id ): string {
+		if ( $post_id <= 0 || ! function_exists( 'get_post_meta' ) ) {
+			return GenerationRequest::MODE_AI_ONLY;
+		}
+		$mode = strtolower( trim( (string) get_post_meta( $post_id, self::META_RESEARCH_MODE, true ) ) );
+		return in_array( $mode, GenerationRequest::MODES, true )
+			? $mode
+			: GenerationRequest::MODE_AI_ONLY;
 	}
 
 	/**
@@ -256,15 +287,21 @@ final class ArticleRepository {
 		array $article,
 		string $idempotency_key,
 		int $user_id,
-		?callable $before_commit_hook = null
+		?callable $before_commit_hook = null,
+		?ResearchContext $research_context = null,
+		string $research_mode = GenerationRequest::MODE_AI_ONLY
 	): array {
-		$slug    = $this->build_slug( $article['title'] );
-		$keyword = isset( $article['keyword'] ) && is_string( $article['keyword'] )
+		$slug       = $this->build_slug( $article['title'] );
+		$clean_mode = in_array( $research_mode, GenerationRequest::MODES, true )
+			? $research_mode
+			: GenerationRequest::MODE_AI_ONLY;
+		$keyword    = isset( $article['keyword'] ) && is_string( $article['keyword'] )
 			? self::sanitize_keyword( $article['keyword'] )
 			: '';
 
 		$meta_input = array(
-			self::META_TOKEN => $idempotency_key,
+			self::META_TOKEN         => $idempotency_key,
+			self::META_RESEARCH_MODE => $clean_mode,
 		);
 		if ( $keyword !== '' ) {
 			$meta_input[ self::META_KEYWORD ] = $keyword;
@@ -299,6 +336,10 @@ final class ArticleRepository {
 			);
 		}
 
+		$change_note = $research_context !== null
+			? 'Initial Stage 4 Web Research generation'
+			: 'Initial Stage 3 AI generation';
+
 		try {
 			$article_id = $this->insert_plugin_records_tx(
 				array(
@@ -312,8 +353,9 @@ final class ArticleRepository {
 				),
 				$post_id,
 				$post_data['post_author'],
-				'Initial Stage 3 AI generation',
-				$before_commit_hook
+				$change_note,
+				$before_commit_hook,
+				$research_context
 			);
 		} catch ( \Throwable $e ) {
 			// Compensate by hard-deleting the WordPress draft so zero orphan remains.
@@ -474,7 +516,8 @@ final class ArticleRepository {
 	}
 
 	/**
-	 * Execute atomic InnoDB inserts into `adab_articles` and `adab_article_versions`.
+	 * Execute atomic InnoDB inserts into `adab_keywords` (when researching),
+	 * `adab_articles`, `adab_article_versions`, and `adab_research_sources`.
 	 *
 	 * @param array{
 	 *   idempotency_key:string,
@@ -491,7 +534,8 @@ final class ArticleRepository {
 		int $public_post_id,
 		int $user_id,
 		string $change_note,
-		?callable $before_commit_hook = null
+		?callable $before_commit_hook = null,
+		?ResearchContext $research_context = null
 	): int {
 		global $wpdb;
 
@@ -501,23 +545,35 @@ final class ArticleRepository {
 
 		$wpdb->query( 'START TRANSACTION' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		try {
+			$keyword_id = null;
+			if ( $research_context !== null ) {
+				$keyword_id = $this->upsert_keyword_tx( $research_context->keyword_analysis, $now );
+			}
+
+			$article_row = array(
+				'idempotency_key' => $data['idempotency_key'],
+				'title'           => $data['title'],
+				'slug'            => $data['slug'],
+				'content'         => $data['content'],
+				'excerpt'         => $data['excerpt'],
+				'status'          => 'draft',
+				'public_post_id'  => $public_post_id,
+				'seo_title'       => $data['seo_title'],
+				'seo_description' => $data['seo_description'],
+				'created_at'      => $now,
+				'updated_at'      => $now,
+			);
+			$article_fmt = array( '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s', '%s', '%s' );
+			if ( $keyword_id !== null && $keyword_id > 0 ) {
+				$article_row['keyword_id'] = $keyword_id;
+				$article_fmt[]             = '%d';
+			}
+
 			$wpdb->last_error = '';
 			$ok_article       = $wpdb->insert(
 				$articles_table,
-				array(
-					'idempotency_key' => $data['idempotency_key'],
-					'title'           => $data['title'],
-					'slug'            => $data['slug'],
-					'content'         => $data['content'],
-					'excerpt'         => $data['excerpt'],
-					'status'          => 'draft',
-					'public_post_id'  => $public_post_id,
-					'seo_title'       => $data['seo_title'],
-					'seo_description' => $data['seo_description'],
-					'created_at'      => $now,
-					'updated_at'      => $now,
-				),
-				array( '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s', '%s', '%s' )
+				$article_row,
+				$article_fmt
 			); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 
 			if ( $ok_article === false || (int) $wpdb->insert_id <= 0 ) {
@@ -544,6 +600,14 @@ final class ArticleRepository {
 				throw new \RuntimeException( 'Article version insert failed.' );
 			}
 
+			if ( $research_context !== null && $research_context->has_sources() ) {
+				$this->research_sources->save_for_article(
+					$article_id,
+					$research_context->research_token,
+					$research_context->sources
+				);
+			}
+
 			if ( $before_commit_hook !== null ) {
 				call_user_func( $before_commit_hook, $article_id, $public_post_id );
 			}
@@ -555,6 +619,45 @@ final class ArticleRepository {
 			$wpdb->last_error = '';
 			throw $e;
 		}
+	}
+
+	/**
+	 * Upsert `adab_keywords` inside the caller's InnoDB transaction without
+	 * inventing or overwriting external SEO metrics (`volume`, `difficulty`).
+	 */
+	private function upsert_keyword_tx( KeywordAnalysisResult $analysis, string $now_utc ): int {
+		global $wpdb;
+
+		$table = Database::table_name( 'keywords' );
+		$kw    = self::utf8_truncate( $analysis->raw_keyword, 255 );
+		$lang  = substr( trim( $analysis->language !== '' ? $analysis->language : 'id' ), 0, 16 );
+		$hash  = $analysis->keyword_hash;
+
+		$wpdb->last_error = '';
+		$ok               = $wpdb->query(
+			$wpdb->prepare(
+				"INSERT INTO {$table} (keyword, keyword_hash, language, status, intent, volume, difficulty, created_at, updated_at)
+				 VALUES (%s, %s, %s, %s, %s, NULL, NULL, %s, %s)
+				 ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id), keyword = %s, language = %s, intent = %s, updated_at = %s", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				$kw,
+				$hash,
+				$lang,
+				'used',
+				$analysis->intent,
+				$now_utc,
+				$now_utc,
+				$kw,
+				$lang,
+				$analysis->intent,
+				$now_utc
+			)
+		); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+
+		if ( $ok === false || (int) $wpdb->insert_id <= 0 ) {
+			throw new \RuntimeException( 'Keyword upsert failed.' );
+		}
+
+		return (int) $wpdb->insert_id;
 	}
 
 	private static function sanitize_keyword( string $keyword ): string {

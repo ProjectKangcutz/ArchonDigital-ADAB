@@ -18,6 +18,9 @@ use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
+use ArchonDigital\AutoBlog\Research\ResearchConfigRepository;
+use ArchonDigital\AutoBlog\Research\ResearchProviderRegistry;
+use ArchonDigital\AutoBlog\Research\ResearchSourceRepository;
 use ArchonDigital\AutoBlog\Security\Capabilities;
 use ArchonDigital\AutoBlog\Security\SecretDecryptionException;
 use ArchonDigital\AutoBlog\Security\SecretManager;
@@ -35,6 +38,9 @@ final class Admin {
 	public const PROVIDERS_SAVE_NONCE  = 'adab_save_providers';
 	public const PROVIDERS_TEST_NONCE  = 'adab_test_provider';
 	public const PROVIDERS_CLEAR_NONCE = 'adab_clear_provider_key';
+	public const RESEARCH_SAVE_NONCE   = 'adab_save_research_provider';
+	public const RESEARCH_TEST_NONCE   = 'adab_test_research_provider';
+	public const RESEARCH_CLEAR_NONCE  = 'adab_clear_research_key';
 	public const GENERATE_NONCE        = 'adab_generate_article';
 
 	public static function register(): void {
@@ -44,6 +50,9 @@ final class Admin {
 		add_action( 'admin_post_adab_save_providers', array( self::class, 'handle_save_providers' ) );
 		add_action( 'admin_post_adab_test_provider', array( self::class, 'handle_test_provider' ) );
 		add_action( 'admin_post_adab_clear_provider_key', array( self::class, 'handle_clear_provider_key' ) );
+		add_action( 'admin_post_adab_save_research_provider', array( self::class, 'handle_save_research_provider' ) );
+		add_action( 'admin_post_adab_test_research_provider', array( self::class, 'handle_test_research_provider' ) );
+		add_action( 'admin_post_adab_clear_research_key', array( self::class, 'handle_clear_research_key' ) );
 		add_action( 'admin_post_adab_generate_article', array( self::class, 'handle_generate_article' ) );
 		add_action( 'add_meta_boxes_post', array( self::class, 'register_draft_meta_box' ) );
 		add_action( 'admin_notices', array( self::class, 'show_diagnostics_notice' ) );
@@ -404,7 +413,247 @@ final class Admin {
 	}
 
 	/**
-	 * Generate a single article and persist as a WordPress Draft (Stage 3).
+	 * Persist isolated Research provider configuration (Tavily BYOK, depth, max_results).
+	 */
+	public static function handle_save_research_provider(): void {
+		self::require_settings_capability();
+		check_admin_referer( self::RESEARCH_SAVE_NONCE );
+
+		$registry    = new ResearchProviderRegistry();
+		$repo        = new ResearchConfigRepository( $registry );
+		$provider_id = isset( $_POST['research_provider'] )
+			? sanitize_key( wp_unslash( $_POST['research_provider'] ) )
+			: 'tavily';
+
+		if ( ! $registry->has( $provider_id ) ) {
+			self::store_providers_notice(
+				'error',
+				__( 'Unsupported research provider selected.', 'archondigital-autoblog' )
+			);
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+			exit;
+		}
+
+		$is_active   = ! empty( $_POST['research_is_active'] );
+		$depth       = isset( $_POST['default_search_depth'] )
+			? sanitize_key( wp_unslash( $_POST['default_search_depth'] ) )
+			: 'basic';
+		$max_results = isset( $_POST['default_max_results'] )
+			? (int) $_POST['default_max_results']
+			: 5;
+		$timeout     = isset( $_POST['research_timeout_seconds'] )
+			? (int) $_POST['research_timeout_seconds']
+			: ResearchConfigRepository::DEFAULT_TIMEOUT_SECONDS;
+		$api_key     = isset( $_POST['research_api_key'] ) && is_string( $_POST['research_api_key'] )
+			? trim( (string) wp_unslash( $_POST['research_api_key'] ) ) // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+			: '';
+
+		try {
+			$repo->save(
+				$provider_id,
+				array(
+					'timeout_seconds'      => $timeout,
+					'default_search_depth' => $depth,
+					'default_max_results'  => $max_results,
+					'api_key'              => $api_key,
+					'is_active'            => $is_active,
+				)
+			);
+
+			Logger::info(
+				'research',
+				'Research provider settings saved.',
+				array(
+					'provider'  => $provider_id,
+					'is_active' => $is_active,
+				)
+			);
+			self::store_providers_notice(
+				'success',
+				__( 'Research provider settings saved.', 'archondigital-autoblog' )
+			);
+		} catch ( SecretUnavailableException $e ) {
+			Logger::warning( 'research', 'Research provider save blocked: master key unavailable.' );
+			self::store_providers_notice(
+				'error',
+				__( 'Cannot save Tavily API key: master key encryption is unavailable. Configure ADAB_MASTER_KEY first.', 'archondigital-autoblog' )
+			);
+		} catch ( ProviderException $e ) {
+			Logger::warning(
+				'research',
+				'Research provider save validation failed.',
+				array( 'error_code' => $e->error_code() )
+			);
+			self::store_providers_notice( 'error', $e->getMessage() );
+		} catch ( \Throwable $e ) {
+			Logger::error( 'research', 'Unexpected failure saving research provider settings.' );
+			self::store_providers_notice(
+				'error',
+				__( 'Failed to save research provider settings.', 'archondigital-autoblog' )
+			);
+		} finally {
+			if ( $api_key !== '' && function_exists( 'sodium_memzero' ) ) {
+				sodium_memzero( $api_key );
+			}
+		}
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+		exit;
+	}
+
+	/**
+	 * Execute a bounded server-side connection test for the stored Research provider (Tavily GET /usage).
+	 */
+	public static function handle_test_research_provider(): void {
+		self::require_settings_capability();
+		check_admin_referer( self::RESEARCH_TEST_NONCE );
+
+		$provider_id = isset( $_POST['research_provider'] )
+			? sanitize_key( wp_unslash( $_POST['research_provider'] ) )
+			: 'tavily';
+
+		$registry = new ResearchProviderRegistry();
+		$adapter  = $registry->get( $provider_id );
+		if ( $adapter === null ) {
+			self::store_providers_notice(
+				'error',
+				__( 'Unsupported research provider selected for connection test.', 'archondigital-autoblog' )
+			);
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+			exit;
+		}
+
+		$repo      = new ResearchConfigRepository( $registry );
+		$config    = $repo->get( $provider_id );
+		$timeout   = ResearchConfigRepository::connection_test_timeout(
+			isset( $config['timeout_seconds'] ) ? (int) $config['timeout_seconds'] : ResearchConfigRepository::DEFAULT_TIMEOUT_SECONDS
+		);
+		$plain_key = null;
+
+		try {
+			$plain_key = $repo->decrypt_key( $provider_id );
+		} catch ( SecretUnavailableException $e ) {
+			Logger::warning( 'research', 'Research provider test aborted: master key unavailable.', array( 'provider' => $provider_id ) );
+			self::store_providers_notice(
+				'error',
+				__( 'Cannot decrypt stored research API key: master key encryption is unavailable.', 'archondigital-autoblog' )
+			);
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+			exit;
+		} catch ( SecretDecryptionException $e ) {
+			Logger::error( 'research', 'Research provider test aborted: stored key decryption failed.', array( 'provider' => $provider_id ) );
+			self::store_providers_notice(
+				'error',
+				__( 'Stored research API key could not be decrypted. Clear the stored key and save a new one.', 'archondigital-autoblog' )
+			);
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+			exit;
+		}
+
+		if ( ! is_string( $plain_key ) || $plain_key === '' ) {
+			self::store_providers_notice(
+				'warning',
+				__( 'No encrypted API key is stored for this research provider yet. Save a Tavily API key before testing.', 'archondigital-autoblog' )
+			);
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+			exit;
+		}
+
+		try {
+			$result = $adapter->test_connection( $plain_key, $timeout );
+		} finally {
+			if ( function_exists( 'sodium_memzero' ) ) {
+				sodium_memzero( $plain_key );
+			}
+		}
+
+		$status = $result->ok
+			? 'success'
+			: ( $result->error_code !== '' ? $result->error_code : 'error' );
+
+		UsageLogger::record(
+			array(
+				'provider'    => $result->provider,
+				'model'       => null,
+				'operation'   => 'research_connection_test',
+				'duration_ms' => $result->duration_ms,
+				'status'      => $status,
+				'tokens_in'   => null,
+				'tokens_out'  => null,
+				'units'       => null,
+				'cost_usd'    => null,
+				'job_id'      => null,
+				'article_id'  => null,
+			)
+		);
+
+		Logger::info(
+			'research',
+			'Research provider connection test executed.',
+			array(
+				'provider'    => $result->provider,
+				'ok'          => $result->ok,
+				'http_status' => $result->http_status,
+				'duration_ms' => $result->duration_ms,
+				'error_code'  => $result->error_code,
+			)
+		);
+
+		self::store_providers_notice(
+			$result->ok ? 'success' : 'error',
+			sprintf( '%s (%d ms)', $result->message, $result->duration_ms )
+		);
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+		exit;
+	}
+
+	/**
+	 * Explicitly clear stored encrypted Research provider API key (name='research' only).
+	 */
+	public static function handle_clear_research_key(): void {
+		self::require_settings_capability();
+		check_admin_referer( self::RESEARCH_CLEAR_NONCE );
+
+		$provider_id = isset( $_POST['research_provider'] )
+			? sanitize_key( wp_unslash( $_POST['research_provider'] ) )
+			: 'tavily';
+
+		$registry = new ResearchProviderRegistry();
+		if ( ! $registry->has( $provider_id ) ) {
+			self::store_providers_notice(
+				'error',
+				__( 'Unsupported research provider selected.', 'archondigital-autoblog' )
+			);
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+			exit;
+		}
+
+		$repo = new ResearchConfigRepository( $registry );
+		$ok   = $repo->clear_key( $provider_id );
+
+		Logger::info(
+			'research',
+			'Stored research provider API key cleared.',
+			array(
+				'provider' => $provider_id,
+				'cleared'  => $ok,
+			)
+		);
+
+		self::store_providers_notice(
+			$ok ? 'success' : 'error',
+			$ok
+				? __( 'Stored research API key cleared and research provider deactivated.', 'archondigital-autoblog' )
+				: __( 'Unable to clear stored research API key.', 'archondigital-autoblog' )
+		);
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROVIDERS_SLUG ) );
+		exit;
+	}
+
+	/**
+	 * Generate a single article and persist as a WordPress Draft (Stage 3/4).
 	 */
 	public static function handle_generate_article(): void {
 		self::require_content_capability();
@@ -432,6 +681,13 @@ final class Admin {
 					$result['keyword']
 				);
 			}
+			if ( isset( $result['research_mode'] ) && $result['research_mode'] === GenerationRequest::MODE_WEB_RESEARCH && ! empty( $result['source_count'] ) ) {
+				$message .= ' ' . sprintf(
+					/* translators: %d: validated research source count */
+					__( 'Web Research sources: %d', 'archondigital-autoblog' ),
+					(int) $result['source_count']
+				);
+			}
 			if ( ! $result['deduplicated'] && $result['duration_ms'] > 0 ) {
 				$message = sprintf( '%s (%d ms)', $message, $result['duration_ms'] );
 			}
@@ -449,7 +705,7 @@ final class Admin {
 	}
 
 	/**
-	 * Display stored Primary Keyword in WordPress Edit Draft screen.
+	 * Display stored Primary Keyword & Web Research metadata in WordPress Edit Draft screen.
 	 *
 	 * @param \WP_Post|mixed $post Current post object.
 	 */
@@ -457,7 +713,12 @@ final class Admin {
 		if ( ! Capabilities::can( Capabilities::MANAGE_CONTENT ) || ! is_object( $post ) || empty( $post->ID ) ) {
 			return;
 		}
-		if ( ArticleRepository::get_primary_keyword( (int) $post->ID ) === '' ) {
+		$post_id    = (int) $post->ID;
+		$keyword    = ArticleRepository::get_primary_keyword( $post_id );
+		$article_id = function_exists( 'get_post_meta' ) ? (int) get_post_meta( $post_id, ArticleRepository::META_ARTICLE_ID, true ) : 0;
+		$mode       = ArticleRepository::get_research_mode( $post_id );
+
+		if ( $keyword === '' && $article_id <= 0 && $mode !== GenerationRequest::MODE_WEB_RESEARCH ) {
 			return;
 		}
 		if ( function_exists( 'add_meta_box' ) ) {
@@ -473,7 +734,7 @@ final class Admin {
 	}
 
 	/**
-	 * Render read-only Primary Keyword metadata box on Edit Draft.
+	 * Render read-only Primary Keyword, Research Mode, and Research Sources Used on Edit Draft.
 	 *
 	 * @param \WP_Post|mixed $post Current post object.
 	 */
@@ -481,12 +742,44 @@ final class Admin {
 		if ( ! Capabilities::can( Capabilities::MANAGE_CONTENT ) || ! is_object( $post ) || empty( $post->ID ) ) {
 			return;
 		}
-		$keyword = ArticleRepository::get_primary_keyword( (int) $post->ID );
-		if ( $keyword === '' ) {
+		$post_id    = (int) $post->ID;
+		$keyword    = ArticleRepository::get_primary_keyword( $post_id );
+		$mode       = ArticleRepository::get_research_mode( $post_id );
+		$article_id = function_exists( 'get_post_meta' ) ? (int) get_post_meta( $post_id, ArticleRepository::META_ARTICLE_ID, true ) : 0;
+		$sources    = $article_id > 0 ? ( new ResearchSourceRepository() )->find_by_article_id( $article_id ) : array();
+
+		if ( $keyword === '' && $article_id <= 0 && empty( $sources ) ) {
 			return;
 		}
-		echo '<p><strong>' . esc_html__( 'Primary Keyword:', 'archondigital-autoblog' ) . '</strong><br />'
-			. '<code>' . esc_html( $keyword ) . '</code></p>';
+
+		if ( $keyword !== '' ) {
+			echo '<p><strong>' . esc_html__( 'Primary Keyword:', 'archondigital-autoblog' ) . '</strong><br />'
+				. '<code>' . esc_html( $keyword ) . '</code></p>';
+		}
+
+		echo '<p><strong>' . esc_html__( 'Generation Mode:', 'archondigital-autoblog' ) . '</strong><br />'
+			. esc_html( $mode === GenerationRequest::MODE_WEB_RESEARCH ? __( 'Web Research', 'archondigital-autoblog' ) : __( 'AI-Only', 'archondigital-autoblog' ) )
+			. '</p>';
+
+		if ( ! empty( $sources ) ) {
+			echo '<p><strong>' . esc_html__( 'Research Sources Used:', 'archondigital-autoblog' ) . '</strong></p><ul>';
+			foreach ( $sources as $src ) {
+				$raw_url = isset( $src['source_url'] ) ? (string) $src['source_url'] : '';
+				$url     = esc_url( $raw_url, array( 'http', 'https' ) );
+				$label   = isset( $src['title'] ) && trim( (string) $src['title'] ) !== ''
+					? (string) $src['title']
+					: (string) ( $src['domain'] ?? $raw_url );
+				if ( $url === '' ) {
+					continue;
+				}
+				echo '<li><a href="' . $url . '" target="_blank" rel="noopener noreferrer">' . esc_html( $label ) . '</a>';
+				if ( ! empty( $src['domain'] ) ) {
+					echo ' <small>(' . esc_html( (string) $src['domain'] ) . ')</small>';
+				}
+				echo '</li>';
+			}
+			echo '</ul>';
+		}
 	}
 
 	/**

@@ -133,6 +133,42 @@ final class Installer {
 	}
 
 	/**
+	 * Upgrade `research_sources` to schema v4 (nullable article_id, provider,
+	 * research_token, extracted_content, published_date, fetched_at, and
+	 * session/article indexes). Idempotent via dbDelta(); preserves all existing
+	 * Stage 1–3 rows and leaves the other nine tables untouched.
+	 *
+	 * @return string[] Human-readable dbDelta result messages.
+	 * @throws \RuntimeException When the database layer reports an error.
+	 */
+	public static function install_schema_v4(): array {
+		if ( ! function_exists( 'dbDelta' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		}
+
+		global $wpdb;
+		$collate = Database::charset_collate();
+		$table   = Database::table_name( 'research_sources' );
+		$lines   = array();
+		foreach ( self::schema_v4_research_sources() as $line ) {
+			$lines[] = '  ' . $line;
+		}
+
+		$sql    = "CREATE TABLE {$table} (\n" . implode( ",\n", $lines ) . "\n) ENGINE=InnoDB {$collate};";
+		$result = dbDelta( array( $sql ) );
+
+		if ( $wpdb->last_error ) {
+			$message          = $wpdb->last_error;
+			$wpdb->last_error = '';
+			throw new \RuntimeException( 'dbDelta v4 failed: ' . $message );
+		}
+
+		self::ensure_innodb();
+
+		return is_array( $result ) ? $result : array();
+	}
+
+	/**
 	 * Safety net: force InnoDB on any plugin table whose engine drifted
 	 * (dbDelta preserves engines on ALTER, but a table pre-created by
 	 * other means could differ). Runs only during install/migration.
@@ -241,7 +277,7 @@ final class Installer {
 			),
 			'research_sources' => array(
 				$id,
-				'article_id BIGINT UNSIGNED NOT NULL',
+				self::research_article_id_column_v1(),
 				'job_id BIGINT UNSIGNED NULL',
 				'url_hash CHAR(64) NOT NULL',
 				'source_url TEXT NOT NULL',
@@ -389,5 +425,56 @@ final class Installer {
 			'KEY idx_articles_status (status)',
 			'KEY idx_articles_public_post (public_post_id)',
 		);
+	}
+
+	/**
+	 * Schema v4 definition for `research_sources`.
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v4_research_sources(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'article_id BIGINT UNSIGNED NULL',
+			'job_id BIGINT UNSIGNED NULL',
+			"provider VARCHAR(64) NOT NULL DEFAULT 'tavily'",
+			'research_token VARCHAR(64) NULL',
+			'url_hash CHAR(64) NOT NULL',
+			'source_url TEXT NOT NULL',
+			'title VARCHAR(255) NULL',
+			'snippet TEXT NULL',
+			'extracted_content LONGTEXT NULL',
+			'domain VARCHAR(191) NULL',
+			'relevance_score DECIMAL(5,4) NULL',
+			'published_date VARCHAR(64) NULL',
+			'fetched_at DATETIME NULL',
+			'created_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'UNIQUE KEY uq_source_per_article (article_id, url_hash)',
+			'UNIQUE KEY uq_source_per_session (research_token, url_hash)',
+			'KEY idx_research_article (article_id)',
+			'KEY idx_research_token (research_token)',
+		);
+	}
+
+	/**
+	 * Keep `install_schema_v1()` idempotent when called on an already-v4 database
+	 * without downgrading `research_sources.article_id` back to NOT NULL.
+	 */
+	private static function research_article_id_column_v1(): string {
+		global $wpdb;
+		if ( isset( $wpdb ) && Database::table_exists( 'research_sources' ) ) {
+			$table = Database::table_name( 'research_sources' );
+			$col   = $wpdb->get_var(
+				$wpdb->prepare(
+					"SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = 'research_token'", // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+					$table
+				)
+			);
+			if ( $col === 'research_token' ) {
+				return 'article_id BIGINT UNSIGNED NULL';
+			}
+		}
+		return 'article_id BIGINT UNSIGNED NOT NULL';
 	}
 }

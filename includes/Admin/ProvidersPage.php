@@ -13,8 +13,12 @@
 
 namespace ArchonDigital\AutoBlog\Admin;
 
+use ArchonDigital\AutoBlog\Features\FeatureManager;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
+use ArchonDigital\AutoBlog\Research\ResearchConfigRepository;
+use ArchonDigital\AutoBlog\Research\ResearchProviderRegistry;
+use ArchonDigital\AutoBlog\Research\ResearchRequest;
 use ArchonDigital\AutoBlog\Security\Capabilities;
 use ArchonDigital\AutoBlog\Security\SecretManager;
 use ArchonDigital\AutoBlog\Usage\UsageLogger;
@@ -35,6 +39,12 @@ final class ProvidersPage {
 		$repo          = new ProviderConfigRepository( $registry );
 		$configs       = $repo->get_all();
 		$active_id     = $repo->get_active_provider();
+		$res_registry  = new ResearchProviderRegistry();
+		$res_repo      = new ResearchConfigRepository( $res_registry );
+		$res_configs   = $res_repo->get_all();
+		$res_active_id = $res_repo->get_active_provider();
+		$features      = new FeatureManager();
+		$res_entitled  = $features->is_available( 'source_research' );
 		$secrets       = SecretManager::from_config();
 		$secrets_ready = $secrets->is_available();
 		$recent_logs   = UsageLogger::recent( 10 );
@@ -285,7 +295,160 @@ final class ProvidersPage {
 			</section>
 
 			<section class="adab-card adab-card--wide">
-				<h2><?php echo esc_html__( 'Recent Connection Tests', 'archondigital-autoblog' ); ?></h2>
+				<h2>
+					<?php echo esc_html__( 'Web Research Providers (BYOK · Stage 4)', 'archondigital-autoblog' ); ?>
+					<span class="adab-badge adab-badge--edition">
+						<?php echo $res_entitled ? esc_html__( 'Premium Active', 'archondigital-autoblog' ) : esc_html__( 'Premium Feature', 'archondigital-autoblog' ); ?>
+					</span>
+				</h2>
+				<p class="description">
+					<?php echo esc_html__( 'Isolated Web Research provider settings stored separately from Gemini/OpenAI LLM credentials. AI-only generation continues to work without configuring a research key.', 'archondigital-autoblog' ); ?>
+				</p>
+
+				<?php foreach ( $res_registry->all() as $res_id => $res_adapter ) : ?>
+					<?php
+					$res_cfg     = $res_configs[ $res_id ] ?? array();
+					$res_has_key = ! empty( $res_cfg['has_key'] );
+					$res_active  = ! empty( $res_cfg['is_active'] ) || $res_active_id === $res_id;
+					$res_depth   = isset( $res_cfg['default_search_depth'] ) ? (string) $res_cfg['default_search_depth'] : ResearchRequest::DEFAULT_SEARCH_DEPTH;
+					$res_max     = isset( $res_cfg['default_max_results'] ) ? (int) $res_cfg['default_max_results'] : ResearchRequest::DEFAULT_MAX_RESULTS;
+					$res_timeout = isset( $res_cfg['timeout_seconds'] ) ? (int) $res_cfg['timeout_seconds'] : ResearchConfigRepository::DEFAULT_TIMEOUT_SECONDS;
+					?>
+					<div class="adab-research-provider-box">
+						<h3>
+							<?php echo esc_html( $res_adapter->label() ); ?>
+							<?php if ( $res_active ) : ?>
+								<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Active', 'archondigital-autoblog' ); ?></span>
+							<?php endif; ?>
+							<?php if ( $res_has_key ) : ?>
+								<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Configured (encrypted)', 'archondigital-autoblog' ); ?></span>
+								<?php if ( ! empty( $res_cfg['key_alg'] ) ) : ?>
+									<code><?php echo esc_html( (string) $res_cfg['key_alg'] ); ?></code>
+								<?php endif; ?>
+							<?php else : ?>
+								<span class="adab-badge adab-badge--warn"><?php echo esc_html__( 'Not configured', 'archondigital-autoblog' ); ?></span>
+							<?php endif; ?>
+						</h3>
+
+						<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="adab-providers-form">
+							<input type="hidden" name="action" value="adab_save_research_provider" />
+							<input type="hidden" name="research_provider" value="<?php echo esc_attr( $res_id ); ?>" />
+							<?php wp_nonce_field( Admin::RESEARCH_SAVE_NONCE ); ?>
+
+							<div class="adab-field">
+								<label class="adab-radio-option">
+									<input type="checkbox" name="research_is_active" value="1" <?php checked( $res_active ); ?> />
+									<span><?php echo esc_html__( 'Enable as active Web Research provider', 'archondigital-autoblog' ); ?></span>
+								</label>
+							</div>
+
+							<div class="adab-field">
+								<label for="adab-research-key-<?php echo esc_attr( $res_id ); ?>">
+									<?php echo esc_html__( 'Tavily API Key', 'archondigital-autoblog' ); ?>
+								</label>
+								<input
+									type="password"
+									id="adab-research-key-<?php echo esc_attr( $res_id ); ?>"
+									name="research_api_key"
+									value=""
+									autocomplete="new-password"
+									class="regular-text"
+									placeholder="<?php echo $res_has_key ? esc_attr__( 'Leave blank to keep stored key', 'archondigital-autoblog' ) : esc_attr__( 'Enter Tavily API key (tvly-...)', 'archondigital-autoblog' ); ?>"
+								/>
+								<p class="description">
+									<?php
+									echo $res_has_key
+										? esc_html__( 'An encrypted research key is stored on the server. Leave blank to keep it unchanged.', 'archondigital-autoblog' )
+										: esc_html__( 'Encrypted on the server via SecretManager; never printed in HTML, URLs, or logs.', 'archondigital-autoblog' );
+									?>
+								</p>
+							</div>
+
+							<div class="adab-form-grid">
+								<div class="adab-field">
+									<label for="adab-research-depth-<?php echo esc_attr( $res_id ); ?>">
+										<?php echo esc_html__( 'Default Search Depth', 'archondigital-autoblog' ); ?>
+									</label>
+									<select id="adab-research-depth-<?php echo esc_attr( $res_id ); ?>" name="default_search_depth">
+										<option value="basic" <?php selected( $res_depth === 'basic' ); ?>>
+											<?php echo esc_html__( 'Basic (default · 1 credit/search)', 'archondigital-autoblog' ); ?>
+										</option>
+										<option value="advanced" <?php selected( $res_depth === 'advanced' ); ?>>
+											<?php echo esc_html__( 'Advanced (higher depth · 2 credits/search)', 'archondigital-autoblog' ); ?>
+										</option>
+									</select>
+								</div>
+
+								<div class="adab-field">
+									<label for="adab-research-max-<?php echo esc_attr( $res_id ); ?>">
+										<?php echo esc_html__( 'Default Max Results (1–8)', 'archondigital-autoblog' ); ?>
+									</label>
+									<input
+										type="number"
+										id="adab-research-max-<?php echo esc_attr( $res_id ); ?>"
+										name="default_max_results"
+										value="<?php echo esc_attr( (string) $res_max ); ?>"
+										min="<?php echo esc_attr( (string) ResearchRequest::MIN_RESULTS ); ?>"
+										max="<?php echo esc_attr( (string) ResearchRequest::MAX_RESULTS ); ?>"
+										step="1"
+										class="small-text"
+									/>
+								</div>
+
+								<div class="adab-field">
+									<label for="adab-research-timeout-<?php echo esc_attr( $res_id ); ?>">
+										<?php echo esc_html__( 'Research Timeout (seconds)', 'archondigital-autoblog' ); ?>
+									</label>
+									<input
+										type="number"
+										id="adab-research-timeout-<?php echo esc_attr( $res_id ); ?>"
+										name="research_timeout_seconds"
+										value="<?php echo esc_attr( (string) $res_timeout ); ?>"
+										min="<?php echo esc_attr( (string) ResearchConfigRepository::MIN_TIMEOUT_SECONDS ); ?>"
+										max="<?php echo esc_attr( (string) ResearchConfigRepository::MAX_TIMEOUT_SECONDS ); ?>"
+										step="1"
+										class="small-text"
+									/>
+									<p class="description">
+										<?php echo esc_html__( 'Allowed 5–60s (connection test capped at 30s, 0 retries).', 'archondigital-autoblog' ); ?>
+									</p>
+								</div>
+							</div>
+
+							<p class="adab-save-row">
+								<button type="submit" class="button button-primary adab-submit-btn">
+									<?php echo esc_html__( 'Save Research Settings', 'archondigital-autoblog' ); ?>
+								</button>
+							</p>
+						</form>
+
+						<div class="adab-action-buttons">
+							<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="adab-inline-form">
+								<input type="hidden" name="action" value="adab_test_research_provider" />
+								<input type="hidden" name="research_provider" value="<?php echo esc_attr( $res_id ); ?>" />
+								<?php wp_nonce_field( Admin::RESEARCH_TEST_NONCE ); ?>
+								<button type="submit" class="button button-secondary adab-submit-btn" <?php disabled( ! $res_has_key || ! $secrets_ready ); ?>>
+									<?php echo esc_html__( 'Test Research Connection', 'archondigital-autoblog' ); ?>
+								</button>
+							</form>
+
+							<?php if ( $res_has_key ) : ?>
+								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="adab-inline-form">
+									<input type="hidden" name="action" value="adab_clear_research_key" />
+									<input type="hidden" name="research_provider" value="<?php echo esc_attr( $res_id ); ?>" />
+									<?php wp_nonce_field( Admin::RESEARCH_CLEAR_NONCE ); ?>
+									<button type="submit" class="button adab-btn-danger adab-submit-btn">
+										<?php echo esc_html__( 'Clear Research Key', 'archondigital-autoblog' ); ?>
+									</button>
+								</form>
+							<?php endif; ?>
+						</div>
+					</div>
+				<?php endforeach; ?>
+			</section>
+
+			<section class="adab-card adab-card--wide">
+				<h2><?php echo esc_html__( 'Recent Connection Tests & Usage', 'archondigital-autoblog' ); ?></h2>
 				<?php if ( empty( $recent_logs ) ) : ?>
 					<p class="description">
 						<?php echo esc_html__( 'No provider requests have been recorded yet.', 'archondigital-autoblog' ); ?>

@@ -14,6 +14,8 @@ use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Features\FeatureManager;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
+use ArchonDigital\AutoBlog\Research\ResearchConfigRepository;
+use ArchonDigital\AutoBlog\Research\ResearchProviderRegistry;
 use ArchonDigital\AutoBlog\Security\Capabilities;
 use ArchonDigital\AutoBlog\Security\SecretManager;
 
@@ -50,6 +52,13 @@ final class Dashboard {
 			}
 		}
 
+		$res_reg         = new ResearchProviderRegistry();
+		$res_repo        = new ResearchConfigRepository( $res_reg );
+		$res_active      = $res_repo->get_active_provider();
+		$res_cfg         = $res_active !== null ? $res_repo->get( $res_active ) : null;
+		$res_ready       = is_array( $res_cfg ) && ! empty( $res_cfg['has_key'] );
+		$res_entitled    = $features->is_available( 'source_research' );
+
 		?>
 		<div class="wrap adab-wrap">
 			<header class="adab-hero">
@@ -58,7 +67,7 @@ final class Dashboard {
 					<?php
 					printf(
 						/* translators: %s: plugin version */
-						esc_html__( 'Single-Draft AI Engine (Stage 3) · Version %s', 'archondigital-autoblog' ),
+						esc_html__( 'AI & Web Research Draft Engine (Stage 4) · Version %s', 'archondigital-autoblog' ),
 						esc_html( ADAB_VERSION )
 					);
 					?>
@@ -67,8 +76,8 @@ final class Dashboard {
 
 			<div class="notice adab-notice">
 				<p>
-					<strong><?php echo esc_html__( 'Stage 3 active:', 'archondigital-autoblog' ); ?></strong>
-					<?php echo esc_html__( 'Single-article WordPress draft generation is available on the Generate Article screen. Bulk generation, web research, automated publishing, and scheduling remain deferred to later stages.', 'archondigital-autoblog' ); ?>
+					<strong><?php echo esc_html__( 'Stage 4 active:', 'archondigital-autoblog' ); ?></strong>
+					<?php echo esc_html__( 'Single-article WordPress draft generation is available on the Generate Article screen (AI-only Free; Web Research Premium). Bulk generation, automated publishing, and scheduling remain deferred to later stages.', 'archondigital-autoblog' ); ?>
 				</p>
 			</div>
 
@@ -183,6 +192,27 @@ final class Dashboard {
 							<?php echo esc_html__( 'Manage Providers', 'archondigital-autoblog' ); ?>
 						</a>
 					</p>
+				</section>
+
+				<section class="adab-card">
+					<h2><?php echo esc_html__( 'Web Research (Stage 4)', 'archondigital-autoblog' ); ?></h2>
+					<p>
+						<span class="adab-badge adab-badge--edition">
+							<?php echo $res_entitled ? esc_html__( 'Premium Active', 'archondigital-autoblog' ) : esc_html__( 'Premium Feature', 'archondigital-autoblog' ); ?>
+						</span>
+					</p>
+					<?php if ( $res_ready ) : ?>
+						<?php $res_adapter = $res_reg->get( (string) $res_active ); ?>
+						<p>
+							<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Research Ready', 'archondigital-autoblog' ); ?></span>
+							<?php echo esc_html( $res_adapter ? $res_adapter->label() : (string) $res_active ); ?>
+						</p>
+					<?php else : ?>
+						<p>
+							<span class="adab-badge adab-badge--edition"><?php echo esc_html__( 'Research Not Configured', 'archondigital-autoblog' ); ?></span>
+							<?php echo esc_html__( 'Configure Tavily BYOK on Providers to enable Web Research. AI-only mode remains usable without Tavily.', 'archondigital-autoblog' ); ?>
+						</p>
+					<?php endif; ?>
 				</section>
 			</div>
 

@@ -64,7 +64,7 @@ $expected_indexes = array(
 	'keywords'          => array( 'uq_keywords_hash' ),
 	'jobs'              => array( 'uq_jobs_idempotency_key', 'idx_jobs_status_priority' ),
 	'article_versions'  => array( 'uq_article_version' ),
-	'research_sources'  => array( 'uq_source_per_article' ),
+	'research_sources'  => array( 'uq_source_per_article', 'uq_source_per_session', 'idx_research_article', 'idx_research_token' ),
 	'provider_configs'  => array( 'uq_provider_name', 'idx_provider_active' ),
 	'templates'         => array( 'uq_template_slug' ),
 	'logs'              => array( 'idx_logs_level_created' ),
@@ -153,6 +153,8 @@ $runner->assert( $err2 !== '', 'second empty idempotency_key collides on UNIQUE 
 // FND-008: re-running the installer is a no-op for schema + data.
 $messages = Installer::install_schema_v1();
 $runner->assert_same( array(), $messages, 'dbDelta re-run reports no changes (idempotent DDL)' );
+$v4_messages = Installer::install_schema_v4();
+$runner->assert_same( array(), $v4_messages, 'install_schema_v4() re-run reports no changes (idempotent DDL)' );
 $still = $wpdb->get_var(
 	$wpdb->prepare( 'SELECT keyword_hash FROM %i WHERE id = %d', Database::table_name( 'keywords' ), $keyword_id ) // phpcs:ignore
 );

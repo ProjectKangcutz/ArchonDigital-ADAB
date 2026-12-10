@@ -40,9 +40,16 @@ $upper = new FeatureManager( 'PREMIUM' );
 $runner->assert_same( 'premium', $upper->edition(), 'edition matching is case-insensitive' );
 
 $runner->assert( $free->is_available( 'article_generation' ), 'free is_available(article_generation) is true' );
+$runner->assert( ! $free->is_available( 'keyword_research' ), 'free is_available(keyword_research) is false' );
+$runner->assert( ! $free->is_available( 'source_research' ), 'free is_available(source_research) is false' );
+$runner->assert( $premium->is_available( 'keyword_research' ), 'premium is_available(keyword_research) is true (Stage 4)' );
+$runner->assert( $premium->is_available( 'source_research' ), 'premium is_available(source_research) is true (Stage 4)' );
 $runner->assert( ! $free->is_available( 'bulk_generation' ), 'free is_available(bulk_generation) is false' );
 $runner->assert( ! $premium->is_available( 'bulk_generation' ), 'premium is_available(bulk_generation) is false until implemented' );
+$runner->assert( ! $premium->is_available( 'image_retrieval' ), 'premium is_available(image_retrieval) remains false in Stage 4' );
+$runner->assert( ! $premium->is_available( 'publishing_workflow' ), 'premium is_available(publishing_workflow) remains false in Stage 4' );
 
 $registry = FeatureManager::registry();
 $runner->assert( isset( $registry['keyword_research'] ), 'registry contains keyword_research' );
 $runner->assert_same( 'premium', $registry['keyword_research']['min'], 'keyword_research requires premium' );
+$runner->assert( isset( $registry['source_research'] ) && $registry['source_research']['min'] === 'premium', 'source_research requires premium' );

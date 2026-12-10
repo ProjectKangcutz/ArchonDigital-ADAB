@@ -1,6 +1,6 @@
 <?php
 /**
- * Standalone test runner for ArchonDigital AutoBlog (Stages 1–3).
+ * Standalone test runner for ArchonDigital AutoBlog (Stages 1–4).
  *
  * Usage:
  *   php tests/run.php                  Run all suites.
@@ -80,6 +80,9 @@ function run_probe( string $probe ): void {
 		'providers-save-cap-denied'   => array( Admin::class, 'handle_save_providers' ),
 		'providers-test-cap-denied'   => array( Admin::class, 'handle_test_provider' ),
 		'providers-clear-cap-denied'  => array( Admin::class, 'handle_clear_provider_key' ),
+		'research-save-cap-denied'    => array( Admin::class, 'handle_save_research_provider' ),
+		'research-test-cap-denied'    => array( Admin::class, 'handle_test_research_provider' ),
+		'research-clear-cap-denied'   => array( Admin::class, 'handle_clear_research_key' ),
 		'generate-cap-denied'         => array( Admin::class, 'handle_generate_article' ),
 	);
 
@@ -133,6 +136,9 @@ function run_probe( string $probe ): void {
 		'providers-save-nonce-invalid'  => array( 'adab_save_providers', array( Admin::class, 'handle_save_providers' ) ),
 		'providers-test-nonce-invalid'  => array( 'adab_test_provider', array( Admin::class, 'handle_test_provider' ) ),
 		'providers-clear-nonce-invalid' => array( 'adab_clear_provider_key', array( Admin::class, 'handle_clear_provider_key' ) ),
+		'research-save-nonce-invalid'   => array( 'adab_save_research_provider', array( Admin::class, 'handle_save_research_provider' ) ),
+		'research-test-nonce-invalid'   => array( 'adab_test_research_provider', array( Admin::class, 'handle_test_research_provider' ) ),
+		'research-clear-nonce-invalid'  => array( 'adab_clear_research_key', array( Admin::class, 'handle_clear_research_key' ) ),
 		'generate-nonce-invalid'        => array( 'adab_generate_article', array( Admin::class, 'handle_generate_article' ) ),
 	);
 
@@ -148,7 +154,7 @@ function run_probe( string $probe ): void {
 	echo "UNKNOWN_PROBE\n";
 }
 
-echo "ArchonDigital AutoBlog — Stage 1, 2 & 3 test suite\n";
+echo "ArchonDigital AutoBlog — Stage 1, 2, 3 & 4 test suite\n";
 echo 'PHP ' . PHP_VERSION . ' | WordPress ' . get_bloginfo( 'version' ) . "\n";
 
 $runner = new TestRunner();
