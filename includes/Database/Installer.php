@@ -98,6 +98,41 @@ final class Installer {
 	}
 
 	/**
+	 * Upgrade `articles` to schema v3 (adds nullable `idempotency_key` + UNIQUE).
+	 * Idempotent via dbDelta(); preserves all existing Stage 1/2 rows and
+	 * leaves the other nine tables untouched.
+	 *
+	 * @return string[] Human-readable dbDelta result messages.
+	 * @throws \RuntimeException When the database layer reports an error.
+	 */
+	public static function install_schema_v3(): array {
+		if ( ! function_exists( 'dbDelta' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		}
+
+		global $wpdb;
+		$collate = Database::charset_collate();
+		$table   = Database::table_name( 'articles' );
+		$lines   = array();
+		foreach ( self::schema_v3_articles() as $line ) {
+			$lines[] = '  ' . $line;
+		}
+
+		$sql    = "CREATE TABLE {$table} (\n" . implode( ",\n", $lines ) . "\n) ENGINE=InnoDB {$collate};";
+		$result = dbDelta( array( $sql ) );
+
+		if ( $wpdb->last_error ) {
+			$message          = $wpdb->last_error;
+			$wpdb->last_error = '';
+			throw new \RuntimeException( 'dbDelta v3 failed: ' . $message );
+		}
+
+		self::ensure_innodb();
+
+		return is_array( $result ) ? $result : array();
+	}
+
+	/**
 	 * Safety net: force InnoDB on any plugin table whose engine drifted
 	 * (dbDelta preserves engines on ALTER, but a table pre-created by
 	 * other means could differ). Runs only during install/migration.
@@ -319,6 +354,40 @@ final class Installer {
 			'KEY idx_usage_provider_created (provider, created_at)',
 			'KEY idx_usage_model_created (model, created_at)',
 			'KEY idx_usage_job (job_id)',
+		);
+	}
+
+	/**
+	 * Schema v3 definition for `articles`.
+	 *
+	 * Nullable `idempotency_key` allows existing Stage 1/2 rows to stay valid
+	 * (MySQL/MariaDB allow multiple NULLs in a UNIQUE index) while enforcing
+	 * strict uniqueness for Stage 3 generation tokens.
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v3_articles(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'job_id BIGINT UNSIGNED NULL',
+			'keyword_id BIGINT UNSIGNED NULL',
+			'idempotency_key VARCHAR(64) NULL',
+			'title VARCHAR(255) NOT NULL',
+			'slug VARCHAR(191) NULL',
+			'content LONGTEXT NULL',
+			'excerpt TEXT NULL',
+			"status VARCHAR(32) NOT NULL DEFAULT 'draft'",
+			'public_post_id BIGINT UNSIGNED NULL',
+			'seo_title VARCHAR(255) NULL',
+			'seo_description VARCHAR(512) NULL',
+			'created_at DATETIME NOT NULL',
+			'updated_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'UNIQUE KEY uq_articles_idempotency (idempotency_key)',
+			'KEY idx_articles_job (job_id)',
+			'KEY idx_articles_keyword (keyword_id)',
+			'KEY idx_articles_status (status)',
+			'KEY idx_articles_public_post (public_post_id)',
 		);
 	}
 }

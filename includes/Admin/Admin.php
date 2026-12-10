@@ -11,6 +11,8 @@ namespace ArchonDigital\AutoBlog\Admin;
 
 use ArchonDigital\AutoBlog\Database\Database;
 use ArchonDigital\AutoBlog\Database\MigrationManager;
+use ArchonDigital\AutoBlog\Generation\GenerationRequest;
+use ArchonDigital\AutoBlog\Generation\GenerationService;
 use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
@@ -27,10 +29,12 @@ final class Admin {
 
 	public const MENU_SLUG             = 'archondigital-autoblog';
 	public const PROVIDERS_SLUG        = 'archondigital-autoblog-providers';
+	public const GENERATE_SLUG         = 'archondigital-autoblog-generate';
 	public const NONCE_ACTION          = 'adab_diagnostics';
 	public const PROVIDERS_SAVE_NONCE  = 'adab_save_providers';
 	public const PROVIDERS_TEST_NONCE  = 'adab_test_provider';
 	public const PROVIDERS_CLEAR_NONCE = 'adab_clear_provider_key';
+	public const GENERATE_NONCE        = 'adab_generate_article';
 
 	public static function register(): void {
 		add_action( 'admin_menu', array( self::class, 'register_menu' ) );
@@ -39,6 +43,7 @@ final class Admin {
 		add_action( 'admin_post_adab_save_providers', array( self::class, 'handle_save_providers' ) );
 		add_action( 'admin_post_adab_test_provider', array( self::class, 'handle_test_provider' ) );
 		add_action( 'admin_post_adab_clear_provider_key', array( self::class, 'handle_clear_provider_key' ) );
+		add_action( 'admin_post_adab_generate_article', array( self::class, 'handle_generate_article' ) );
 		add_action( 'admin_notices', array( self::class, 'show_diagnostics_notice' ) );
 	}
 
@@ -70,6 +75,15 @@ final class Admin {
 			self::PROVIDERS_SLUG,
 			array( ProvidersPage::class, 'render' )
 		);
+
+		add_submenu_page(
+			self::MENU_SLUG,
+			__( 'Generate Article — ArchonDigital AutoBlog', 'archondigital-autoblog' ),
+			__( 'Generate Article', 'archondigital-autoblog' ),
+			Capabilities::MANAGE_CONTENT,
+			self::GENERATE_SLUG,
+			array( GeneratePage::class, 'render' )
+		);
 	}
 
 	/**
@@ -81,6 +95,7 @@ final class Admin {
 		if (
 			strpos( $hook_suffix, self::MENU_SLUG ) === false
 			&& strpos( $hook_suffix, self::PROVIDERS_SLUG ) === false
+			&& strpos( $hook_suffix, self::GENERATE_SLUG ) === false
 		) {
 			return;
 		}
@@ -387,6 +402,42 @@ final class Admin {
 	}
 
 	/**
+	 * Generate a single article and persist as a WordPress Draft (Stage 3).
+	 */
+	public static function handle_generate_article(): void {
+		self::require_content_capability();
+		check_admin_referer( self::GENERATE_NONCE );
+
+		$raw_post = wp_unslash( $_POST ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+
+		try {
+			$request = GenerationRequest::from_array( is_array( $raw_post ) ? $raw_post : array() );
+		} catch ( \InvalidArgumentException | ProviderException $e ) {
+			self::store_generate_notice( 'error', $e->getMessage() );
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::GENERATE_SLUG ) );
+			exit;
+		}
+
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		$result  = ( new GenerationService() )->generate_and_save_draft( $request, $user_id );
+
+		$message = $result['message'];
+		if ( $result['ok'] && ! $result['deduplicated'] && $result['duration_ms'] > 0 ) {
+			$message = sprintf( '%s (%d ms)', $result['message'], $result['duration_ms'] );
+		}
+
+		self::store_generate_notice( $result['ok'] ? 'success' : 'error', $message );
+
+		$redirect_args = array( 'page' => self::GENERATE_SLUG );
+		if ( ! empty( $result['article_id'] ) ) {
+			$redirect_args['article_id'] = (int) $result['article_id'];
+		}
+
+		wp_safe_redirect( add_query_arg( $redirect_args, admin_url( 'admin.php' ) ) );
+		exit;
+	}
+
+	/**
 	 * Per-user one-shot transient key for Providers page feedback.
 	 */
 	public static function providers_notice_key(): string {
@@ -394,10 +445,31 @@ final class Admin {
 		return 'adab_prov_notice_' . $user_id;
 	}
 
+	/**
+	 * Per-user one-shot transient key for Generate Article feedback.
+	 */
+	public static function generate_notice_key(): string {
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		return 'adab_gen_notice_' . $user_id;
+	}
+
 	private static function store_providers_notice( string $type, string $message ): void {
 		if ( function_exists( 'set_transient' ) ) {
 			set_transient(
 				self::providers_notice_key(),
+				array(
+					'type'    => $type,
+					'message' => $message,
+				),
+				60
+			);
+		}
+	}
+
+	private static function store_generate_notice( string $type, string $message ): void {
+		if ( function_exists( 'set_transient' ) ) {
+			set_transient(
+				self::generate_notice_key(),
 				array(
 					'type'    => $type,
 					'message' => $message,
@@ -417,6 +489,16 @@ final class Admin {
 		}
 	}
 
+	private static function require_content_capability(): void {
+		if ( ! Capabilities::can( Capabilities::MANAGE_CONTENT ) ) {
+			wp_die(
+				esc_html__( 'You do not have permission to perform this action.', 'archondigital-autoblog' ),
+				esc_html__( 'Forbidden', 'archondigital-autoblog' ),
+				array( 'response' => 403 )
+			);
+		}
+	}
+
 	/**
 	 * Whether the current admin request is rendering this plugin's screen.
 	 */
@@ -426,13 +508,16 @@ final class Admin {
 			if ( is_object( $screen ) && isset( $screen->id ) ) {
 				return $screen->id === 'toplevel_page_' . self::MENU_SLUG
 					|| strpos( (string) $screen->id, self::MENU_SLUG ) !== false
-					|| strpos( (string) $screen->id, self::PROVIDERS_SLUG ) !== false;
+					|| strpos( (string) $screen->id, self::PROVIDERS_SLUG ) !== false
+					|| strpos( (string) $screen->id, self::GENERATE_SLUG ) !== false;
 			}
 		}
 
 		if ( isset( $_GET['page'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			$page = sanitize_key( wp_unslash( $_GET['page'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			return $page === self::MENU_SLUG || $page === self::PROVIDERS_SLUG;
+			return $page === self::MENU_SLUG
+				|| $page === self::PROVIDERS_SLUG
+				|| $page === self::GENERATE_SLUG;
 		}
 
 		return false;

@@ -2,10 +2,10 @@
 
 ## Capabilities
 
-| Capability | Granted to (Stages 1 & 2) | Intended surface |
+| Capability | Granted to (Stages 1–3) | Intended surface |
 |---|---|---|
 | `manage_adab_settings` | administrator | Dashboard, Providers screen, diagnostics, and provider save/test/clear actions |
-| `manage_adab_content` | administrator | Future content workflows |
+| `manage_adab_content` | administrator | Generate Article screen, single-article generation endpoint, Draft preview |
 | `manage_adab_queue` | administrator | Future queue administration |
 | `view_adab_logs` | administrator | Future log viewer |
 
@@ -18,24 +18,37 @@ the initial attack surface minimal.
 
 - Every runtime PHP file exits immediately when `ABSPATH` is undefined
   (direct-access blocked; verified per-file in tests).
-- Every state-changing endpoint (`adab_run_diagnostics`, `adab_save_providers`,
-  `adab_test_provider`, `adab_clear_provider_key`) requires
-  `manage_adab_settings` AND a dedicated per-action nonce (`check_admin_referer`).
-  Failures return a generic 403 without internal detail.
+- Every state-changing endpoint enforces its dedicated capability AND nonce
+  (`check_admin_referer`): `adab_run_diagnostics`, `adab_save_providers`,
+  `adab_test_provider`, and `adab_clear_provider_key` require `manage_adab_settings`;
+  `adab_generate_article` requires `manage_adab_content`. Failures return a
+  generic 403 without internal detail.
 - All input is sanitized (`sanitize_key`, `sanitize_text_field`, `wp_unslash`,
   bounds clamping) and all output escaped (`esc_html`/`esc_attr`/`esc_url`).
+- Stage 3 prompt construction separates trusted system instructions from
+  untrusted topic/audience inputs wrapped in `<topic_input>` / `<audience_input>`
+  with `<` and `>` stripped; model-generated HTML is sanitized via
+  `wp_kses_post()` (with `<h1>` demoted to `<h2>`) before storage or preview.
 - Stored API keys are never rendered into HTML, JavaScript, URLs, logs, or
   one-shot transient notices. Password inputs always render empty (`value=""`);
   leaving a key field blank preserves the existing ciphertext.
 - Server-side `sodium_memzero()` is applied best-effort to local plaintext key
   variables right after encryption or outbound requests (note: PHP cannot
   guarantee erasure of every copy created earlier by SAPI/string internals).
-- Outbound provider checks use `wp_safe_remote_get()` with `redirection => 0`,
-  `sslverify => true`, and a `5..30s` timeout (`0` retries). API keys are sent
-  strictly in HTTP headers (`x-goog-api-key` for Gemini, `Authorization: Bearer`
-  for OpenAI), never in URL query strings or paths.
+- Outbound provider requests use `HttpTransport` (`wp_safe_remote_get()` bounded
+  `5..30s` for metadata tests; `wp_safe_remote_post()` bounded `5..120s` for
+  generation) with HTTPS-only enforcement, `redirection => 0`, `sslverify => true`,
+  and `0` automatic retries. API keys are sent strictly in HTTP headers
+  (`x-goog-api-key` for Gemini, `Authorization: Bearer` for OpenAI), never in
+  URL query strings or paths.
 - Upstream error bodies and request headers are never forwarded into admin
   notices, exceptions, `adab_usage_logs`, or `adab_logs`.
+- Idempotency guarantees prevent duplicate local draft creation and duplicate
+  re-submissions via `GET_LOCK`, one-time transient token consumption before
+  outbound calls, and `UNIQUE uq_articles_idempotency`. However, if the server
+  crashes *after* the external provider completes and *before* local persistence,
+  external API cost may still have occurred without a saved local draft (no
+  exactly-once guarantee across external HTTP boundaries).
 - The Logger redacts context keys matching
   `pass|secret|token|api[_-]?key|private[_-]?key|credential|auth|signature|master[_-]?key`
   (recursively) before persistence; API keys, ciphertext, and master keys
@@ -106,6 +119,8 @@ for OpenSSL payloads, so a ciphertext cannot be transplanted between rows.
 `FeatureManager` is the single source of truth for Free/Premium. Edition
 sources (priority): constructor argument (tests) → `ADAB_EDITION` constant
 → `adab_edition` filter → `free`. Entitlement (`entitled()`) is separate
-from implementation (`is_implemented()`, Stage 1 = dashboard only), so
-Premium features are centrally recognized without pretending they exist.
-No license server or activation system exists in Stage 1.
+from implementation (`is_implemented()`, Stages 1–3 = dashboard,
+`provider_byok`, `article_generation` for Free; Premium capabilities such as
+research, AI images, bulk generation, and publishing workflow remain unimplemented
+at Stage 3), so deferred features are tracked centrally without pretending they
+exist. No license server or activation system exists in Stage 3.

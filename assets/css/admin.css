@@ -216,6 +216,37 @@
 	margin-top: 10px;
 }
 
+.adab-form-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+	gap: 16px;
+}
+
+.adab-generate-form .adab-save-row {
+	margin: 16px 0 0;
+}
+
+.adab-preview-body {
+	background: #f9fbfd;
+	border: 1px solid #dfe6ef;
+	border-radius: 8px;
+	padding: 16px 20px;
+	margin-top: 14px;
+	line-height: 1.65;
+}
+
+.adab-preview-body h2,
+.adab-preview-body h3 {
+	border-bottom: 0;
+	padding-bottom: 0;
+	margin-top: 18px;
+	margin-bottom: 8px;
+}
+
+.adab-preview-actions {
+	margin: 14px 0 0;
+}
+
 @media (max-width: 600px) {
 	.adab-hero,
 	.adab-notice,
@@ -226,7 +257,8 @@
 	}
 
 	.adab-grid,
-	.adab-actions-grid {
+	.adab-actions-grid,
+	.adab-form-grid {
 		grid-template-columns: 1fr;
 	}
 }

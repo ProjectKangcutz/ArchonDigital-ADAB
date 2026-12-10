@@ -27,22 +27,23 @@ final class FeatureManager {
 	public const EDITION_PREMIUM = 'premium';
 
 	/**
-	 * Feature registry: feature => minimum edition + first stage shipping it.
+	 * Feature registry: feature => minimum edition, shipping stage, and
+	 * explicit implementation flag.
 	 */
 	private const FEATURES = array(
-		'basic_dashboard'        => array( 'min' => self::EDITION_FREE, 'stage' => 1 ),
+		'basic_dashboard'        => array( 'min' => self::EDITION_FREE, 'stage' => 1, 'implemented' => true ),
+		'article_generation'     => array( 'min' => self::EDITION_FREE, 'stage' => 3, 'implemented' => true ),
 		// Recognized centrally; implemented in later stages.
-		'keyword_research'       => array( 'min' => self::EDITION_PREMIUM, 'stage' => 2 ),
-		'article_generation'     => array( 'min' => self::EDITION_PREMIUM, 'stage' => 2 ),
-		'source_research'        => array( 'min' => self::EDITION_PREMIUM, 'stage' => 2 ),
-		'image_retrieval'        => array( 'min' => self::EDITION_PREMIUM, 'stage' => 2 ),
-		'ai_image_generation'    => array( 'min' => self::EDITION_PREMIUM, 'stage' => 2 ),
-		'publishing_workflow'    => array( 'min' => self::EDITION_PREMIUM, 'stage' => 2 ),
-		'bulk_generation'        => array( 'min' => self::EDITION_PREMIUM, 'stage' => 3 ),
-		'batch_processing'       => array( 'min' => self::EDITION_PREMIUM, 'stage' => 3 ),
-		'advanced_queue'         => array( 'min' => self::EDITION_PREMIUM, 'stage' => 3 ),
-		'scheduling_automation'  => array( 'min' => self::EDITION_PREMIUM, 'stage' => 3 ),
-		'adsense_optimization'   => array( 'min' => self::EDITION_PREMIUM, 'stage' => 3 ),
+		'keyword_research'       => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
+		'source_research'        => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
+		'image_retrieval'        => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
+		'ai_image_generation'    => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
+		'publishing_workflow'    => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
+		'bulk_generation'        => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
+		'batch_processing'       => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
+		'advanced_queue'         => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
+		'scheduling_automation'  => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
+		'adsense_optimization'   => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
 	);
 
 	/** @var string */
@@ -93,15 +94,15 @@ final class FeatureManager {
 
 	/**
 	 * Whether the feature is actually implemented in this codebase stage.
-	 * Stage 1 implements only the basic dashboard.
+	 * Stage 3 implements basic_dashboard and single-draft article_generation.
 	 */
 	public function is_implemented( string $feature ): bool {
-		return isset( self::FEATURES[ $feature ] )
-			&& self::FEATURES[ $feature ]['stage'] <= 1;
+		return isset( self::FEATURES[ $feature ]['implemented'] )
+			&& self::FEATURES[ $feature ]['implemented'] === true;
 	}
 
 	/**
-	 * @return array<string,array{min:string,stage:int}>
+	 * @return array<string,array{min:string,stage:int,implemented:bool}>
 	 */
 	public static function registry(): array {
 		return self::FEATURES;

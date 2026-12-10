@@ -13,7 +13,7 @@ namespace ArchonDigital\AutoBlog\Providers;
 
 defined( 'ABSPATH' ) || exit;
 
-final class GeminiProvider implements ProviderInterface {
+final class GeminiProvider implements ProviderInterface, TextGenerationInterface {
 
 	public const ID            = 'gemini';
 	public const DEFAULT_MODEL = 'gemini-3.8-flash';
@@ -248,5 +248,263 @@ final class GeminiProvider implements ProviderInterface {
 			),
 			'http_error'
 		);
+	}
+
+	public function generate(
+		string $api_key,
+		string $model,
+		array $prompt_payload,
+		int $timeout_seconds = ProviderConfigRepository::DEFAULT_TIMEOUT_SECONDS
+	): GenerationResult {
+		$trimmed_key      = trim( $api_key );
+		$normalized_model = $model !== '' ? $this->normalize_model( $model ) : self::DEFAULT_MODEL;
+
+		if ( $trimmed_key === '' ) {
+			return new GenerationResult(
+				false,
+				self::ID,
+				$normalized_model,
+				'',
+				null,
+				null,
+				0,
+				0,
+				'',
+				'missing_key',
+				__( 'No Gemini API key is configured.', 'archondigital-autoblog' )
+			);
+		}
+
+		if ( ! $this->is_valid_model_format( $normalized_model ) ) {
+			return new GenerationResult(
+				false,
+				self::ID,
+				$normalized_model,
+				'',
+				null,
+				null,
+				0,
+				0,
+				'',
+				'invalid_model',
+				__( 'Invalid Gemini model identifier format.', 'archondigital-autoblog' )
+			);
+		}
+
+		$system_text = isset( $prompt_payload['system'] ) ? (string) $prompt_payload['system'] : '';
+		$user_text   = isset( $prompt_payload['user'] ) ? (string) $prompt_payload['user'] : '';
+		$max_tokens  = isset( $prompt_payload['max_output_tokens'] ) ? max( 512, (int) $prompt_payload['max_output_tokens'] ) : 3500;
+
+		$generation_config = array(
+			'maxOutputTokens'  => $max_tokens,
+			'responseMimeType' => 'application/json',
+		);
+
+		if ( ! empty( $prompt_payload['json_schema'] ) && is_array( $prompt_payload['json_schema'] ) ) {
+			$generation_config['responseJsonSchema'] = $prompt_payload['json_schema'];
+		}
+
+		$body_payload = array(
+			'systemInstruction' => array(
+				'parts' => array(
+					array( 'text' => $system_text ),
+				),
+			),
+			'contents'          => array(
+				array(
+					'role'  => 'user',
+					'parts' => array(
+						array( 'text' => $user_text ),
+					),
+				),
+			),
+			'generationConfig'  => $generation_config,
+		);
+
+		$url     = self::BASE_URL . rawurlencode( $normalized_model ) . ':generateContent';
+		$headers = array(
+			'x-goog-api-key' => $trimmed_key,
+		);
+
+		try {
+			$response = $this->transport->post_json( $url, $headers, $body_payload, $timeout_seconds );
+		} catch ( ProviderException $e ) {
+			return new GenerationResult(
+				false,
+				self::ID,
+				$normalized_model,
+				'',
+				null,
+				null,
+				$e->http_status(),
+				0,
+				'',
+				$e->error_code(),
+				$e->getMessage()
+			);
+		}
+
+		$status   = $response['status'];
+		$duration = $response['duration_ms'];
+		$body     = $response['body'];
+
+		if ( $status !== 200 ) {
+			return $this->map_http_failure( $normalized_model, $status, $duration );
+		}
+
+		$decoded = json_decode( $body, true );
+		if ( ! is_array( $decoded ) ) {
+			return new GenerationResult(
+				false,
+				self::ID,
+				$normalized_model,
+				'',
+				null,
+				null,
+				$status,
+				$duration,
+				'',
+				'invalid_response',
+				__( 'Gemini API returned an unreadable JSON payload.', 'archondigital-autoblog' )
+			);
+		}
+
+		$usage      = isset( $decoded['usageMetadata'] ) && is_array( $decoded['usageMetadata'] ) ? $decoded['usageMetadata'] : array();
+		$tokens_in  = isset( $usage['promptTokenCount'] ) && is_numeric( $usage['promptTokenCount'] ) ? (int) $usage['promptTokenCount'] : null;
+		$tokens_out = isset( $usage['candidatesTokenCount'] ) && is_numeric( $usage['candidatesTokenCount'] ) ? (int) $usage['candidatesTokenCount'] : null;
+
+		if ( ! empty( $decoded['promptFeedback']['blockReason'] ) ) {
+			return new GenerationResult(
+				false,
+				self::ID,
+				$normalized_model,
+				'',
+				$tokens_in,
+				$tokens_out,
+				$status,
+				$duration,
+				'safety',
+				'safety_blocked',
+				__( 'Gemini blocked the generation prompt due to safety policy.', 'archondigital-autoblog' )
+			);
+		}
+
+		$candidate = isset( $decoded['candidates'][0] ) && is_array( $decoded['candidates'][0] ) ? $decoded['candidates'][0] : null;
+		if ( $candidate === null ) {
+			return new GenerationResult(
+				false,
+				self::ID,
+				$normalized_model,
+				'',
+				$tokens_in,
+				$tokens_out,
+				$status,
+				$duration,
+				'',
+				'invalid_response',
+				__( 'Gemini API returned no generation candidate.', 'archondigital-autoblog' )
+			);
+		}
+
+		$finish_reason = isset( $candidate['finishReason'] ) ? strtoupper( (string) $candidate['finishReason'] ) : '';
+		$blocked_reasons = array( 'SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII' );
+		if ( in_array( $finish_reason, $blocked_reasons, true ) ) {
+			return new GenerationResult(
+				false,
+				self::ID,
+				$normalized_model,
+				'',
+				$tokens_in,
+				$tokens_out,
+				$status,
+				$duration,
+				'safety',
+				'safety_blocked',
+				__( 'Gemini stopped generation due to safety or content policy.', 'archondigital-autoblog' )
+			);
+		}
+
+		if ( $finish_reason === 'MAX_TOKENS' ) {
+			return new GenerationResult(
+				false,
+				self::ID,
+				$normalized_model,
+				'',
+				$tokens_in,
+				$tokens_out,
+				$status,
+				$duration,
+				'incomplete',
+				'truncated_output',
+				__( 'Gemini output was truncated because it reached the maximum output token budget.', 'archondigital-autoblog' )
+			);
+		}
+
+		$parts = isset( $candidate['content']['parts'] ) && is_array( $candidate['content']['parts'] ) ? $candidate['content']['parts'] : array();
+		$text  = '';
+		foreach ( $parts as $part ) {
+			if ( ! is_array( $part ) ) {
+				continue;
+			}
+			if ( ! empty( $part['thought'] ) ) {
+				continue;
+			}
+			if ( isset( $part['text'] ) && is_string( $part['text'] ) ) {
+				$text .= $part['text'];
+			}
+		}
+
+		$text = trim( $text );
+		if ( $text === '' ) {
+			return new GenerationResult(
+				false,
+				self::ID,
+				$normalized_model,
+				'',
+				$tokens_in,
+				$tokens_out,
+				$status,
+				$duration,
+				strtolower( $finish_reason ),
+				'empty_output',
+				__( 'Gemini API returned an empty generation payload.', 'archondigital-autoblog' )
+			);
+		}
+
+		return new GenerationResult(
+			true,
+			self::ID,
+			$normalized_model,
+			$text,
+			$tokens_in,
+			$tokens_out,
+			$status,
+			$duration,
+			$finish_reason !== '' ? strtolower( $finish_reason ) : 'stop',
+			'',
+			__( 'Gemini article generation completed.', 'archondigital-autoblog' )
+		);
+	}
+
+	private function map_http_failure( string $model, int $status, int $duration ): GenerationResult {
+		if ( $status >= 300 && $status < 400 ) {
+			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'unexpected_redirect', sprintf( __( 'Gemini API returned an unexpected redirect (HTTP %d).', 'archondigital-autoblog' ), $status ) );
+		}
+		if ( $status === 400 ) {
+			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'bad_request', __( 'Gemini API rejected the generation request (HTTP 400). Verify model parameter support.', 'archondigital-autoblog' ) );
+		}
+		if ( $status === 401 || $status === 403 ) {
+			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'auth_failed', sprintf( __( 'Gemini authentication or permission check failed (HTTP %d).', 'archondigital-autoblog' ), $status ) );
+		}
+		if ( $status === 404 ) {
+			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'model_not_found', sprintf( __( 'Gemini model "%s" was not found or is unavailable (HTTP 404).', 'archondigital-autoblog' ), $model ) );
+		}
+		if ( $status === 429 ) {
+			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'rate_limited', __( 'Gemini API rate limit or quota exceeded (HTTP 429).', 'archondigital-autoblog' ) );
+		}
+		if ( $status >= 500 ) {
+			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'server_error', sprintf( __( 'Gemini API service error (HTTP %d).', 'archondigital-autoblog' ), $status ) );
+		}
+		return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'http_error', sprintf( __( 'Unexpected Gemini API HTTP status (%d).', 'archondigital-autoblog' ), $status ) );
 	}
 }

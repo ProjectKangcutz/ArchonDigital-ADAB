@@ -13,18 +13,21 @@ $runner->suite( '02 Feature Manager' );
 $free = new FeatureManager( FeatureManager::EDITION_FREE );
 $runner->assert_same( 'free', $free->edition(), 'free edition resolves' );
 $runner->assert( $free->entitled( 'basic_dashboard' ), 'free entitled to basic_dashboard' );
-$runner->assert( ! $free->entitled( 'article_generation' ), 'free NOT entitled to article_generation' );
+$runner->assert( $free->entitled( 'article_generation' ), 'free entitled to article_generation (Stage 3)' );
 $runner->assert( ! $free->entitled( 'bulk_generation' ), 'free NOT entitled to bulk_generation' );
+$runner->assert( ! $free->entitled( 'keyword_research' ), 'free NOT entitled to keyword_research' );
 $runner->assert( $free->is_implemented( 'basic_dashboard' ), 'basic_dashboard implemented in stage 1' );
-$runner->assert( ! $free->is_implemented( 'article_generation' ), 'article_generation NOT implemented in stage 1' );
+$runner->assert( $free->is_implemented( 'article_generation' ), 'article_generation implemented in stage 3' );
+$runner->assert( ! $free->is_implemented( 'bulk_generation' ), 'bulk_generation NOT implemented in stage 3' );
 $runner->assert( ! $free->is_premium(), 'free is not premium' );
 
 $premium = new FeatureManager( FeatureManager::EDITION_PREMIUM );
 $runner->assert_same( 'premium', $premium->edition(), 'premium edition resolves via internal test config' );
 $runner->assert( $premium->is_premium(), 'premium flag set' );
-$runner->assert( $premium->entitled( 'article_generation' ), 'premium entitled to article_generation (recognition)' );
+$runner->assert( $premium->entitled( 'article_generation' ), 'premium entitled to article_generation' );
 $runner->assert( $premium->entitled( 'scheduling_automation' ), 'premium entitled to scheduling_automation (recognition)' );
-$runner->assert( ! $premium->is_implemented( 'article_generation' ), 'premium entitlement does NOT imply implemented in stage 1' );
+$runner->assert( $premium->is_implemented( 'article_generation' ), 'article_generation implemented for premium' );
+$runner->assert( ! $premium->is_implemented( 'scheduling_automation' ), 'premium entitlement does NOT imply unbuilt features are implemented' );
 
 $runner->assert( ! $free->entitled( 'no_such_feature' ), 'unknown feature never entitled (free)' );
 $runner->assert( ! $premium->entitled( 'no_such_feature' ), 'unknown feature never entitled (premium)' );

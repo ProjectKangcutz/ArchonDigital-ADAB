@@ -31,6 +31,7 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
 | 09 Direct access | Every runtime PHP file exits silently without `ABSPATH` |
 | 10 Lint | `php -l` on all plugin PHP files |
 | 11 BYOK Providers | Stage 2 class autoloading, schema v2 migration/idempotency, Gemini/OpenAI headers & normalization, no URL key leaks, redirect=0 & sslverify=true, HTTP 200/3xx/4xx/5xx/`WP_Error` mapping, encrypted repo & single-active invariant, fail-closed without `ADAB_MASTER_KEY`, SQL NULL integrity in `UsageLogger`, capability/nonce probes, secret-free HTML |
+| 12 Article Generation | Stage 3 class autoloading, schema v3 (`idempotency_key` + `uq_articles_idempotency`) & v2→v3 migration, `HttpTransport::post_json()` (`5..120s`, HTTPS-only), Gemini & OpenAI mock generation (no `temperature`, `thought` filtering, reasoning-before-message, `refusal`/`incomplete`/`SAFETY`), `PromptBuilder` & `ArticleValidator` (`wp_kses_post`, `<h1>`→`<h2>`), WP Draft creation + compensation rollback + orphan recovery, `GenerationService` deduplication & `UsageLogger`, `GeneratePage` & capability/nonce probes |
 
 ## Reference environment results
 
@@ -42,12 +43,15 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
 - Activation created exactly 10 InnoDB tables; schema version option = 1;
   administrator holds all 4 capabilities.
 
-### Stage 2 Gate 2 verification
-- Suite `11-providers.php` and Stage 2 migration/probe checks require a
-  CLI PHP 8.2+ runtime with WordPress and MySQL (`php tests/run.php`).
-  Live outbound connection tests against Google Gemini and OpenAI APIs are
-  not executed automatically without real user BYOK credentials; adapter tests
-  in Suite 11 use an injected `HttpTransport` mock sender.
+### Stage 2 & Stage 3 verification
+- Suites `11-providers.php` and `12-generation.php`, schema migrations (`v1→v2→v3`),
+  and subprocess probes require a CLI PHP 8.2+ runtime with WordPress and MySQL
+  (`php tests/run.php`).
+- Adapter and generation tests in Suites 11 and 12 use an injected `HttpTransport`
+  mock sender. Live outbound generation tests across the 4 Stage 3 presets
+  (`gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gpt-6.2-sol`, `gpt-6.2-astra`)
+  require real user BYOK credentials in a live WordPress environment and remain
+  **NOT RUN** until executed manually with live keys.
 
 ## Not run / limitations (honest gaps)
 
@@ -56,7 +60,8 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
   MariaDB execution is **NOT RUN**.
 - **WordPress 6.8 exactly**: reference site runs WordPress 7.2. Only stable
   APIs (present since ≤6.8) are used, but a 6.8 run is **NOT RUN**.
-- **Authenticated browser visual check** of the dashboard and Providers page:
+- **Live 4-preset AI generation (`gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gpt-6.2-sol`, `gpt-6.2-astra`)**: **NOT RUN** in automated suite (no live API keys in test environment).
+- **Authenticated browser visual check** of the Dashboard, Providers, and Generate Article screens:
   no browser session is available to the automated environment. Visual/CSS
   confirmation in a real browser remains for manual review.
 - **Alternative `$wpdb` prefix end-to-end install**: prefix handling is

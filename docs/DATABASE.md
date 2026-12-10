@@ -1,4 +1,4 @@
-# ArchonDigital AutoBlog — Database Schema v2
+# ArchonDigital AutoBlog — Database Schema v3
 
 All tables: InnoDB, WordPress charset/collation (`$wpdb->get_charset_collate()`),
 physical names built from the active prefix (`{$prefix}adab_<name>` — never
@@ -51,11 +51,14 @@ failed_jobs INT UNSIGNED DEFAULT 0; settings_json LONGTEXT NULL (app-encoded
 JSON). Indexes: `idx_batches_status`, `idx_batches_created`.
 
 ### adab_articles
-job_id, keyword_id NULL; title VARCHAR(255) NOT NULL; slug VARCHAR(191) NULL;
+job_id, keyword_id NULL; idempotency_key VARCHAR(64) NULL *(added in schema v3)*
+with `UNIQUE KEY uq_articles_idempotency (idempotency_key)` (allows multiple
+legacy/manual `NULL` rows while guaranteeing uniqueness for Stage 3+ 64-hex
+submission tokens); title VARCHAR(255) NOT NULL; slug VARCHAR(191) NULL;
 content LONGTEXT NULL; excerpt TEXT NULL; status VARCHAR(32) DEFAULT 'draft';
-public_post_id BIGINT UNSIGNED NULL (WP post after Stage 3+ publishing);
+public_post_id BIGINT UNSIGNED NULL (Stage 3 sets linked WordPress `draft` post ID);
 seo_title VARCHAR(255) NULL; seo_description VARCHAR(512) NULL.
-Indexes: job, keyword, status, public_post.
+Indexes: job, keyword, status, public_post, `uq_articles_idempotency`.
 
 ### adab_article_versions
 article_id BIGINT UNSIGNED NOT NULL; version_number INT UNSIGNED NOT NULL;
@@ -90,6 +93,8 @@ Indexes: `idx_usage_provider_created (provider, created_at)`,
 `idx_usage_job (job_id)`.
 Stage 2 `connection_test` rows omit `tokens_in`, `tokens_out`, `cost_usd`,
 `job_id`, and `article_id` so MySQL stores `NULL` rather than fabricated zero metrics.
+Stage 3 `article_generation` rows store actual provider `tokens_in` / `tokens_out`
+when reported by the API (otherwise SQL `NULL`) and always keep `cost_usd = NULL`.
 
 ### adab_logs
 level VARCHAR(16) (debug|info|warning|error); context VARCHAR(64);
