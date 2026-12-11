@@ -163,9 +163,31 @@ final class Installer {
 			throw new \RuntimeException( 'dbDelta v4 failed: ' . $message );
 		}
 
+		$messages = is_array( $result ) ? $result : array();
+
+		// WordPress dbDelta() does not modify NULLability on existing columns
+		// when the base column type matches. Explicitly upgrade `article_id` from
+		// NOT NULL (schema v1..v3) to NULL (schema v4) when needed.
+		$is_nullable = $wpdb->get_var(
+			$wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				"SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = 'article_id'",
+				$table
+			)
+		);
+		if ( $is_nullable !== null && strtoupper( (string) $is_nullable ) !== 'YES' ) {
+			$wpdb->last_error = '';
+			$wpdb->query( "ALTER TABLE `{$table}` MODIFY COLUMN `article_id` BIGINT UNSIGNED NULL" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			if ( $wpdb->last_error ) {
+				$message          = $wpdb->last_error;
+				$wpdb->last_error = '';
+				throw new \RuntimeException( 'Schema v4 ALTER research_sources.article_id failed: ' . $message );
+			}
+			$messages[] = "Changed column {$table}.article_id to NULL";
+		}
+
 		self::ensure_innodb();
 
-		return is_array( $result ) ? $result : array();
+		return $messages;
 	}
 
 	/**
@@ -465,14 +487,22 @@ final class Installer {
 		global $wpdb;
 		if ( isset( $wpdb ) && Database::table_exists( 'research_sources' ) ) {
 			$table = Database::table_name( 'research_sources' );
-			$col   = $wpdb->get_var(
+			$rows  = $wpdb->get_results(
 				$wpdb->prepare(
-					"SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = 'research_token'", // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+					"SELECT COLUMN_NAME, IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME IN ('article_id', 'research_token')", // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 					$table
-				)
+				),
+				ARRAY_A
 			);
-			if ( $col === 'research_token' ) {
-				return 'article_id BIGINT UNSIGNED NULL';
+			if ( is_array( $rows ) ) {
+				foreach ( $rows as $row ) {
+					if ( ( $row['COLUMN_NAME'] ?? '' ) === 'research_token' ) {
+						return 'article_id BIGINT UNSIGNED NULL';
+					}
+					if ( ( $row['COLUMN_NAME'] ?? '' ) === 'article_id' && strtoupper( (string) ( $row['IS_NULLABLE'] ?? '' ) ) === 'YES' ) {
+						return 'article_id BIGINT UNSIGNED NULL';
+					}
+				}
 			}
 		}
 		return 'article_id BIGINT UNSIGNED NOT NULL';

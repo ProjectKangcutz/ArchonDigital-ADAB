@@ -15,10 +15,14 @@ defined( 'ABSPATH' ) || exit;
 final class KeywordAnalyzer {
 
 	private const NEWS_PATTERNS = array(
+		'/\b(terbaru|hari ini|minggu ini|bulan ini|berita|rilis|pembaruan|tren terkini)\b/iu',
+		'/\b(latest|today|breaking|news|recent|this week|this month|release notes|changelog|announcement)\b/iu',
+	);
+
+	private const RECENCY_YEAR_PATTERNS = array(
 		'/\b202[4-9]\b/u',
 		'/\b203[0-5]\b/u',
-		'/\b(terbaru|hari ini|minggu ini|bulan ini|tahun ini|berita|rilis|pembaruan|tren terkini)\b/iu',
-		'/\b(latest|today|breaking|news|recent|this week|this month|this year|release notes|changelog|announcement)\b/iu',
+		'/\b(tahun ini|this year)\b/iu',
 	);
 
 	private const TRANSACTIONAL_PATTERNS = array(
@@ -58,14 +62,16 @@ final class KeywordAnalyzer {
 		}
 
 		$hash              = hash( 'sha256', $normalized );
-		$is_time_sensitive = self::matches_any( $normalized, self::NEWS_PATTERNS );
+		$has_explicit_news = self::matches_any( $normalized, self::NEWS_PATTERNS );
+		$has_recency_year  = self::matches_any( $normalized, self::RECENCY_YEAR_PATTERNS );
+		$is_time_sensitive = $has_explicit_news || $has_recency_year;
 
-		if ( $is_time_sensitive ) {
-			$intent = KeywordAnalysisResult::INTENT_NEWS_TIME_SENSITIVE;
-		} elseif ( self::matches_any( $normalized, self::TRANSACTIONAL_PATTERNS ) ) {
+		if ( self::matches_any( $normalized, self::TRANSACTIONAL_PATTERNS ) ) {
 			$intent = KeywordAnalysisResult::INTENT_TRANSACTIONAL;
 		} elseif ( self::matches_any( $normalized, self::COMMERCIAL_PATTERNS ) ) {
 			$intent = KeywordAnalysisResult::INTENT_COMMERCIAL;
+		} elseif ( $has_explicit_news ) {
+			$intent = KeywordAnalysisResult::INTENT_NEWS_TIME_SENSITIVE;
 		} elseif ( self::matches_any( $normalized, self::NAVIGATIONAL_PATTERNS ) ) {
 			$intent = KeywordAnalysisResult::INTENT_NAVIGATIONAL;
 		} else {
@@ -73,7 +79,7 @@ final class KeywordAnalyzer {
 		}
 
 		$clean_lang  = strtolower( trim( $language ) ) === 'en' ? 'en' : 'id';
-		$topic_scope = $is_time_sensitive ? 'news' : 'general';
+		$topic_scope = ( $intent === KeywordAnalysisResult::INTENT_NEWS_TIME_SENSITIVE ) ? 'news' : 'general';
 
 		return new KeywordAnalysisResult(
 			trim( $keyword ),

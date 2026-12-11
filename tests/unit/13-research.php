@@ -100,6 +100,57 @@ update_option( 'adab_schema_version', 3 );
 $runner->assert( MigrationManager::run_pending(), 'MigrationManager upgrades cleanly from v3 to v4' );
 $runner->assert_same( MigrationManager::TARGET_VERSION, MigrationManager::current_version(), 'schema version advances to TARGET_VERSION 4' );
 
+// Regression: simulate pre-v4 Stage 3 `article_id BIGINT UNSIGNED NOT NULL`
+// upgrade path safely (only when zero NULL article_id rows exist).
+$null_article_rows = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$research_table} WHERE article_id IS NULL" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+if ( $null_article_rows === 0 ) {
+	try {
+		$wpdb->query( "ALTER TABLE `{$research_table}` MODIFY COLUMN `article_id` BIGINT UNSIGNED NOT NULL" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		update_option( 'adab_schema_version', 3 );
+		$runner->assert( MigrationManager::run_pending(), 'v3->v4 migration repairs NOT NULL article_id from Stage 3' );
+
+		$repaired_nullable = $wpdb->get_var(
+			$wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				"SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = 'article_id'",
+				$research_table
+			)
+		);
+		$runner->assert_same( 'yes', strtolower( (string) $repaired_nullable ), 'Migrated research_sources.article_id transitions from NOT NULL to NULL' );
+
+		$v4_indexes = $wpdb->get_col(
+			$wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				"SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s",
+				$research_table
+			)
+		);
+		foreach ( array( 'uq_source_per_article', 'uq_source_per_session', 'idx_research_article', 'idx_research_token' ) as $req_idx ) {
+			$runner->assert( in_array( $req_idx, $v4_indexes, true ), "v3->v4 migration preserves/adds index {$req_idx}" );
+		}
+		$runner->assert_same( array(), Installer::install_schema_v4(), 'install_schema_v4() remains idempotent after NOT NULL -> NULL upgrade' );
+	} finally {
+		Installer::install_schema_v4();
+		update_option( 'adab_schema_version', MigrationManager::TARGET_VERSION, false );
+	}
+}
+
+// Verify session-staged source persistence with article_id = NULL works at SQL level.
+$staged_tok  = 'stage4_null_check_' . bin2hex( random_bytes( 8 ) );
+$staged_repo = new ResearchSourceRepository();
+try {
+	$staged_count = $staged_repo->save_sources(
+		null,
+		$staged_tok,
+		array(
+			new ResearchSourceItem( 'https://example.org/stage4-null-test', 'Stage 4 Null Check', 'Snippet', 'example.org', 0.85, null, null, 'tavily' ),
+		)
+	);
+	$runner->assert_same( 1, $staged_count, 'ResearchSourceRepository inserts staged source with article_id = NULL' );
+	$staged_rows = $staged_repo->find_by_research_token( $staged_tok );
+	$runner->assert_same( null, $staged_rows[0]['article_id'] ?? 'non-null', 'Staged research_sources row stores SQL NULL for article_id' );
+} finally {
+	$wpdb->delete( $research_table, array( 'research_token' => $staged_tok ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+}
+
 // --- 3. HttpTransport 2 MiB response size bound -----------------------------
 $oversized_body_transport = new HttpTransport(
 	static function () {
@@ -254,12 +305,32 @@ $runner->assert_same( KeywordAnalysisResult::INTENT_INFORMATIONAL, $kw_info->int
 $runner->assert_same( hash( 'sha256', 'cara optimasi core web vitals' ), $kw_info->keyword_hash, 'KeywordAnalyzer produces deterministic normalized hash' );
 $runner->assert_same( 'general', $kw_info->suggested_topic_scope, 'Non-news keyword defaults to general topic scope' );
 
-$runner->assert_same( KeywordAnalysisResult::INTENT_COMMERCIAL, KeywordAnalyzer::analyze( 'best wordpress caching plugin comparison 2026', 'en' )->intent, 'KeywordAnalyzer detects commercial intent' );
+$kw_commercial_en = KeywordAnalyzer::analyze( 'best wordpress caching plugin comparison 2026', 'en' );
+$runner->assert_same( KeywordAnalysisResult::INTENT_COMMERCIAL, $kw_commercial_en->intent, 'KeywordAnalyzer detects commercial intent' );
+$runner->assert_same( 'general', $kw_commercial_en->suggested_topic_scope, 'Commercial keyword with year 2026 keeps general topic scope' );
+
+$kw_commercial_id = KeywordAnalyzer::analyze( 'perbandingan plugin seo wordpress terbaik 2026', 'id' );
+$runner->assert_same( KeywordAnalysisResult::INTENT_COMMERCIAL, $kw_commercial_id->intent, 'KeywordAnalyzer detects Indonesian commercial intent even with year 2026' );
+$runner->assert_same( 'general', $kw_commercial_id->suggested_topic_scope, 'Indonesian commercial keyword with year 2026 keeps general topic scope' );
+
 $runner->assert_same( KeywordAnalysisResult::INTENT_TRANSACTIONAL, KeywordAnalyzer::analyze( 'harga paket hosting wordpress cloud', 'id' )->intent, 'KeywordAnalyzer detects transactional intent' );
 $runner->assert_same( KeywordAnalysisResult::INTENT_NAVIGATIONAL, KeywordAnalyzer::analyze( 'tavily api dashboard login docs', 'en' )->intent, 'KeywordAnalyzer detects navigational intent' );
+
 $kw_news = KeywordAnalyzer::analyze( 'update algoritma google core terbaru hari ini', 'id' );
 $runner->assert_same( KeywordAnalysisResult::INTENT_NEWS_TIME_SENSITIVE, $kw_news->intent, 'KeywordAnalyzer detects news_time_sensitive intent' );
 $runner->assert( $kw_news->is_time_sensitive && $kw_news->suggested_topic_scope === 'news', 'Time-sensitive keyword suggests news topic scope' );
+
+$kw_news_en = KeywordAnalyzer::analyze( 'breaking wordpress security news today', 'en' );
+$runner->assert_same( KeywordAnalysisResult::INTENT_NEWS_TIME_SENSITIVE, $kw_news_en->intent, 'KeywordAnalyzer detects English breaking news intent' );
+$runner->assert( $kw_news_en->is_time_sensitive && $kw_news_en->suggested_topic_scope === 'news', 'English breaking news keyword suggests news topic scope' );
+
+$kw_info_year = KeywordAnalyzer::analyze( 'panduan belajar technical seo 2026', 'id' );
+$runner->assert_same( KeywordAnalysisResult::INTENT_INFORMATIONAL, $kw_info_year->intent, 'KeywordAnalyzer keeps informational intent when year 2026 is present' );
+$runner->assert_same( 'general', $kw_info_year->suggested_topic_scope, 'Informational keyword with year 2026 keeps general topic scope' );
+
+$kw_ambiguous = KeywordAnalyzer::analyze( 'wordpress caching', 'en' );
+$runner->assert_same( KeywordAnalysisResult::INTENT_INFORMATIONAL, $kw_ambiguous->intent, 'KeywordAnalyzer defaults ambiguous keyword deterministically to informational' );
+$runner->assert( ! $kw_ambiguous->is_time_sensitive && $kw_ambiguous->suggested_topic_scope === 'general', 'Ambiguous keyword stays non-time-sensitive and general' );
 
 // --- 6. ResearchContextBuilder SSRF, URL hygiene, deduplication, & bounds ---
 $unsafe_sources = array(

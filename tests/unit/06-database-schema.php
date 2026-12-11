@@ -16,6 +16,24 @@ $runner->suite( '06 Database schema (FND-004..009)' );
 
 global $wpdb;
 
+// Ensure pending schema migrations (e.g., in-place Stage 3 -> Stage 4 plugin
+// update while already active) run before checking current-version schema &
+// re-run idempotency. Also complete `article_id` NULLability if a prior
+// pre-fix v4 run marked version=4 before the ALTER TABLE fix.
+if ( MigrationManager::needs_migration() ) {
+	$runner->assert( MigrationManager::run_pending(), 'pending schema migrations succeed before schema assertions' );
+} elseif ( Database::table_exists( 'research_sources' ) ) {
+	$rs_nullable = $wpdb->get_var(
+		$wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			"SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = 'article_id'",
+			Database::table_name( 'research_sources' )
+		)
+	);
+	if ( $rs_nullable !== null && strtoupper( (string) $rs_nullable ) !== 'YES' ) {
+		Installer::install_schema_v4();
+	}
+}
+
 // FND-005: naming is prefix-driven, and no hardcoded prefix in source.
 $runner->assert_same( 'altfoo_adab_jobs', Database::table_name( 'jobs', 'altfoo_' ), 'table_name() honors explicit alternative prefix' );
 $runner->assert_same( $wpdb->prefix . 'adab_jobs', Database::table_name( 'jobs' ), 'table_name() defaults to $wpdb->prefix' );

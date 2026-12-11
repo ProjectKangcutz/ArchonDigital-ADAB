@@ -49,6 +49,7 @@ final class HttpTransport {
 		$timeout = max( self::MIN_TIMEOUT, min( self::MAX_TEST_TIMEOUT, $timeout_seconds ) );
 
 		$args = array(
+			'method'              => 'GET',
 			'timeout'             => $timeout,
 			'redirection'         => 0,
 			'sslverify'           => true,
