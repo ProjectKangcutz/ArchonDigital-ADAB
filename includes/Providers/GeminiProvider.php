@@ -542,10 +542,11 @@ final class GeminiProvider implements ProviderInterface, TextGenerationInterface
 			$clean_msg = preg_replace( '/[\x00-\x1F\x7F]+/', ' ', $raw_msg );
 			$clean_msg = is_string( $clean_msg ) ? preg_replace( '/\s+/', ' ', trim( $clean_msg ) ) : '';
 			if ( is_string( $clean_msg ) && $clean_msg !== '' ) {
-				$clean_msg = preg_replace( '/(?:x-goog-api-key|authorization)\s*[:=]\s*\S+/i', '[redacted]', $clean_msg );
-				$clean_msg = preg_replace( '/Bearer\s+\S+/i', 'Bearer [redacted]', (string) $clean_msg );
-				$clean_msg = preg_replace( '/(?:AIza|sk-|tvly-)[A-Za-z0-9_-]{8,}/', '[redacted]', (string) $clean_msg );
-				$clean_msg = trim( (string) $clean_msg );
+				$clean_msg    = preg_replace( '/(?:x-goog-api-key|x-api-key|authorization)\s*[:=]\s*(?:(?:Bearer|Basic|Token)\s+)?\S+/i', '[redacted]', $clean_msg );
+				$clean_msg    = preg_replace( '/\bBearer\s+\S+/i', '[redacted]', (string) $clean_msg );
+				$clean_msg    = preg_replace( '/(?<![A-Za-z0-9_-])(?:api[_-]?key|token)\s*[:=]\s*\S+/i', '[redacted]', (string) $clean_msg );
+				$clean_msg    = preg_replace( '/(?:AIza|sk-|tvly-)[A-Za-z0-9_-]{8,}/', '[redacted]', (string) $clean_msg );
+				$clean_msg    = trim( (string) $clean_msg );
 				$error_detail = function_exists( 'mb_substr' )
 					? mb_substr( $clean_msg, 0, 200, 'UTF-8' )
 					: substr( $clean_msg, 0, 200 );

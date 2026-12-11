@@ -257,8 +257,96 @@ $runner->assert( ! $gem_503_res->ok && $gem_503_res->error_code === 'server_erro
 $runner->assert_same( 503, $gem_503_res->http_status, 'Gemini HTTP 503 retains http_status = 503' );
 $runner->assert_same( 'UNAVAILABLE', $gem_503_res->upstream_status, 'Gemini HTTP 503 extracts error.status = UNAVAILABLE' );
 $runner->assert( strpos( $gem_503_res->error_detail, 'experiencing high demand' ) !== false && strlen( $gem_503_res->error_detail ) <= 200, 'Gemini HTTP 503 retains bounded error summary' );
-$runner->assert( strpos( $gem_503_res->error_detail, $fake_gem_key ) === false && strpos( $gem_503_res->error_detail, 'secret_bearer_999' ) === false, 'Gemini error_detail scrubs API keys and auth tokens' );
+$runner->assert( strpos( $gem_503_res->error_detail, $fake_gem_key ) === false && strpos( $gem_503_res->error_detail, 'secret_bearer_999' ) === false && stripos( $gem_503_res->error_detail, 'Bearer' ) === false, 'Gemini error_detail scrubs API keys, auth tokens, and auth scheme' );
 $runner->assert( strpos( $gem_503_res->message, 'HTTP 503' ) !== false && strpos( $gem_503_res->message, $fake_gem_key ) === false && strpos( $gem_503_res->message, 'x-goog-api-key' ) === false && strpos( $gem_503_res->message, 'Authorization' ) === false, 'Gemini UI error message stays concise and free of secrets or headers' );
+
+// Additional secret redaction cases: Authorization Basic/Token, standalone Bearer, x-api-key, api_key/token, combined secrets, clean message, and 200-char cap.
+$redaction_cases = array(
+	'auth_basic' => array(
+		'msg'      => 'Denied due to Authorization: Basic ZHVtbXlfdXNlcjpkdW1teV9wYXNz during call.',
+		'forbidden' => array( 'ZHVtbXlfdXNlcjpkdW1teV9wYXNz', 'Basic', 'Authorization' ),
+		'expect'   => 'Denied due to [redacted] during call.',
+	),
+	'auth_token' => array(
+		'msg'      => 'Denied due to Authorization: Token dummy_token_hdr_123 during call.',
+		'forbidden' => array( 'dummy_token_hdr_123', 'Token', 'Authorization' ),
+		'expect'   => 'Denied due to [redacted] during call.',
+	),
+	'standalone_bearer' => array(
+		'msg'      => 'Invalid credential Bearer dummy_standalone_bearer_456 rejected.',
+		'forbidden' => array( 'dummy_standalone_bearer_456', 'Bearer' ),
+		'expect'   => 'Invalid credential [redacted] rejected.',
+	),
+	'x_api_key' => array(
+		'msg'      => 'Rejected header x-api-key: dummy_xapi_secret_789 by gateway.',
+		'forbidden' => array( 'dummy_xapi_secret_789', 'x-api-key' ),
+		'expect'   => 'Rejected header [redacted] by gateway.',
+	),
+	'query_params' => array(
+		'msg'      => 'Bad query api_key=dummy_param_key_111 and token=dummy_param_tok_222.',
+		'forbidden' => array( 'dummy_param_key_111', 'dummy_param_tok_222', 'api_key=', 'token=' ),
+		'expect'   => 'Bad query [redacted] and [redacted]',
+	),
+	'combined_secrets' => array(
+		'msg'      => 'Fail x-goog-api-key: AIzaDummyCombo00001 x-api-key: dummycli1 Authorization: Bearer dummy_b2 Authorization: Basic dummy_ba3 Authorization: Token dummy_t4 Bearer dummy_sb5 api_key=dummy_ak6 token=dummy_tk7 sk-dummy_oai_888888 tvly-dummy_tav_999999',
+		'forbidden' => array( 'AIzaDummyCombo00001', 'dummycli1', 'dummy_b2', 'dummy_ba3', 'dummy_t4', 'dummy_sb5', 'dummy_ak6', 'dummy_tk7', 'sk-dummy_oai_888888', 'tvly-dummy_tav_999999', 'Bearer', 'Basic', 'Token' ),
+		'expect'   => '[redacted]',
+	),
+	'clean_no_secret' => array(
+		'msg'      => 'Upstream model temporarily overloaded; please try again later.',
+		'forbidden' => array( '[redacted]' ),
+		'expect'   => 'Upstream model temporarily overloaded; please try again later.',
+	),
+);
+foreach ( $redaction_cases as $rc_label => $rc_spec ) {
+	$g_rc = new GeminiProvider(
+		new HttpTransport(
+			static function () use ( $rc_spec ) {
+				return array(
+					'response' => array( 'code' => 503 ),
+					'body'     => wp_json_encode(
+						array(
+							'error' => array(
+								'code'    => 503,
+								'status'  => 'UNAVAILABLE',
+								'message' => $rc_spec['msg'],
+							),
+						)
+					),
+				);
+			}
+		)
+	);
+	$r_rc = $g_rc->generate( $fake_gem_key, 'gemini-3.8-flash', $prompt_data, 30 );
+	$runner->assert( ! $r_rc->ok && $r_rc->error_code === 'server_error' && $r_rc->http_status === 503 && $r_rc->upstream_status === 'UNAVAILABLE', "Gemini redaction ({$rc_label}) keeps error_code/http_status/upstream_status" );
+	foreach ( $rc_spec['forbidden'] as $bad_tok ) {
+		$runner->assert( stripos( $r_rc->error_detail, $bad_tok ) === false, "Gemini redaction ({$rc_label}) removes {$bad_tok}" );
+	}
+	$runner->assert( strpos( $r_rc->error_detail, $rc_spec['expect'] ) !== false, "Gemini redaction ({$rc_label}) keeps expected safe text" );
+	$runner->assert( strlen( $r_rc->error_detail ) <= 200, "Gemini redaction ({$rc_label}) enforces 200-char limit" );
+}
+
+$long_err_msg = str_repeat( 'Temporary upstream capacity limit reached for inference requests. ', 5 );
+$g_long_err   = new GeminiProvider(
+	new HttpTransport(
+		static function () use ( $long_err_msg ) {
+			return array(
+				'response' => array( 'code' => 503 ),
+				'body'     => wp_json_encode(
+					array(
+						'error' => array(
+							'code'    => 503,
+							'status'  => 'UNAVAILABLE',
+							'message' => $long_err_msg,
+						),
+					)
+				),
+			);
+		}
+	)
+);
+$r_long_err = $g_long_err->generate( $fake_gem_key, 'gemini-3.8-flash', $prompt_data, 30 );
+$runner->assert( strlen( $r_long_err->error_detail ) === 200, 'Gemini error_detail enforces exact 200-character max bound' );
 
 // Test 5: Gemini HTTP 503 with HTML or malformed JSON falls back safely without fatal error.
 $non_json_cases = array(
