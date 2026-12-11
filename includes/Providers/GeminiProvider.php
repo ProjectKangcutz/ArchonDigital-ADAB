@@ -349,7 +349,7 @@ final class GeminiProvider implements ProviderInterface, TextGenerationInterface
 		$body     = $response['body'];
 
 		if ( $status !== 200 ) {
-			return $this->map_http_failure( $normalized_model, $status, $duration );
+			return $this->map_http_failure( $normalized_model, $status, $duration, $body );
 		}
 
 		$decoded = json_decode( $body, true );
@@ -486,25 +486,72 @@ final class GeminiProvider implements ProviderInterface, TextGenerationInterface
 		);
 	}
 
-	private function map_http_failure( string $model, int $status, int $duration ): GenerationResult {
+	private function map_http_failure( string $model, int $status, int $duration, string $body = '' ): GenerationResult {
+		list( $upstream_status, $error_detail ) = $this->extract_safe_error_diagnostics( $body );
+
 		if ( $status >= 300 && $status < 400 ) {
-			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'unexpected_redirect', sprintf( __( 'Gemini API returned an unexpected redirect (HTTP %d).', 'archondigital-autoblog' ), $status ) );
+			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'unexpected_redirect', sprintf( __( 'Gemini API returned an unexpected redirect (HTTP %d).', 'archondigital-autoblog' ), $status ), $upstream_status, $error_detail );
 		}
 		if ( $status === 400 ) {
-			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'bad_request', __( 'Gemini API rejected the generation request (HTTP 400). Verify model parameter support.', 'archondigital-autoblog' ) );
+			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'bad_request', __( 'Gemini API rejected the generation request (HTTP 400). Verify model parameter support.', 'archondigital-autoblog' ), $upstream_status, $error_detail );
 		}
 		if ( $status === 401 || $status === 403 ) {
-			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'auth_failed', sprintf( __( 'Gemini authentication or permission check failed (HTTP %d).', 'archondigital-autoblog' ), $status ) );
+			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'auth_failed', sprintf( __( 'Gemini authentication or permission check failed (HTTP %d).', 'archondigital-autoblog' ), $status ), $upstream_status, $error_detail );
 		}
 		if ( $status === 404 ) {
-			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'model_not_found', sprintf( __( 'Gemini model "%s" was not found or is unavailable (HTTP 404).', 'archondigital-autoblog' ), $model ) );
+			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'model_not_found', sprintf( __( 'Gemini model "%s" was not found or is unavailable (HTTP 404).', 'archondigital-autoblog' ), $model ), $upstream_status, $error_detail );
 		}
 		if ( $status === 429 ) {
-			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'rate_limited', __( 'Gemini API rate limit or quota exceeded (HTTP 429).', 'archondigital-autoblog' ) );
+			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'rate_limited', __( 'Gemini API rate limit or quota exceeded (HTTP 429).', 'archondigital-autoblog' ), $upstream_status, $error_detail );
 		}
 		if ( $status >= 500 ) {
-			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'server_error', sprintf( __( 'Gemini API service error (HTTP %d).', 'archondigital-autoblog' ), $status ) );
+			return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'server_error', sprintf( __( 'Gemini API service error (HTTP %d).', 'archondigital-autoblog' ), $status ), $upstream_status, $error_detail );
 		}
-		return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'http_error', sprintf( __( 'Unexpected Gemini API HTTP status (%d).', 'archondigital-autoblog' ), $status ) );
+		return new GenerationResult( false, self::ID, $model, '', null, null, $status, $duration, '', 'http_error', sprintf( __( 'Unexpected Gemini API HTTP status (%d).', 'archondigital-autoblog' ), $status ), $upstream_status, $error_detail );
+	}
+
+	/**
+	 * Extract allowlisted, secret-free diagnostic fields (`error.status` and a
+	 * bounded, sanitized summary of `error.message`) from non-200 Gemini JSON
+	 * responses. Non-JSON or malformed payloads yield empty strings without error.
+	 *
+	 * @return array{0:string,1:string}
+	 */
+	private function extract_safe_error_diagnostics( string $body ): array {
+		if ( trim( $body ) === '' ) {
+			return array( '', '' );
+		}
+
+		$decoded = json_decode( $body, true );
+		if ( ! is_array( $decoded ) || ! isset( $decoded['error'] ) || ! is_array( $decoded['error'] ) ) {
+			return array( '', '' );
+		}
+
+		$err             = $decoded['error'];
+		$upstream_status = '';
+		if ( isset( $err['status'] ) && is_string( $err['status'] ) ) {
+			$clean_status    = preg_replace( '/[^A-Za-z0-9_-]/', '', trim( $err['status'] ) );
+			$upstream_status = is_string( $clean_status ) ? substr( $clean_status, 0, 64 ) : '';
+		}
+
+		$error_detail = '';
+		if ( isset( $err['message'] ) && is_string( $err['message'] ) ) {
+			$raw_msg = function_exists( 'wp_strip_all_tags' )
+				? wp_strip_all_tags( $err['message'] )
+				: strip_tags( $err['message'] ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+			$clean_msg = preg_replace( '/[\x00-\x1F\x7F]+/', ' ', $raw_msg );
+			$clean_msg = is_string( $clean_msg ) ? preg_replace( '/\s+/', ' ', trim( $clean_msg ) ) : '';
+			if ( is_string( $clean_msg ) && $clean_msg !== '' ) {
+				$clean_msg = preg_replace( '/(?:x-goog-api-key|authorization)\s*[:=]\s*\S+/i', '[redacted]', $clean_msg );
+				$clean_msg = preg_replace( '/Bearer\s+\S+/i', 'Bearer [redacted]', (string) $clean_msg );
+				$clean_msg = preg_replace( '/(?:AIza|sk-|tvly-)[A-Za-z0-9_-]{8,}/', '[redacted]', (string) $clean_msg );
+				$clean_msg = trim( (string) $clean_msg );
+				$error_detail = function_exists( 'mb_substr' )
+					? mb_substr( $clean_msg, 0, 200, 'UTF-8' )
+					: substr( $clean_msg, 0, 200 );
+			}
+		}
+
+		return array( $upstream_status, $error_detail );
 	}
 }

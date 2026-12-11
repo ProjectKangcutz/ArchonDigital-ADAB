@@ -230,6 +230,58 @@ foreach ( $gem_cases as $label => $spec ) {
 	$runner->assert( ! $r->ok && $r->error_code === $spec['err'], "Gemini maps {$label} => {$spec['err']}" );
 }
 
+// Test 4: Gemini HTTP 503 with Google JSON error extracts safe diagnostics, scrubs secrets, and never retries.
+$gem_503_calls = 0;
+$gem_503_mock  = new GeminiProvider(
+	new HttpTransport(
+		static function () use ( &$gem_503_calls, $fake_gem_key ) {
+			$gem_503_calls++;
+			return array(
+				'response' => array( 'code' => 503 ),
+				'body'     => wp_json_encode(
+					array(
+						'error' => array(
+							'code'    => 503,
+							'message' => 'This model is currently experiencing high demand. x-goog-api-key: ' . $fake_gem_key . ' Authorization: Bearer secret_bearer_999',
+							'status'  => 'UNAVAILABLE',
+						),
+					)
+				),
+			);
+		}
+	)
+);
+$gem_503_res = $gem_503_mock->generate( $fake_gem_key, 'gemini-3.8-flash', $prompt_data, 30 );
+$runner->assert_same( 1, $gem_503_calls, 'Gemini HTTP 503 triggers zero automatic retries' );
+$runner->assert( ! $gem_503_res->ok && $gem_503_res->error_code === 'server_error', 'Gemini HTTP 503 maps to server_error' );
+$runner->assert_same( 503, $gem_503_res->http_status, 'Gemini HTTP 503 retains http_status = 503' );
+$runner->assert_same( 'UNAVAILABLE', $gem_503_res->upstream_status, 'Gemini HTTP 503 extracts error.status = UNAVAILABLE' );
+$runner->assert( strpos( $gem_503_res->error_detail, 'experiencing high demand' ) !== false && strlen( $gem_503_res->error_detail ) <= 200, 'Gemini HTTP 503 retains bounded error summary' );
+$runner->assert( strpos( $gem_503_res->error_detail, $fake_gem_key ) === false && strpos( $gem_503_res->error_detail, 'secret_bearer_999' ) === false, 'Gemini error_detail scrubs API keys and auth tokens' );
+$runner->assert( strpos( $gem_503_res->message, 'HTTP 503' ) !== false && strpos( $gem_503_res->message, $fake_gem_key ) === false && strpos( $gem_503_res->message, 'x-goog-api-key' ) === false && strpos( $gem_503_res->message, 'Authorization' ) === false, 'Gemini UI error message stays concise and free of secrets or headers' );
+
+// Test 5: Gemini HTTP 503 with HTML or malformed JSON falls back safely without fatal error.
+$non_json_cases = array(
+	'html_503'      => '<html><body><h1>503 Service Unavailable</h1><p>Backend overload</p></body></html>',
+	'malformed_json' => '{"error":{"status":"UNAVAILABLE","message":"truncated',
+);
+foreach ( $non_json_cases as $case_label => $raw_503_body ) {
+	$g_raw = new GeminiProvider(
+		new HttpTransport(
+			static function () use ( $raw_503_body ) {
+				return array(
+					'response' => array( 'code' => 503 ),
+					'body'     => $raw_503_body,
+				);
+			}
+		)
+	);
+	$r_raw = $g_raw->generate( $fake_gem_key, 'gemini-3.8-flash', $prompt_data, 30 );
+	$runner->assert( ! $r_raw->ok && $r_raw->error_code === 'server_error' && $r_raw->http_status === 503, "Gemini non-JSON 503 ({$case_label}) falls back to server_error / 503 cleanly" );
+	$runner->assert_same( '', $r_raw->upstream_status, "Gemini non-JSON 503 ({$case_label}) leaves upstream_status empty" );
+	$runner->assert_same( '', $r_raw->error_detail, "Gemini non-JSON 503 ({$case_label}) leaves error_detail empty" );
+}
+
 // OpenAI success (reasoning item before message item, NO temperature sent).
 $oai_captured = array();
 $oai_mock     = new OpenAiProvider(

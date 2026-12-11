@@ -476,17 +476,22 @@ final class GenerationService {
 						'cost_usd'    => null,
 					)
 				);
-				$this->log_research_usage_once( $research_result, $err_status, null, $tavily_logged );
+				$this->log_research_usage_once( $research_result, 'success', null, $tavily_logged );
+				$warn_context = array(
+					'provider'        => $gen->provider,
+					'model'           => $gen->model,
+					'error_code'      => $err_status,
+					'http_status'     => $gen->http_status,
+					'upstream_status' => $gen->upstream_status !== '' ? $gen->upstream_status : null,
+					'duration_ms'     => $gen->duration_ms,
+				);
+				if ( $gen->error_detail !== '' ) {
+					$warn_context['upstream_message'] = $gen->error_detail;
+				}
 				Logger::warning(
 					'generation',
 					'Provider generation request failed.',
-					array(
-						'provider'    => $gen->provider,
-						'model'       => $gen->model,
-						'error_code'  => $err_status,
-						'http_status' => $gen->http_status,
-						'duration_ms' => $gen->duration_ms,
-					)
+					$warn_context
 				);
 				return $this->failure_result(
 					$err_status,
@@ -531,7 +536,7 @@ final class GenerationService {
 						'cost_usd'    => null,
 					)
 				);
-				$this->log_research_usage_once( $research_result, 'invalid_output', null, $tavily_logged );
+				$this->log_research_usage_once( $research_result, 'success', null, $tavily_logged );
 				Logger::warning(
 					'generation',
 					'Generated output failed structural validation.',
@@ -594,7 +599,7 @@ final class GenerationService {
 						'cost_usd'    => null,
 					)
 				);
-				$this->log_research_usage_once( $research_result, 'persist_failed', null, $tavily_logged );
+				$this->log_research_usage_once( $research_result, 'success', null, $tavily_logged );
 				Logger::error(
 					'generation',
 					'Article persistence failed after provider response; draft rolled back.',
@@ -687,6 +692,8 @@ final class GenerationService {
 
 	/**
 	 * Record Tavily/Research search usage AT MOST ONCE per generation request.
+	 * Note: 'success' means the Tavily search request itself succeeded with
+	 * valid sources, independent of downstream LLM/validator/draft outcomes.
 	 */
 	private function log_research_usage_once(
 		?ResearchResult $research_result,

@@ -20,6 +20,7 @@ use ArchonDigital\AutoBlog\Generation\ArticleValidator;
 use ArchonDigital\AutoBlog\Generation\GenerationRequest;
 use ArchonDigital\AutoBlog\Generation\GenerationService;
 use ArchonDigital\AutoBlog\Generation\PromptBuilder;
+use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Providers\HttpTransport;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
@@ -800,6 +801,258 @@ try {
 	if ( $zero_usage_id > 0 ) {
 		$created_usage[] = $zero_usage_id;
 	}
+
+	// Regression Test 1: Tavily succeeds (2 credits), Gemini HTTP 503 UNAVAILABLE.
+	// Expects: ok=false, error_code='server_error', 0 Drafts, Tavily usage status='success' (units=2),
+	// Gemini usage status='server_error', Logger records safe metadata with zero key/header leakage.
+	$t1_tavily_calls = 0;
+	$t1_llm_calls    = 0;
+	$t1_res_reg      = new ResearchProviderRegistry(
+		new HttpTransport(
+			static function () use ( &$t1_tavily_calls ) {
+				$t1_tavily_calls++;
+				return array(
+					'response' => array( 'code' => 200 ),
+					'body'     => wp_json_encode(
+						array(
+							'results' => array(
+								array(
+									'title'   => 'MDN HTTP 503 Status Reference',
+									'url'     => 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/503',
+									'content' => 'HTTP 503 Service Unavailable indicates temporary server overload.',
+									'score'   => 0.92,
+								),
+							),
+							'usage'   => array( 'credits' => 2 ),
+						)
+					),
+				);
+			}
+		)
+	);
+	$t1_llm_reg = new ProviderRegistry(
+		new HttpTransport(
+			static function () use ( &$t1_llm_calls, $fake_gem_key ) {
+				$t1_llm_calls++;
+				return array(
+					'response' => array( 'code' => 503 ),
+					'body'     => wp_json_encode(
+						array(
+							'error' => array(
+								'code'    => 503,
+								'message' => 'This model is currently experiencing high demand. x-goog-api-key: ' . $fake_gem_key,
+								'status'  => 'UNAVAILABLE',
+							),
+						)
+					),
+				);
+			}
+		)
+	);
+	$t1_svc = new GenerationService(
+		$t1_llm_reg,
+		$llm_cfg_repo,
+		$articles,
+		new FeatureManager( FeatureManager::EDITION_PREMIUM ),
+		$test_secrets,
+		$t1_res_reg,
+		$res_cfg_repo,
+		$sources_repo
+	);
+	$tok_t1          = GenerationService::issue_token( $admin_id );
+	$created_trans[] = GenerationService::token_transient_key( $admin_id, $tok_t1 );
+	$t1_max_usage_id = (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$usage_table}" ); // phpcs:ignore
+	$t1_logs         = array();
+	Logger::set_sink(
+		static function ( array $entry ) use ( &$t1_logs ) {
+			$t1_logs[] = $entry;
+		}
+	);
+	try {
+		$t1_res = $t1_svc->generate_and_save_draft(
+			GenerationRequest::from_array(
+				array(
+					'keyword'          => 'http 503 handling wordpress',
+					'topic'            => 'Tavily Success With Gemini 503',
+					'language'         => 'en',
+					'generation_mode'  => 'web_research',
+					'generation_token' => $tok_t1,
+				)
+			),
+			$admin_id
+		);
+	} finally {
+		Logger::set_sink( null );
+	}
+	$runner->assert( ! $t1_res['ok'] && $t1_res['error_code'] === 'server_error', 'Tavily 200 + Gemini 503 returns server_error' );
+	$runner->assert_same( 1, $t1_tavily_calls, 'Tavily called once before Gemini 503' );
+	$runner->assert_same( 1, $t1_llm_calls, 'Gemini HTTP 503 triggers 0 automatic retries' );
+	$runner->assert_same( null, $articles->find_wp_draft_by_token( $tok_t1 ), 'Gemini 503 leaves 0 WordPress Drafts' );
+
+	$t1_usage_rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$usage_table} WHERE id > %d ORDER BY id ASC", $t1_max_usage_id ), ARRAY_A ); // phpcs:ignore
+	$t1_tav_row    = null;
+	$t1_gem_row    = null;
+	if ( is_array( $t1_usage_rows ) ) {
+		foreach ( $t1_usage_rows as $u_row ) {
+			$created_usage[] = (int) $u_row['id'];
+			if ( (string) $u_row['provider'] === 'tavily' && (string) $u_row['operation'] === 'web_research' ) {
+				$t1_tav_row = $u_row;
+			} elseif ( (string) $u_row['provider'] === 'gemini' && (string) $u_row['operation'] === 'article_generation' ) {
+				$t1_gem_row = $u_row;
+			}
+		}
+	}
+	$runner->assert( is_array( $t1_tav_row ), 'Tavily web_research usage row recorded on Gemini 503' );
+	if ( is_array( $t1_tav_row ) ) {
+		$runner->assert_same( 'success', (string) $t1_tav_row['status'], 'Tavily usage row records status = success when Gemini fails HTTP 503' );
+		$runner->assert_same( '2.000000', (string) $t1_tav_row['units'], 'Tavily usage row preserves actual credits_used = 2 on Gemini 503' );
+		$runner->assert_same( null, $t1_tav_row['article_id'], 'Tavily usage row keeps article_id = NULL on Gemini 503' );
+	}
+	$runner->assert( is_array( $t1_gem_row ), 'Gemini article_generation usage row recorded on HTTP 503' );
+	if ( is_array( $t1_gem_row ) ) {
+		$runner->assert_same( 'server_error', (string) $t1_gem_row['status'], 'Gemini usage row keeps status = server_error on HTTP 503' );
+	}
+	$t1_gen_warn = null;
+	foreach ( $t1_logs as $log_entry ) {
+		if ( (string) ( $log_entry['context'] ?? '' ) === 'generation' && (string) ( $log_entry['level'] ?? '' ) === 'warning' ) {
+			$t1_gen_warn = $log_entry;
+		}
+	}
+	$runner->assert( is_array( $t1_gen_warn ), 'Logger captures warning entry for Gemini HTTP 503' );
+	if ( is_array( $t1_gen_warn ) ) {
+		$ctx_data = $t1_gen_warn['context_data'] ?? array();
+		$runner->assert_same( 'gemini', (string) ( $ctx_data['provider'] ?? '' ), 'Logger records provider = gemini' );
+		$runner->assert_same( 'gemini-3.8-flash', (string) ( $ctx_data['model'] ?? '' ), 'Logger records Gemini model' );
+		$runner->assert_same( 503, (int) ( $ctx_data['http_status'] ?? 0 ), 'Logger records http_status = 503' );
+		$runner->assert_same( 'server_error', (string) ( $ctx_data['error_code'] ?? '' ), 'Logger records error_code = server_error' );
+		$runner->assert_same( 'UNAVAILABLE', (string) ( $ctx_data['upstream_status'] ?? '' ), 'Logger records upstream_status = UNAVAILABLE' );
+		$runner->assert( array_key_exists( 'duration_ms', $ctx_data ), 'Logger includes duration_ms' );
+	}
+	$t1_logs_json = (string) wp_json_encode( $t1_logs );
+	$runner->assert(
+		strpos( $t1_logs_json, $fake_gem_key ) === false
+		&& strpos( $t1_logs_json, $fake_tavily_key ) === false
+		&& strpos( $t1_logs_json, 'x-goog-api-key' ) === false
+		&& strpos( $t1_logs_json, 'Authorization' ) === false,
+		'Logger context contains zero API keys or secret headers'
+	);
+	$runner->assert(
+		strpos( (string) $t1_res['message'], $fake_gem_key ) === false
+		&& strpos( (string) $t1_res['message'], 'x-goog-api-key' ) === false
+		&& strpos( (string) $t1_res['message'], 'Authorization' ) === false,
+		'UI result message leaks zero API keys or secret headers'
+	);
+
+	// Regression Test 2: Tavily succeeds, ArticleValidator fails => Tavily usage stays 'success', Gemini logs 'invalid_output'.
+	$t2_llm_reg = new ProviderRegistry(
+		new HttpTransport(
+			static function () {
+				return array(
+					'response' => array( 'code' => 200 ),
+					'body'     => wp_json_encode(
+						array(
+							'candidates'    => array(
+								array(
+									'finishReason' => 'STOP',
+									'content'      => array( 'parts' => array( array( 'text' => '{"title":"Incomplete Output"}' ) ) ),
+								),
+							),
+							'usageMetadata' => array( 'promptTokenCount' => 300, 'candidatesTokenCount' => 15 ),
+						)
+					),
+				);
+			}
+		)
+	);
+	$t2_svc = new GenerationService(
+		$t2_llm_reg,
+		$llm_cfg_repo,
+		$articles,
+		new FeatureManager( FeatureManager::EDITION_PREMIUM ),
+		$test_secrets,
+		$res_reg,
+		$res_cfg_repo,
+		$sources_repo
+	);
+	$tok_t2          = GenerationService::issue_token( $admin_id );
+	$created_trans[] = GenerationService::token_transient_key( $admin_id, $tok_t2 );
+	$t2_max_usage_id = (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$usage_table}" ); // phpcs:ignore
+	Logger::set_sink( static function () {} );
+	try {
+		$t2_res = $t2_svc->generate_and_save_draft(
+			GenerationRequest::from_array(
+				array(
+					'keyword'          => 'validator failure test',
+					'topic'            => 'Tavily Success With Validator Failure',
+					'language'         => 'en',
+					'generation_mode'  => 'web_research',
+					'generation_token' => $tok_t2,
+				)
+			),
+			$admin_id
+		);
+	} finally {
+		Logger::set_sink( null );
+	}
+	$runner->assert( ! $t2_res['ok'] && $t2_res['error_code'] === 'invalid_output', 'Tavily 200 + invalid ArticleValidator returns invalid_output' );
+	$runner->assert_same( null, $articles->find_wp_draft_by_token( $tok_t2 ), 'invalid_output leaves 0 WordPress Drafts' );
+	$t2_usage_rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$usage_table} WHERE id > %d ORDER BY id ASC", $t2_max_usage_id ), ARRAY_A ); // phpcs:ignore
+	$t2_tav_row    = null;
+	$t2_gem_row    = null;
+	if ( is_array( $t2_usage_rows ) ) {
+		foreach ( $t2_usage_rows as $u_row ) {
+			$created_usage[] = (int) $u_row['id'];
+			if ( (string) $u_row['provider'] === 'tavily' && (string) $u_row['operation'] === 'web_research' ) {
+				$t2_tav_row = $u_row;
+			} elseif ( (string) $u_row['provider'] === 'gemini' && (string) $u_row['operation'] === 'article_generation' ) {
+				$t2_gem_row = $u_row;
+			}
+		}
+	}
+	$runner->assert( is_array( $t2_tav_row ) && (string) $t2_tav_row['status'] === 'success', 'Tavily usage row stays status = success when ArticleValidator fails' );
+	$runner->assert( is_array( $t2_gem_row ) && (string) $t2_gem_row['status'] === 'invalid_output', 'Gemini usage row records status = invalid_output when ArticleValidator fails' );
+
+	// Regression Test 3: Tavily succeeds, Draft persistence fails => Tavily usage stays 'success', Gemini logs 'persist_failed'.
+	$tok_t3          = GenerationService::issue_token( $admin_id );
+	$created_trans[] = GenerationService::token_transient_key( $admin_id, $tok_t3 );
+	$t3_max_usage_id = (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$usage_table}" ); // phpcs:ignore
+	Logger::set_sink( static function () {} );
+	add_filter( 'wp_insert_post_empty_content', '__return_true' );
+	try {
+		$t3_res = $prem_svc->generate_and_save_draft(
+			GenerationRequest::from_array(
+				array(
+					'keyword'          => 'persist failure test',
+					'topic'            => 'Tavily Success With Draft Persistence Failure',
+					'language'         => 'en',
+					'generation_mode'  => 'web_research',
+					'generation_token' => $tok_t3,
+				)
+			),
+			$admin_id
+		);
+	} finally {
+		remove_filter( 'wp_insert_post_empty_content', '__return_true' );
+		Logger::set_sink( null );
+	}
+	$runner->assert( ! $t3_res['ok'] && $t3_res['error_code'] === 'persist_failed', 'Tavily 200 + Draft insert failure returns persist_failed' );
+	$runner->assert_same( null, $articles->find_wp_draft_by_token( $tok_t3 ), 'persist_failed leaves 0 WordPress Drafts' );
+	$runner->assert_same( 0, count( $sources_repo->find_by_research_token( $tok_t3 ) ), 'persist_failed leaves 0 research_sources rows' );
+	$t3_usage_rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$usage_table} WHERE id > %d ORDER BY id ASC", $t3_max_usage_id ), ARRAY_A ); // phpcs:ignore
+	$t3_tav_row    = null;
+	$t3_gem_row    = null;
+	if ( is_array( $t3_usage_rows ) ) {
+		foreach ( $t3_usage_rows as $u_row ) {
+			$created_usage[] = (int) $u_row['id'];
+			if ( (string) $u_row['provider'] === 'tavily' && (string) $u_row['operation'] === 'web_research' ) {
+				$t3_tav_row = $u_row;
+			} elseif ( (string) $u_row['provider'] === 'gemini' && (string) $u_row['operation'] === 'article_generation' ) {
+				$t3_gem_row = $u_row;
+			}
+		}
+	}
+	$runner->assert( is_array( $t3_tav_row ) && (string) $t3_tav_row['status'] === 'success', 'Tavily usage row stays status = success when Draft persistence fails' );
+	$runner->assert( is_array( $t3_gem_row ) && (string) $t3_gem_row['status'] === 'persist_failed', 'Gemini usage row records status = persist_failed when Draft persistence fails' );
 
 	// Dual-NULL guard on ResearchSourceRepository & orphan cleanup scope.
 	try {
