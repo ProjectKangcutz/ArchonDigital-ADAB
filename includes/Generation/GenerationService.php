@@ -724,6 +724,369 @@ final class GenerationService {
 	}
 
 	/**
+	 * Execute the Stage 5 bulk job generation pipeline OUTSIDE any DB transaction:
+	 * preflight LLM + optional Research -> Tavily search (0 fallback) -> LLM (0 retries) ->
+	 * ArticleValidator -> ResearchReferenceFormatter.
+	 *
+	 * Does NOT write to wp_posts, adab_articles, or adab_jobs; returns the
+	 * validated payload and usage telemetry so BatchWorker can run Gate B/C
+	 * and commit before post-commit usage/taxonomy effects.
+	 *
+	 * @return array{
+	 *   ok:bool,
+	 *   error_code:string,
+	 *   message:string,
+	 *   provider:string,
+	 *   model:string,
+	 *   tokens_in:?int,
+	 *   tokens_out:?int,
+	 *   duration_ms:int,
+	 *   validated:?array<string,mixed>,
+	 *   research_context:?ResearchContext,
+	 *   research_result:?ResearchResult,
+	 *   keyword_analysis:?\ArchonDigital\AutoBlog\Research\KeywordAnalysisResult,
+	 *   research_usage_status:?string,
+	 *   generation_usage_status:?string
+	 * }
+	 */
+	public function generate_payload_for_job( GenerationRequest $request, int $job_id ): array {
+		if ( ! $this->features->is_available( 'bulk_generation' ) || ! $this->features->is_available( 'batch_processing' ) ) {
+			return $this->bulk_pipeline_error(
+				'feature_unavailable',
+				__( 'Bulk generation requires the Premium edition.', 'archondigital-autoblog' )
+			);
+		}
+
+		$is_web_research = $request->generation_mode === GenerationRequest::MODE_WEB_RESEARCH;
+		if ( $is_web_research ) {
+			if ( ! $this->features->is_available( 'source_research' ) || ! $this->features->is_available( 'keyword_research' ) ) {
+				return $this->bulk_pipeline_error(
+					'feature_unavailable',
+					__( 'Web Research and Keyword Research require the Premium edition.', 'archondigital-autoblog' )
+				);
+			}
+		}
+
+		$active_id = $this->config_repo->get_active_provider();
+		if ( $active_id === null ) {
+			return $this->bulk_pipeline_error(
+				'no_active_provider',
+				__( 'No active AI provider is configured.', 'archondigital-autoblog' )
+			);
+		}
+
+		$adapter = $this->registry->get( $active_id );
+		if ( ! ( $adapter instanceof TextGenerationInterface ) ) {
+			return $this->bulk_pipeline_error(
+				'unsupported_provider',
+				__( 'The active provider does not support article generation.', 'archondigital-autoblog' ),
+				$active_id
+			);
+		}
+
+		$cfg     = $this->config_repo->get( $active_id );
+		$model   = isset( $cfg['model'] ) && is_string( $cfg['model'] ) && $cfg['model'] !== ''
+			? $cfg['model']
+			: $adapter->default_model();
+		$timeout = ProviderConfigRepository::sanitize_timeout(
+			isset( $cfg['timeout_seconds'] ) ? (int) $cfg['timeout_seconds'] : ProviderConfigRepository::DEFAULT_TIMEOUT_SECONDS
+		);
+
+		$plain_key        = null;
+		$research_key     = null;
+		$research_adapter = null;
+		$research_timeout = ResearchConfigRepository::DEFAULT_TIMEOUT_SECONDS;
+		$research_result  = null;
+		$research_context = null;
+		$keyword_analysis = null;
+
+		try {
+			try {
+				$plain_key = $this->config_repo->decrypt_key( $active_id, $this->secrets );
+			} catch ( SecretUnavailableException $e ) {
+				return $this->bulk_pipeline_error(
+					'secret_unavailable',
+					__( 'Master key encryption is unavailable.', 'archondigital-autoblog' ),
+					$active_id,
+					$model
+				);
+			} catch ( SecretDecryptionException $e ) {
+				return $this->bulk_pipeline_error(
+					'secret_decryption_failed',
+					__( 'Stored API key could not be decrypted.', 'archondigital-autoblog' ),
+					$active_id,
+					$model
+				);
+			}
+
+			if ( ! is_string( $plain_key ) || trim( $plain_key ) === '' ) {
+				return $this->bulk_pipeline_error(
+					'missing_key',
+					__( 'No encrypted API key is stored for the active provider.', 'archondigital-autoblog' ),
+					$active_id,
+					$model
+				);
+			}
+
+			if ( $is_web_research ) {
+				$res_provider_id = $this->research_config_repo->get_active_provider();
+				if ( $res_provider_id === null ) {
+					return $this->bulk_pipeline_error(
+						'no_active_research_provider',
+						__( 'No active Web Research provider is configured.', 'archondigital-autoblog' )
+					);
+				}
+
+				$res_adapter = $this->research_registry->get( $res_provider_id );
+				if ( ! ( $res_adapter instanceof ResearchProviderInterface ) ) {
+					return $this->bulk_pipeline_error(
+						'unsupported_research_provider',
+						__( 'The active research provider is unsupported.', 'archondigital-autoblog' )
+					);
+				}
+
+				$research_adapter = $res_adapter;
+				$research_cfg     = $this->research_config_repo->get( $res_provider_id );
+				$research_timeout = ResearchConfigRepository::sanitize_timeout(
+					isset( $research_cfg['timeout_seconds'] )
+						? (int) $research_cfg['timeout_seconds']
+						: ResearchConfigRepository::DEFAULT_TIMEOUT_SECONDS
+				);
+
+				try {
+					$research_key = $this->research_config_repo->decrypt_key( $res_provider_id, $this->secrets );
+				} catch ( SecretUnavailableException $e ) {
+					return $this->bulk_pipeline_error(
+						'secret_unavailable',
+						__( 'Master key encryption is unavailable.', 'archondigital-autoblog' )
+					);
+				} catch ( SecretDecryptionException $e ) {
+					return $this->bulk_pipeline_error(
+						'secret_decryption_failed',
+						__( 'Stored research API key could not be decrypted.', 'archondigital-autoblog' )
+					);
+				}
+
+				if ( ! is_string( $research_key ) || trim( $research_key ) === '' ) {
+					return $this->bulk_pipeline_error(
+						'research_missing_key',
+						__( 'No encrypted API key is stored for the active Web Research provider.', 'archondigital-autoblog' )
+					);
+				}
+
+				$keyword_analysis = KeywordAnalyzer::analyze( $request->keyword, $request->language );
+				$research_req     = new ResearchRequest(
+					$request->keyword,
+					$request->search_depth,
+					$keyword_analysis->suggested_topic_scope,
+					$request->max_results,
+					$request->time_range
+				);
+
+				try {
+					$research_result = $research_adapter->search( $research_key, $research_req, $research_timeout );
+				} finally {
+					self::wipe_secret( $research_key );
+				}
+
+				if ( ! $research_result->ok ) {
+					$res_err = $research_result->error_code !== '' ? $research_result->error_code : 'research_error';
+					return $this->bulk_pipeline_error(
+						$res_err,
+						$research_result->message,
+						$research_result->provider,
+						'',
+						null,
+						null,
+						$research_result->duration_ms,
+						$research_result,
+						$keyword_analysis,
+						$res_err,
+						null
+					);
+				}
+
+				$research_context = ResearchContextBuilder::build(
+					$research_result,
+					$keyword_analysis,
+					$request->idempotency_key
+				);
+
+				if ( ! $research_context->has_sources() ) {
+					return $this->bulk_pipeline_error(
+						'no_valid_sources',
+						__( 'Web Research returned no valid safe sources for this keyword.', 'archondigital-autoblog' ),
+						$research_result->provider,
+						'',
+						null,
+						null,
+						$research_result->duration_ms,
+						$research_result,
+						$keyword_analysis,
+						'no_valid_sources',
+						null
+					);
+				}
+			}
+
+			$prompt_payload = PromptBuilder::build( $request, null, $research_context );
+			$gen            = $adapter->generate( $plain_key, $model, $prompt_payload, $timeout );
+		} finally {
+			self::wipe_secret( $plain_key );
+			self::wipe_secret( $research_key );
+		}
+
+		if ( ! $gen->ok ) {
+			$err_status = $gen->error_code !== '' ? $gen->error_code : 'error';
+			return $this->bulk_pipeline_error(
+				$err_status,
+				$gen->message,
+				$gen->provider,
+				$gen->model,
+				$gen->tokens_in,
+				$gen->tokens_out,
+				$gen->duration_ms,
+				$research_result,
+				$keyword_analysis,
+				$research_result !== null ? 'success' : null,
+				$err_status
+			);
+		}
+
+		$allowed_urls = $research_context !== null ? $research_context->allowed_urls : null;
+		try {
+			$validated = ArticleValidator::validate(
+				$gen->raw_text,
+				$prompt_payload['available_categories'] ?? null,
+				$allowed_urls
+			);
+		} catch ( ProviderException $e ) {
+			return $this->bulk_pipeline_error(
+				'invalid_output',
+				$e->getMessage(),
+				$gen->provider,
+				$gen->model,
+				$gen->tokens_in,
+				$gen->tokens_out,
+				$gen->duration_ms,
+				$research_result,
+				$keyword_analysis,
+				$research_result !== null ? 'success' : null,
+				'invalid_output'
+			);
+		}
+
+		if ( $research_context !== null && $research_context->has_sources() ) {
+			$validated['content_html'] = ResearchReferenceFormatter::append_references(
+				$validated['content_html'],
+				$research_context->sources,
+				$request->language
+			);
+		}
+
+		return array(
+			'ok'                      => true,
+			'error_code'              => '',
+			'message'                 => __( 'Article payload generated.', 'archondigital-autoblog' ),
+			'provider'                => $gen->provider,
+			'model'                   => $gen->model,
+			'tokens_in'               => $gen->tokens_in,
+			'tokens_out'              => $gen->tokens_out,
+			'duration_ms'             => $gen->duration_ms,
+			'validated'               => $validated,
+			'research_context'        => $research_context,
+			'research_result'         => $research_result,
+			'keyword_analysis'        => $keyword_analysis,
+			'research_usage_status'   => $research_result !== null ? 'success' : null,
+			'generation_usage_status' => 'success',
+		);
+	}
+
+	/**
+	 * Record Stage 5 bulk job usage rows post-commit with `job_id` and `article_id`.
+	 *
+	 * @param array<string,mixed> $pipeline_result
+	 */
+	public function record_job_usage_post_commit(
+		array $pipeline_result,
+		int $job_id,
+		?int $article_id = null,
+		?string $override_gen_status = null
+	): void {
+		$gen_status = $override_gen_status ?? ( $pipeline_result['generation_usage_status'] ?? null );
+		if ( is_string( $gen_status ) && $gen_status !== '' && ! empty( $pipeline_result['provider'] ) ) {
+			UsageLogger::record(
+				array(
+					'provider'    => (string) $pipeline_result['provider'],
+					'model'       => isset( $pipeline_result['model'] ) && $pipeline_result['model'] !== '' ? (string) $pipeline_result['model'] : null,
+					'article_id'  => $article_id,
+					'job_id'      => $job_id > 0 ? $job_id : null,
+					'operation'   => 'article_generation',
+					'tokens_in'   => isset( $pipeline_result['tokens_in'] ) ? $pipeline_result['tokens_in'] : null,
+					'tokens_out'  => isset( $pipeline_result['tokens_out'] ) ? $pipeline_result['tokens_out'] : null,
+					'duration_ms' => isset( $pipeline_result['duration_ms'] ) ? (int) $pipeline_result['duration_ms'] : 0,
+					'status'      => $gen_status,
+					'cost_usd'    => null,
+				)
+			);
+		}
+
+		$res_status      = $pipeline_result['research_usage_status'] ?? null;
+		$research_result = $pipeline_result['research_result'] ?? null;
+		if ( is_string( $res_status ) && $res_status !== '' && $research_result instanceof ResearchResult ) {
+			UsageLogger::record(
+				array(
+					'provider'    => $research_result->provider,
+					'model'       => null,
+					'article_id'  => $article_id,
+					'job_id'      => $job_id > 0 ? $job_id : null,
+					'operation'   => 'web_research',
+					'tokens_in'   => null,
+					'tokens_out'  => null,
+					'units'       => $research_result->credits_used,
+					'duration_ms' => $research_result->duration_ms,
+					'status'      => $res_status,
+					'cost_usd'    => null,
+				)
+			);
+		}
+	}
+
+	/**
+	 * @return array<string,mixed>
+	 */
+	private function bulk_pipeline_error(
+		string $error_code,
+		string $message,
+		string $provider = '',
+		string $model = '',
+		?int $tokens_in = null,
+		?int $tokens_out = null,
+		int $duration_ms = 0,
+		?ResearchResult $research_result = null,
+		?\ArchonDigital\AutoBlog\Research\KeywordAnalysisResult $keyword_analysis = null,
+		?string $research_usage_status = null,
+		?string $generation_usage_status = null
+	): array {
+		return array(
+			'ok'                      => false,
+			'error_code'              => $error_code,
+			'message'                 => $message,
+			'provider'                => $provider,
+			'model'                   => $model,
+			'tokens_in'               => $tokens_in,
+			'tokens_out'              => $tokens_out,
+			'duration_ms'             => max( 0, $duration_ms ),
+			'validated'               => null,
+			'research_context'        => null,
+			'research_result'         => $research_result,
+			'keyword_analysis'        => $keyword_analysis,
+			'research_usage_status'   => $research_usage_status,
+			'generation_usage_status' => $generation_usage_status,
+		);
+	}
+
+	/**
 	 * @param array<string,mixed> $state
 	 */
 	private function set_token_state( string $tok_key, array $state ): void {

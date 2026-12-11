@@ -9,6 +9,7 @@
 namespace ArchonDigital\AutoBlog\Core;
 
 use ArchonDigital\AutoBlog\Admin\Admin;
+use ArchonDigital\AutoBlog\Bulk\BatchCronDispatcher;
 use ArchonDigital\AutoBlog\Logging\Logger;
 
 defined( 'ABSPATH' ) || exit;
@@ -24,6 +25,7 @@ final class Plugin {
 		self::$booted = true;
 
 		add_action( 'init', array( self::class, 'load_textdomain' ) );
+		BatchCronDispatcher::register();
 
 		if ( is_admin() ) {
 			Admin::register();
@@ -36,9 +38,10 @@ final class Plugin {
 
 	/**
 	 * Deactivation deliberately preserves every table, option, and
-	 * capability. It only records an informational log entry.
+	 * capability. It clears pending batch cron schedules and logs.
 	 */
 	public static function deactivate(): void {
-		Logger::info( 'core', 'Plugin deactivated; data preserved.' );
+		BatchCronDispatcher::clear_all();
+		Logger::info( 'core', 'Plugin deactivated; data preserved and batch cron hooks cleared.' );
 	}
 }

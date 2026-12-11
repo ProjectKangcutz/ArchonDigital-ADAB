@@ -1,4 +1,4 @@
-# ArchonDigital AutoBlog — Architecture (Stages 1–4)
+# ArchonDigital AutoBlog — Architecture (Stages 1–5)
 
 ## Directory structure
 
@@ -10,12 +10,12 @@ archondigital-autoblog/
 ├── includes/
 │   ├── Autoloader.php           PSR-4-style loader: ArchonDigital\AutoBlog\ → includes/
 │   ├── Core/
-│   │   ├── Plugin.php           Hook registration; deactivation preserves data
-│   │   └── Activator.php        Activation: capabilities + migrations
+│   │   ├── Plugin.php           Hook registration (incl. WP-Cron bulk hook outside is_admin); deactivation clears cron events & preserves data
+│   │   └── Activator.php        Activation: capabilities, migrations, & active-batch WP-Cron re-arm
 │   ├── Database/
 │   │   ├── Database.php         Dynamic table names, existence checks, UTC clock
-│   │   ├── Installer.php        Schema v1 (10 tables), v2, v3, & v4 DDL via dbDelta() (InnoDB enforced)
-│   │   └── MigrationManager.php Ordered, version-guarded, idempotent migrations (TARGET_VERSION = 4)
+│   │   ├── Installer.php        Schema v1 (10 tables) through v5 DDL via dbDelta() (InnoDB enforced)
+│   │   └── MigrationManager.php Ordered, version-guarded, idempotent migrations (TARGET_VERSION = 5)
 │   ├── Security/
 │   │   ├── Capabilities.php     4 plugin capabilities, administrator grant
 │   │   ├── SecretManager.php    AEAD encryption primitive (Sodium/OpenSSL)
@@ -52,26 +52,37 @@ archondigital-autoblog/
 │   │   ├── GenerationRequest.php        Validated immutable Stage 3/4 DTO + mode (`ai_only` | `web_research`), depth, max_results, time_range
 │   │   ├── PromptBuilder.php            Separated system/user prompt + 7-field JSON Schema + `<research_sources type="untrusted_data">`
 │   │   ├── ArticleValidator.php         JSON validation, `<h1>`→`<h2>` demotion, `wp_kses_post()`, URL allowlist enforcement, taxonomy validation
-│   │   ├── ArticleRepository.php        WP Draft creation (`_adab_generation_token`, `_adab_primary_keyword`, `_adab_research_mode`), atomic InnoDB tx (`keywords`, `articles`, `article_versions`, `research_sources`), orphan recovery
-│   │   └── GenerationService.php        Advisory lock, Premium gate for `web_research`, preflight, Tavily→Prompt→LLM→Save orchestration, single Tavily usage log
+│   │   ├── ArticleRepository.php        WP Draft creation (`_adab_generation_token`, `_adab_primary_keyword`, `_adab_research_mode`, `_adab_job_id`, `_adab_worker_id`), atomic InnoDB tx + caller-TX mode (`insert_plugin_records_in_caller_tx()`), Stage 3/4 orphan recovery
+│   │   └── GenerationService.php        Advisory lock, Premium gate for `web_research`, preflight, Tavily→Prompt→LLM→Save orchestration, single Tavily usage log, bulk worker execution (`generate_for_bulk_job()`)
+│   ├── Bulk/
+│   │   ├── TransactionIndeterminateException.php Explicit signal when `COMMIT` or `ROLLBACK` outcome is ambiguous
+│   │   ├── BatchTxExecutor.php          Anti-nested-TX 7-state Parent-First transaction runner (`adab_batches` → `adab_jobs`)
+│   │   ├── BulkRequest.php              Validated batch DTO (max 25 deduplicated keywords, `ai_only` | `web_research`, language/tone/word target/category/depth)
+│   │   ├── PreflightChecker.php         Independent request-start timestamp cascade & safe execution-time budget evaluation
+│   │   ├── BatchRepository.php          Batch CRUD, owner-scoped history pagination, status transitions, `sync_aggregates()`
+│   │   ├── JobRepository.php            Job seeding, FIFO claim (`status = 'queued'`, `attempts < max_attempts`), lock verification, stale recovery (3-phase + Gate B/C), manual retry, non-destructive orphan reconciliation
+│   │   ├── BatchCronDispatcher.php      `adab_process_bulk_batch` WP-Cron scheduling (`0..2s` reschedule, `[60, 180]s` lock backoff), `DISABLE_WP_CRON` detection, deactivation cleanup, activation re-arm
+│   │   ├── BatchWorker.php              K-06 single-active advisory lock (`adab_bulk_worker`), bounded time-slice runner, non-destructive lost-lease draft preservation, Gate B late-draft adoption, Gate C duplicate quarantine, H-06 `cancelling` → `cancelled`
+│   │   └── BatchService.php             Premium entitlement gate (`bulk_generation` + `batch_processing`), batch creation, pause/resume/cancel/retry controls, & single-step execution API
 │   ├── Usage/
-│   │   └── UsageLogger.php      Usage & connection-test logger to `adab_usage_logs` (SQL NULL safe)
+│   │   └── UsageLogger.php      Usage & connection-test logger to `adab_usage_logs` (SQL NULL safe, bulk `job_id` attribution)
 │   ├── Admin/
-│   │   ├── Admin.php            Menu, submenus, assets, capability + nonce guarded admin-post endpoints (LLM + Research + Generate), Edit Draft meta box
-│   │   ├── Dashboard.php        Foundation, LLM provider, & Web Research (Stage 4) summary cards
+│   │   ├── Admin.php            Menu, submenus (incl. `Bulk Generate`), assets, capability + nonce guarded admin-post & AJAX endpoints (GET status / POST step), Edit Draft meta box
+│   │   ├── Dashboard.php        Foundation, LLM provider, Web Research (Stage 4), & Bulk Generation (Stage 5) summary cards
 │   │   ├── ProvidersPage.php    Isolated LLM & Web Research (Tavily) BYOK settings, server-side connection tests, recent usage
-│   │   └── GeneratePage.php     Single-article generation form (AI-Only / Web Research), safe Draft preview with Research Sources Used
+│   │   ├── GeneratePage.php     Single-article generation form (AI-Only / Web Research), safe Draft preview with Research Sources Used
+│   │   └── BulkPage.php         Stage 5 Bulk Generate screen (Premium gate, preflight/`DISABLE_WP_CRON` notices, batch creation, live progress monitor, paginated jobs & batch history)
 │   └── Logging/
 │       └── Logger.php           Structured logger with secret redaction
 ├── assets/
-│   ├── css/admin.css            Dashboard, Providers, & Generate styles (scoped under .adab-wrap)
-│   └── js/admin.js              Double-submit guard, custom model toggle, & Web Research options toggle
+│   ├── css/admin.css            Dashboard, Providers, Generate, & Bulk Generation styles (scoped under .adab-wrap)
+│   └── js/admin.js              Double-submit guards, custom model/Web Research toggles, & single-flight AJAX bulk monitor (GET status / POST step)
 ├── languages/                   Text domain target (archondigital-autoblog)
 ├── docs/                        Technical documentation
 └── tests/
     ├── bootstrap.php            CLI WordPress bootstrap for tests
     ├── run.php                  Standalone test runner + capability/nonce probes
-    └── unit/                    Suites 01–13
+    └── unit/                    Suites 01–14
 ```
 
 Namespaces map 1:1 to folders via the autoloader (`ArchonDigital\AutoBlog\`). No Composer or Node.js runtime dependencies are used.
@@ -81,8 +92,8 @@ Namespaces map 1:1 to folders via the autoloader (`ArchonDigital\AutoBlog\`). No
 | Event | Behavior |
 |---|---|
 | Load | Autoloader registered; version guards (PHP ≥ 8.2, WP ≥ 6.8) fail soft with an admin notice. No DB work on page load. |
-| Activation | Capabilities granted to administrator; pending migrations run (`v1 → v4`). Failure is logged, never fatal. |
-| Deactivation | Log entry only. Tables, options, capabilities untouched. |
+| Activation | Capabilities granted to administrator; pending migrations run (`v1 → v5`); active batches re-armed on WP-Cron unless `DISABLE_WP_CRON` is enabled. Failure is logged, never fatal. |
+| Deactivation | Unschedules all `adab_process_bulk_batch` WP-Cron events and logs deactivation. Tables, options, capabilities, and batch/job rows untouched. |
 | Uninstall | No-op. All data preserved by design. |
 
 ## Migrations
@@ -92,6 +103,7 @@ Schema version is stored in the `adab_schema_version` option, separately from th
 - **v2**: Adds `model VARCHAR(128) NULL` and `KEY idx_usage_model_created (model, created_at)` to `adab_usage_logs` via `dbDelta()`, leaving the other nine tables and all existing Stage 1 rows intact.
 - **v3**: Adds `idempotency_key VARCHAR(64) NULL` and `UNIQUE KEY uq_articles_idempotency (idempotency_key)` to `adab_articles` via `dbDelta()`, keeping all other tables intact.
 - **v4**: Upgrades `adab_research_sources` (`article_id BIGINT UNSIGNED NULL`, `provider`, `research_token`, `extracted_content`, `published_date`, `fetched_at`, `UNIQUE uq_source_per_session (research_token, url_hash)`, and lookup indexes) via `dbDelta()`, keeping existing data intact.
+- **v5**: Upgrades `adab_batches` (`user_id`, `cancelled_jobs`, `idx_batches_user`), `adab_jobs` (`article_id`, `locked_by`, `locked_at`, `error_code`, `payload_json`, `idx_jobs_batch_status`, `idx_jobs_lock`, `idx_jobs_article`), and `adab_research_sources` (`idx_research_job`) via `dbDelta()`, keeping all Stage 1–4 data intact.
 
 Any failure leaves the stored version unchanged so the next activation or dashboard diagnostics re-check retries safely.
 
@@ -115,4 +127,13 @@ Stage 4 adds grounded **Web Research** generation (`web_research`, gated on Prem
 - **Tavily API integration**: `TavilyProvider::test_connection()` calls `GET https://api.tavily.com/usage` (`0` search credits spent); `TavilyProvider::search()` calls `POST https://api.tavily.com/search` enforcing `search_depth` (`basic` default, `advanced` bounded), `max_results` (`1..8`), `include_answer=false`, `include_images=false`, `include_raw_content=false`, `include_usage=true`, no `auto_parameters`, and `0` automatic retries.
 - **Fail-closed grounding & deterministic references**: `ResearchContextBuilder` filters out unsafe/private/SSRF URLs, strips tracking params and fragments, deduplicates by `SHA-256`, strips HTML/control chars/`<`/`>`, and enforces snippet/total context caps. If Tavily fails or yields `0` valid sources, generation aborts with explicit error and **never silently falls back to `ai_only`**. `ArticleValidator` strips unallowlisted LLM-authored external links, and `ResearchReferenceFormatter` appends deterministic `<h2>References</h2>` / `<h2>Referensi</h2>` links strictly from validated sources.
 - **Atomic traceability**: Inside `ArticleRepository::insert_plugin_records_tx()`, `adab_keywords` is upserted (preserving any existing `volume`/`difficulty`), `adab_articles` stores `keyword_id`, `adab_article_versions` records v1, and `adab_research_sources` stores all validated sources linked by `article_id` and `research_token`. `_adab_research_mode` post meta and `Research Sources Used` are surfaced on both `GeneratePage` and the WordPress Edit Draft meta box.
-- **Deferred beyond Stage 4**: Bulk generation, queue/batch execution, scheduler/auto-publish, licensing server, AI image retrieval/generation, and AdSense optimization remain `implemented: false` in `FeatureManager`.
+- **Deferred beyond Stage 5**: Scheduling/auto-publish automation (`scheduling_automation`), AI image retrieval/generation (`image_retrieval`), publishing workflow (`publishing_workflow`), licensing server, and AdSense optimization remain `implemented: false` in `FeatureManager`.
+
+## Stage 5 Bulk Generation & Batch Processing Engine
+
+Stage 5 unlocks **Bulk Generation** and **Batch Processing** (`bulk_generation` + `batch_processing`, Premium-gated) for asynchronous, sequential, Draft-only batch creation (`max 25` deduplicated keywords per batch; `max_attempts = 1` auto-retry = `0`):
+- **7-State Parent-First Transaction Contract (`BatchTxExecutor`)**: Enforces anti-nested transaction guards, locks `adab_batches` first (`FOR UPDATE`) then `adab_jobs`, verifies every SQL mutation and `$wpdb->last_error`, executes single-owner `ROLLBACK` on exception/`tx_action === 'ROLLBACK'`, and detects indeterminate `COMMIT` or `ROLLBACK` failures (`TransactionIndeterminateException`) so workers abort post-commit effects cleanly without phantom cron rescheduling.
+- **K-05 Non-Destructive Draft Compensation & Reconciliation**: In Stage 5 bulk paths, `wp_delete_post()` is never called. Every WP Draft embeds `_adab_generation_token`, `_adab_job_id`, `_adab_worker_id`, `_adab_primary_keyword`, and `_adab_research_mode`. Lost-lease workers abort cleanly without deleting drafts; Gate B pre-API reconciliation and 3-phase stale recovery (`stale_timeout = 300s`) adopt unique drafts or reconcile existing canonical `adab_articles` rows (`public_post_id` uniqueness enforced across jobs); Gate C detects duplicate drafts/articles and transitions the job to `quarantined` in a fresh Parent-First transaction.
+- **K-06 Advisory Worker Lock & Watchdog**: `BatchWorker` acquires MySQL session lock `adab_bulk_worker` (`timeout = 0s`). If contended, cron returns `skipped_locked` and reschedules with bounded backoff (`60s` then `180s`). `BatchCronDispatcher` runs outside `is_admin()`, re-arms active batches on plugin activation, clears hooks on deactivation, and warns admins in `BulkPage` when `DISABLE_WP_CRON` is true (with manual `Process Next Job Now` AJAX fallback).
+- **K-07 Independent Execution Budget**: `PreflightChecker` evaluates `$injected_request_start` → `$_SERVER['REQUEST_TIME_FLOAT']` → `$_SERVER['REQUEST_TIME']` independently (never skipping later valid sources when an earlier source is present but invalid) and caps batch slices safely below `max_execution_time`.
+- **H-06 Cooperative Cancellation & Admin Endpoints**: Cancelling an active batch marks `adab_batches.status = 'cancelling'` and cancels queued jobs immediately; any running job completes or safely stops at checkpoints and finalizes `cancelling → cancelled`. `Admin` exposes GET read-only `adab_bulk_batch_status` and POST-only `adab_bulk_process_step` (`405` on non-POST), with capability (`adab_manage_content`), nonce, and user-ownership checks (`edit_others_posts` / `manage_options` override).

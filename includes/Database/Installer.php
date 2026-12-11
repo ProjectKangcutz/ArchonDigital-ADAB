@@ -191,6 +191,50 @@ final class Installer {
 	}
 
 	/**
+	 * Upgrade `batches`, `jobs`, and `research_sources` to schema v5 for Stage 5
+	 * Bulk Generation & Batch Processing. Idempotent via dbDelta(); preserves
+	 * all Stage 1–4 rows and leaves the other seven tables untouched.
+	 *
+	 * @return string[] Human-readable dbDelta result messages.
+	 * @throws \RuntimeException When the database layer reports an error.
+	 */
+	public static function install_schema_v5(): array {
+		if ( ! function_exists( 'dbDelta' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		}
+
+		global $wpdb;
+		$collate = Database::charset_collate();
+		$tables  = array(
+			'batches'          => self::schema_v5_batches(),
+			'jobs'             => self::schema_v5_jobs(),
+			'research_sources' => self::schema_v5_research_sources(),
+		);
+
+		$sql = array();
+		foreach ( $tables as $short => $columns ) {
+			$table = Database::table_name( $short );
+			$lines = array();
+			foreach ( $columns as $line ) {
+				$lines[] = '  ' . $line;
+			}
+			$sql[] = "CREATE TABLE {$table} (\n" . implode( ",\n", $lines ) . "\n) ENGINE=InnoDB {$collate};";
+		}
+
+		$result = dbDelta( $sql );
+
+		if ( $wpdb->last_error ) {
+			$message          = $wpdb->last_error;
+			$wpdb->last_error = '';
+			throw new \RuntimeException( 'dbDelta v5 failed: ' . $message );
+		}
+
+		self::ensure_innodb();
+
+		return is_array( $result ) ? $result : array();
+	}
+
+	/**
 	 * Safety net: force InnoDB on any plugin table whose engine drifted
 	 * (dbDelta preserves engines on ALTER, but a table pre-created by
 	 * other means could differ). Runs only during install/migration.
@@ -476,6 +520,100 @@ final class Installer {
 			'UNIQUE KEY uq_source_per_session (research_token, url_hash)',
 			'KEY idx_research_article (article_id)',
 			'KEY idx_research_token (research_token)',
+		);
+	}
+
+	/**
+	 * Schema v5 definition for `batches`.
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v5_batches(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'user_id BIGINT UNSIGNED NOT NULL DEFAULT 0',
+			'name VARCHAR(191) NOT NULL',
+			"status VARCHAR(32) NOT NULL DEFAULT 'pending'",
+			'total_jobs INT UNSIGNED NOT NULL DEFAULT 0',
+			'completed_jobs INT UNSIGNED NOT NULL DEFAULT 0',
+			'failed_jobs INT UNSIGNED NOT NULL DEFAULT 0',
+			'cancelled_jobs INT UNSIGNED NOT NULL DEFAULT 0',
+			'settings_json LONGTEXT NULL',
+			'created_at DATETIME NOT NULL',
+			'updated_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'KEY idx_batches_status (status)',
+			'KEY idx_batches_created (created_at)',
+			'KEY idx_batches_user (user_id)',
+		);
+	}
+
+	/**
+	 * Schema v5 definition for `jobs`.
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v5_jobs(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'batch_id BIGINT UNSIGNED NULL',
+			'keyword_id BIGINT UNSIGNED NULL',
+			'article_id BIGINT UNSIGNED NULL',
+			'idempotency_key VARCHAR(191) NOT NULL',
+			"status VARCHAR(32) NOT NULL DEFAULT 'queued'",
+			'priority INT NOT NULL DEFAULT 0',
+			'attempts INT UNSIGNED NOT NULL DEFAULT 0',
+			'max_attempts INT UNSIGNED NOT NULL DEFAULT 3',
+			'locked_by VARCHAR(64) NULL',
+			'locked_at DATETIME NULL',
+			'error_code VARCHAR(64) NULL',
+			'last_error TEXT NULL',
+			'payload_json LONGTEXT NULL',
+			'scheduled_at DATETIME NULL',
+			'started_at DATETIME NULL',
+			'finished_at DATETIME NULL',
+			'created_at DATETIME NOT NULL',
+			'updated_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'UNIQUE KEY uq_jobs_idempotency_key (idempotency_key)',
+			'KEY idx_jobs_status_priority (status, priority)',
+			'KEY idx_jobs_batch (batch_id)',
+			'KEY idx_jobs_keyword (keyword_id)',
+			'KEY idx_jobs_scheduled (scheduled_at)',
+			'KEY idx_jobs_batch_status (batch_id, status, priority, id)',
+			'KEY idx_jobs_lock (status, locked_at)',
+			'KEY idx_jobs_article (article_id)',
+		);
+	}
+
+	/**
+	 * Schema v5 definition for `research_sources` (adds idx_research_job).
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v5_research_sources(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'article_id BIGINT UNSIGNED NULL',
+			'job_id BIGINT UNSIGNED NULL',
+			"provider VARCHAR(64) NOT NULL DEFAULT 'tavily'",
+			'research_token VARCHAR(64) NULL',
+			'url_hash CHAR(64) NOT NULL',
+			'source_url TEXT NOT NULL',
+			'title VARCHAR(255) NULL',
+			'snippet TEXT NULL',
+			'extracted_content LONGTEXT NULL',
+			'domain VARCHAR(191) NULL',
+			'relevance_score DECIMAL(5,4) NULL',
+			'published_date VARCHAR(64) NULL',
+			'fetched_at DATETIME NULL',
+			'created_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'UNIQUE KEY uq_source_per_article (article_id, url_hash)',
+			'UNIQUE KEY uq_source_per_session (research_token, url_hash)',
+			'KEY idx_research_article (article_id)',
+			'KEY idx_research_token (research_token)',
+			'KEY idx_research_job (job_id)',
 		);
 	}
 

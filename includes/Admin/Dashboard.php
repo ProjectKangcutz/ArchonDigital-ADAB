@@ -58,6 +58,7 @@ final class Dashboard {
 		$res_cfg         = $res_active !== null ? $res_repo->get( $res_active ) : null;
 		$res_ready       = is_array( $res_cfg ) && ! empty( $res_cfg['has_key'] );
 		$res_entitled    = $features->is_available( 'source_research' );
+		$bulk_entitled   = $features->is_available( 'bulk_generation' ) && $features->is_available( 'batch_processing' );
 
 		?>
 		<div class="wrap adab-wrap">
@@ -67,7 +68,7 @@ final class Dashboard {
 					<?php
 					printf(
 						/* translators: %s: plugin version */
-						esc_html__( 'AI & Web Research Draft Engine (Stage 4) · Version %s', 'archondigital-autoblog' ),
+						esc_html__( 'AI, Web Research & Bulk Batch Draft Engine (Stage 5) · Version %s', 'archondigital-autoblog' ),
 						esc_html( ADAB_VERSION )
 					);
 					?>
@@ -76,8 +77,8 @@ final class Dashboard {
 
 			<div class="notice adab-notice">
 				<p>
-					<strong><?php echo esc_html__( 'Stage 4 active:', 'archondigital-autoblog' ); ?></strong>
-					<?php echo esc_html__( 'Single-article WordPress draft generation is available on the Generate Article screen (AI-only Free; Web Research Premium). Bulk generation, automated publishing, and scheduling remain deferred to later stages.', 'archondigital-autoblog' ); ?>
+					<strong><?php echo esc_html__( 'Stage 5 active:', 'archondigital-autoblog' ); ?></strong>
+					<?php echo esc_html__( 'Single-article WordPress draft generation is available on the Generate Article screen (AI-only Free; Web Research Premium). Premium Bulk Generation & Batch Processing is active on the Bulk Generate screen; automated publishing and scheduling remain deferred to later stages.', 'archondigital-autoblog' ); ?>
 				</p>
 			</div>
 
@@ -213,6 +214,27 @@ final class Dashboard {
 							<?php echo esc_html__( 'Configure Tavily BYOK on Providers to enable Web Research. AI-only mode remains usable without Tavily.', 'archondigital-autoblog' ); ?>
 						</p>
 					<?php endif; ?>
+				</section>
+
+				<section class="adab-card">
+					<h2><?php echo esc_html__( 'Bulk Generation (Stage 5)', 'archondigital-autoblog' ); ?></h2>
+					<p>
+						<span class="adab-badge adab-badge--edition">
+							<?php echo $bulk_entitled ? esc_html__( 'Premium Active', 'archondigital-autoblog' ) : esc_html__( 'Premium Feature', 'archondigital-autoblog' ); ?>
+						</span>
+					</p>
+					<p>
+						<?php
+						echo $bulk_entitled
+							? esc_html__( 'Bulk keyword batches run one queued job per cron/manual step and save WordPress Drafts only.', 'archondigital-autoblog' )
+							: esc_html__( 'Bulk generation requires the Premium edition. Single-article AI-only drafts remain available.', 'archondigital-autoblog' );
+						?>
+					</p>
+					<p>
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::BULK_SLUG ) ); ?>" class="button button-secondary">
+							<?php echo esc_html__( 'Open Bulk Generate', 'archondigital-autoblog' ); ?>
+						</a>
+					</p>
 				</section>
 			</div>
 

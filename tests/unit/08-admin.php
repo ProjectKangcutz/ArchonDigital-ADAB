@@ -68,10 +68,12 @@ if ( $admins ) {
 		$runner->assert( strpos( $html, '10 of 10 present' ) !== false, 'dashboard shows 10 of 10 tables' );
 		$runner->assert( strpos( $html, 'Not configured' ) !== false, 'dashboard states providers not configured (Stage 2)' );
 		$runner->assert( strpos( $html, 'Web Research (Stage 4)' ) !== false, 'dashboard renders Web Research (Stage 4) card' );
+		$runner->assert( strpos( $html, 'Bulk Generation (Stage 5)' ) !== false, 'dashboard renders Bulk Generation (Stage 5) card' );
 		$runner->assert(
 			strpos( $html, 'Single-article WordPress draft generation is available' ) !== false
-				&& strpos( $html, 'Bulk generation, automated publishing, and scheduling remain deferred' ) !== false,
-			'dashboard reflects Stage 4 AI-only/Web Research generation and deferred future features'
+				&& strpos( $html, 'Premium Bulk Generation &amp; Batch Processing is active' ) !== false
+				&& strpos( $html, 'automated publishing and scheduling remain deferred' ) !== false,
+			'dashboard reflects Stage 5 bulk generation and deferred future features'
 		);
 		$runner->assert( strpos( $html, Admin::NONCE_ACTION ) !== false || strpos( $html, '_wpnonce' ) !== false, 'diagnostics form carries a nonce field' );
 

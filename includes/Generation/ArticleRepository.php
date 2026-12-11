@@ -31,10 +31,13 @@ defined( 'ABSPATH' ) || exit;
 
 final class ArticleRepository {
 
-	public const META_TOKEN         = '_adab_generation_token';
-	public const META_ARTICLE_ID    = '_adab_article_id';
-	public const META_KEYWORD       = '_adab_primary_keyword';
-	public const META_RESEARCH_MODE = '_adab_research_mode';
+	public const META_TOKEN             = '_adab_generation_token';
+	public const META_ARTICLE_ID        = '_adab_article_id';
+	public const META_KEYWORD           = '_adab_primary_keyword';
+	public const META_RESEARCH_MODE     = '_adab_research_mode';
+	public const META_JOB_ID            = '_adab_job_id';
+	public const META_WORKER_ID         = '_adab_worker_id';
+	public const META_QUARANTINE_REASON = '_adab_quarantine_reason';
 
 	/** @var callable|null */
 	private $taxonomy_applier;
@@ -155,6 +158,174 @@ final class ArticleRepository {
 		);
 
 		return is_numeric( $post_id ) && (int) $post_id > 0 ? (int) $post_id : null;
+	}
+
+	/**
+	 * Fetch all `adab_articles` rows linked to a given WordPress `public_post_id`.
+	 * Used by Stage 5 Gate B / Gate C / indeterminate reconciliation inside TX.
+	 *
+	 * @param object|null $db Optional DB adapter/wpdb instance.
+	 * @return array<int,array<string,mixed>>
+	 * @throws \RuntimeException On SQL failure.
+	 */
+	public function find_all_by_public_post_id( int $post_id, ?object $db = null ): array {
+		global $wpdb;
+		$conn = $db ?? $wpdb;
+
+		if ( $post_id <= 0 || ! is_object( $conn ) ) {
+			return array();
+		}
+
+		$table            = Database::table_name( 'articles' );
+		$conn->last_error = '';
+		$rows             = $conn->get_results(
+			$conn->prepare(
+				"SELECT id, job_id, keyword_id, idempotency_key, title, slug, content, excerpt, status, public_post_id, seo_title, seo_description, created_at, updated_at
+				 FROM {$table}
+				 WHERE public_post_id = %d
+				 ORDER BY id ASC", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				$post_id
+			),
+			ARRAY_A
+		);
+
+		if ( $rows === null || ( isset( $conn->last_error ) && $conn->last_error !== '' ) ) {
+			throw new \RuntimeException( 'Failed querying adab_articles by public_post_id.' );
+		}
+
+		return is_array( $rows ) ? $rows : array();
+	}
+
+	/**
+	 * Locate ALL non-trashed WordPress posts (`post_type = 'post'`) tagged with
+	 * `_adab_generation_token`, together with their `_adab_*` postmeta values.
+	 * Queries `$wpdb->posts` & `$wpdb->postmeta` directly so reads inside InnoDB
+	 * transactions stay immune to WP object-cache staleness.
+	 *
+	 * @param object|null $db Optional DB adapter/wpdb instance.
+	 * @return array<int,array<string,mixed>>
+	 * @throws \RuntimeException On SQL failure.
+	 */
+	public function find_all_wp_posts_by_token( string $token, ?object $db = null ): array {
+		global $wpdb;
+		$conn = $db ?? $wpdb;
+
+		if ( $token === '' || ! is_object( $conn ) ) {
+			return array();
+		}
+
+		$posts_table    = isset( $conn->posts ) ? $conn->posts : $wpdb->posts;
+		$postmeta_table = isset( $conn->postmeta ) ? $conn->postmeta : $wpdb->postmeta;
+
+		$conn->last_error = '';
+		$rows             = $conn->get_results(
+			$conn->prepare(
+				"SELECT DISTINCT p.ID, p.post_author, p.post_status, p.post_type, p.post_title, p.post_content, p.post_excerpt
+				 FROM {$posts_table} p
+				 INNER JOIN {$postmeta_table} pm ON pm.post_id = p.ID
+				 WHERE pm.meta_key = %s
+				   AND pm.meta_value = %s
+				   AND p.post_type = 'post'
+				   AND p.post_status != 'trash'
+				 ORDER BY p.ID ASC", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				self::META_TOKEN,
+				$token
+			),
+			ARRAY_A
+		);
+
+		if ( $rows === null || ( isset( $conn->last_error ) && $conn->last_error !== '' ) ) {
+			throw new \RuntimeException( 'Failed querying wp_posts by generation token.' );
+		}
+
+		if ( ! is_array( $rows ) || empty( $rows ) ) {
+			return array();
+		}
+
+		$post_ids = array();
+		foreach ( $rows as $row ) {
+			$pid = isset( $row['ID'] ) ? (int) $row['ID'] : 0;
+			if ( $pid > 0 ) {
+				$post_ids[] = $pid;
+			}
+		}
+
+		$meta_map = $this->load_adab_post_meta_map( $post_ids, $conn );
+		foreach ( $rows as &$row ) {
+			$pid          = isset( $row['ID'] ) ? (int) $row['ID'] : 0;
+			$row['ID']    = $pid;
+			$row['meta']  = $meta_map[ $pid ] ?? array();
+		}
+		unset( $row );
+
+		return $rows;
+	}
+
+	/**
+	 * Load all `_adab_*` meta key values for a set of post IDs directly via SQL.
+	 *
+	 * @param int[] $post_ids
+	 * @param object $conn
+	 * @return array<int,array<string,string[]>>
+	 * @throws \RuntimeException On SQL failure.
+	 */
+	private function load_adab_post_meta_map( array $post_ids, object $conn ): array {
+		global $wpdb;
+		if ( empty( $post_ids ) ) {
+			return array();
+		}
+
+		$post_ids       = array_values( array_unique( array_filter( array_map( 'intval', $post_ids ), static function ( int $v ): bool { return $v > 0; } ) ) );
+		if ( empty( $post_ids ) ) {
+			return array();
+		}
+
+		$postmeta_table = isset( $conn->postmeta ) ? $conn->postmeta : $wpdb->postmeta;
+		$id_placeholders = implode( ',', array_fill( 0, count( $post_ids ), '%d' ) );
+		$keys           = array(
+			self::META_TOKEN,
+			self::META_ARTICLE_ID,
+			self::META_KEYWORD,
+			self::META_RESEARCH_MODE,
+			self::META_JOB_ID,
+			self::META_WORKER_ID,
+		);
+		$key_placeholders = implode( ',', array_fill( 0, count( $keys ), '%s' ) );
+		$params           = array_merge( $post_ids, $keys );
+
+		$conn->last_error = '';
+		$rows             = $conn->get_results(
+			$conn->prepare(
+				"SELECT post_id, meta_key, meta_value
+				 FROM {$postmeta_table}
+				 WHERE post_id IN ({$id_placeholders})
+				   AND meta_key IN ({$key_placeholders})
+				 ORDER BY meta_id ASC", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+				$params
+			),
+			ARRAY_A
+		);
+
+		if ( $rows === null || ( isset( $conn->last_error ) && $conn->last_error !== '' ) ) {
+			throw new \RuntimeException( 'Failed querying wp_postmeta for token posts.' );
+		}
+
+		$map = array();
+		if ( is_array( $rows ) ) {
+			foreach ( $rows as $r ) {
+				$pid = isset( $r['post_id'] ) ? (int) $r['post_id'] : 0;
+				$mk  = isset( $r['meta_key'] ) ? (string) $r['meta_key'] : '';
+				$mv  = isset( $r['meta_value'] ) ? (string) $r['meta_value'] : '';
+				if ( $pid > 0 && $mk !== '' ) {
+					if ( ! isset( $map[ $pid ][ $mk ] ) ) {
+						$map[ $pid ][ $mk ] = array();
+					}
+					$map[ $pid ][ $mk ][] = $mv;
+				}
+			}
+		}
+
+		return $map;
 	}
 
 	/**
@@ -384,6 +555,259 @@ final class ArticleRepository {
 		$this->apply_taxonomies( $post_id, $article, $article_id );
 
 		return $saved;
+	}
+
+	/**
+	 * Create a WordPress Draft for a Stage 5 bulk job OUTSIDE any InnoDB
+	 * transaction, embedding `_adab_generation_token`, `_adab_job_id`, and
+	 * `_adab_worker_id` at creation time. Never executes `wp_delete_post()`.
+	 *
+	 * @param array<string,mixed> $article
+	 * @throws ProviderException On wp_insert_post failure.
+	 */
+	public function create_wp_draft_only(
+		array $article,
+		string $idempotency_key,
+		int $user_id,
+		string $research_mode,
+		int $job_id,
+		string $worker_id
+	): int {
+		$slug       = $this->build_slug( (string) ( $article['title'] ?? '' ) );
+		$clean_mode = in_array( $research_mode, GenerationRequest::MODES, true )
+			? $research_mode
+			: GenerationRequest::MODE_AI_ONLY;
+		$keyword    = isset( $article['keyword'] ) && is_string( $article['keyword'] )
+			? self::sanitize_keyword( $article['keyword'] )
+			: '';
+
+		$meta_input = array(
+			self::META_TOKEN         => $idempotency_key,
+			self::META_JOB_ID        => (string) $job_id,
+			self::META_WORKER_ID     => substr( trim( $worker_id ), 0, 64 ),
+			self::META_RESEARCH_MODE => $clean_mode,
+		);
+		if ( $keyword !== '' ) {
+			$meta_input[ self::META_KEYWORD ] = $keyword;
+		}
+
+		$post_data = array(
+			'post_type'    => 'post',
+			'post_status'  => 'draft',
+			'post_title'   => self::slash_for_wp( (string) ( $article['title'] ?? '' ) ),
+			'post_content' => self::slash_for_wp( (string) ( $article['content_html'] ?? '' ) ),
+			'post_excerpt' => self::slash_for_wp( (string) ( $article['excerpt'] ?? '' ) ),
+			'post_name'    => self::slash_for_wp( $slug ),
+			'post_author'  => $user_id > 0 ? $user_id : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 ),
+			'meta_input'   => self::slash_for_wp( $meta_input ),
+		);
+
+		$post_id = wp_insert_post( $post_data, true );
+		if ( is_wp_error( $post_id ) || ! is_numeric( $post_id ) || (int) $post_id <= 0 ) {
+			throw new ProviderException(
+				'draft_insert_failed',
+				__( 'Unable to create WordPress draft post.', 'archondigital-autoblog' )
+			);
+		}
+
+		return (int) $post_id;
+	}
+
+	/**
+	 * Insert `adab_articles`, `adab_article_versions` v1, optional `adab_keywords`,
+	 * and `adab_research_sources` inside an ALREADY-ACTIVE InnoDB transaction.
+	 * Never calls START TRANSACTION, COMMIT, or ROLLBACK.
+	 *
+	 * @param array{
+	 *   idempotency_key:string,
+	 *   title:string,
+	 *   slug?:string,
+	 *   content:string,
+	 *   excerpt:string,
+	 *   seo_title:string,
+	 *   seo_description:string
+	 * } $data
+	 * @throws \RuntimeException On SQL write failure.
+	 */
+	public function insert_article_records_in_caller_tx(
+		array $data,
+		int $public_post_id,
+		int $user_id,
+		string $change_note,
+		?ResearchContext $research_context = null,
+		?int $job_id = null,
+		?int $keyword_id = null,
+		?object $db = null
+	): int {
+		global $wpdb;
+		$conn = $db ?? $wpdb;
+
+		$articles_table = Database::table_name( 'articles' );
+		$versions_table = Database::table_name( 'article_versions' );
+		$now            = Database::now_utc();
+		$slug           = isset( $data['slug'] ) && is_string( $data['slug'] ) && $data['slug'] !== ''
+			? $data['slug']
+			: $this->build_slug( (string) $data['title'] );
+
+		$resolved_keyword_id = ( $keyword_id !== null && $keyword_id > 0 ) ? $keyword_id : null;
+		if ( $research_context !== null ) {
+			$resolved_keyword_id = $this->upsert_keyword_tx( $research_context->keyword_analysis, $now, $conn );
+		}
+
+		$article_row = array(
+			'idempotency_key' => $data['idempotency_key'],
+			'title'           => self::utf8_truncate( (string) $data['title'], 255 ),
+			'slug'            => $slug,
+			'content'         => (string) $data['content'],
+			'excerpt'         => (string) $data['excerpt'],
+			'status'          => 'draft',
+			'public_post_id'  => $public_post_id,
+			'seo_title'       => self::utf8_truncate( (string) $data['seo_title'], 255 ),
+			'seo_description' => self::utf8_truncate( (string) $data['seo_description'], 512 ),
+			'created_at'      => $now,
+			'updated_at'      => $now,
+		);
+		$article_fmt = array( '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s', '%s', '%s' );
+
+		if ( $job_id !== null && $job_id > 0 ) {
+			$article_row['job_id'] = $job_id;
+			$article_fmt[]         = '%d';
+		}
+		if ( $resolved_keyword_id !== null && $resolved_keyword_id > 0 ) {
+			$article_row['keyword_id'] = $resolved_keyword_id;
+			$article_fmt[]             = '%d';
+		}
+
+		$conn->last_error = '';
+		$ok_article       = $conn->insert( $articles_table, $article_row, $article_fmt ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( $ok_article === false || ( isset( $conn->last_error ) && $conn->last_error !== '' ) || (int) $conn->insert_id <= 0 ) {
+			throw new \RuntimeException( 'Article insert failed.' );
+		}
+		$article_id = (int) $conn->insert_id;
+
+		$version_row = array(
+			'article_id'     => $article_id,
+			'version_number' => 1,
+			'title'          => $article_row['title'],
+			'content'        => $article_row['content'],
+			'change_note'    => substr( $change_note, 0, 255 ),
+			'created_at'     => $now,
+		);
+		$version_fmt = array( '%d', '%d', '%s', '%s', '%s', '%s' );
+		if ( $user_id > 0 ) {
+			$version_row['created_by'] = $user_id;
+			$version_fmt[]             = '%d';
+		}
+
+		$conn->last_error = '';
+		$ok_version       = $conn->insert( $versions_table, $version_row, $version_fmt ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		if ( $ok_version === false || ( isset( $conn->last_error ) && $conn->last_error !== '' ) || (int) $conn->insert_id <= 0 ) {
+			throw new \RuntimeException( 'Article version insert failed.' );
+		}
+
+		if ( $research_context !== null && $research_context->has_sources() ) {
+			$this->research_sources->save_for_article(
+				$article_id,
+				$research_context->research_token,
+				$research_context->sources,
+				$job_id,
+				$conn
+			);
+		}
+
+		return $article_id;
+	}
+
+	/**
+	 * Adopt an existing valid WordPress Draft (late or orphan) inside caller's TX.
+	 * Never deletes any WP Draft.
+	 *
+	 * @param array<string,mixed> $wp_post_row
+	 * @throws \RuntimeException When post is invalid for adoption or SQL fails.
+	 */
+	public function adopt_draft_into_caller_tx(
+		array $wp_post_row,
+		string $token,
+		int $author_user_id,
+		string $fallback_keyword,
+		int $job_id,
+		?int $keyword_id = null,
+		?ResearchContext $research_context = null,
+		?object $db = null
+	): int {
+		$post_id = isset( $wp_post_row['ID'] ) ? (int) $wp_post_row['ID'] : 0;
+		$status  = isset( $wp_post_row['post_status'] ) ? (string) $wp_post_row['post_status'] : '';
+		$title   = trim( (string) ( $wp_post_row['post_title'] ?? '' ) );
+		$content = trim( (string) ( $wp_post_row['post_content'] ?? '' ) );
+
+		if ( $post_id <= 0 || $status !== 'draft' || $title === '' || $content === '' ) {
+			throw new \RuntimeException( 'Existing post is invalid for non-destructive draft adoption.' );
+		}
+
+		$excerpt  = trim( (string) ( $wp_post_row['post_excerpt'] ?? '' ) );
+		$slug     = $this->build_slug( $title );
+		$seo_desc = $excerpt !== '' ? self::utf8_truncate( $excerpt, 512 ) : '';
+		$author   = $author_user_id > 0 ? $author_user_id : (int) ( $wp_post_row['post_author'] ?? 0 );
+
+		return $this->insert_article_records_in_caller_tx(
+			array(
+				'idempotency_key' => $token,
+				'title'           => self::utf8_truncate( $title, 255 ),
+				'slug'            => $slug,
+				'content'         => $content,
+				'excerpt'         => $excerpt,
+				'seo_title'       => self::utf8_truncate( $title, 255 ),
+				'seo_description' => $seo_desc,
+			),
+			$post_id,
+			$author,
+			'Adopted existing WordPress draft (Stage 5 recovery)',
+			$research_context,
+			$job_id,
+			$keyword_id,
+			$db
+		);
+	}
+
+	/**
+	 * Execute post-commit WordPress postmeta linking and taxonomy assignment.
+	 * Never throws and never rolls back committed database rows.
+	 *
+	 * @param array<string,mixed> $article
+	 */
+	public function apply_post_commit_draft_metadata_and_taxonomies(
+		int $post_id,
+		int $article_id,
+		array $article = array(),
+		?int $job_id = null,
+		string $fallback_keyword = '',
+		string $research_mode = GenerationRequest::MODE_AI_ONLY
+	): void {
+		if ( $post_id <= 0 || $article_id <= 0 ) {
+			return;
+		}
+
+		if ( function_exists( 'update_post_meta' ) ) {
+			update_post_meta( $post_id, self::META_ARTICLE_ID, $article_id );
+			if ( $job_id !== null && $job_id > 0 ) {
+				$existing_job = trim( (string) get_post_meta( $post_id, self::META_JOB_ID, true ) );
+				if ( $existing_job === '' ) {
+					update_post_meta( $post_id, self::META_JOB_ID, (string) $job_id );
+				}
+			}
+			$existing_kw   = self::get_primary_keyword( $post_id );
+			$clean_kw_meta = self::sanitize_keyword( $fallback_keyword );
+			if ( $existing_kw === '' && $clean_kw_meta !== '' ) {
+				update_post_meta( $post_id, self::META_KEYWORD, self::slash_for_wp( $clean_kw_meta ) );
+			}
+			if ( $research_mode === GenerationRequest::MODE_WEB_RESEARCH && self::get_research_mode( $post_id ) !== GenerationRequest::MODE_WEB_RESEARCH ) {
+				update_post_meta( $post_id, self::META_RESEARCH_MODE, GenerationRequest::MODE_WEB_RESEARCH );
+			}
+		}
+
+		if ( isset( $article['category_id'] ) || ! empty( $article['tags'] ) ) {
+			$this->apply_taxonomies( $post_id, $article, $article_id );
+		}
 	}
 
 	/**
@@ -625,17 +1049,18 @@ final class ArticleRepository {
 	 * Upsert `adab_keywords` inside the caller's InnoDB transaction without
 	 * inventing or overwriting external SEO metrics (`volume`, `difficulty`).
 	 */
-	private function upsert_keyword_tx( KeywordAnalysisResult $analysis, string $now_utc ): int {
+	private function upsert_keyword_tx( KeywordAnalysisResult $analysis, string $now_utc, ?object $db = null ): int {
 		global $wpdb;
+		$conn = $db ?? $wpdb;
 
 		$table = Database::table_name( 'keywords' );
 		$kw    = self::utf8_truncate( $analysis->raw_keyword, 255 );
 		$lang  = substr( trim( $analysis->language !== '' ? $analysis->language : 'id' ), 0, 16 );
 		$hash  = $analysis->keyword_hash;
 
-		$wpdb->last_error = '';
-		$ok               = $wpdb->query(
-			$wpdb->prepare(
+		$conn->last_error = '';
+		$ok               = $conn->query(
+			$conn->prepare(
 				"INSERT INTO {$table} (keyword, keyword_hash, language, status, intent, volume, difficulty, created_at, updated_at)
 				 VALUES (%s, %s, %s, %s, %s, NULL, NULL, %s, %s)
 				 ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id), keyword = %s, language = %s, intent = %s, updated_at = %s", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
@@ -653,11 +1078,11 @@ final class ArticleRepository {
 			)
 		); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 
-		if ( $ok === false || (int) $wpdb->insert_id <= 0 ) {
+		if ( $ok === false || ( isset( $conn->last_error ) && $conn->last_error !== '' ) || (int) $conn->insert_id <= 0 ) {
 			throw new \RuntimeException( 'Keyword upsert failed.' );
 		}
 
-		return (int) $wpdb->insert_id;
+		return (int) $conn->insert_id;
 	}
 
 	private static function sanitize_keyword( string $keyword ): string {

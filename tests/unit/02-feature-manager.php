@@ -15,10 +15,12 @@ $runner->assert_same( 'free', $free->edition(), 'free edition resolves' );
 $runner->assert( $free->entitled( 'basic_dashboard' ), 'free entitled to basic_dashboard' );
 $runner->assert( $free->entitled( 'article_generation' ), 'free entitled to article_generation (Stage 3)' );
 $runner->assert( ! $free->entitled( 'bulk_generation' ), 'free NOT entitled to bulk_generation' );
+$runner->assert( ! $free->entitled( 'batch_processing' ), 'free NOT entitled to batch_processing' );
 $runner->assert( ! $free->entitled( 'keyword_research' ), 'free NOT entitled to keyword_research' );
 $runner->assert( $free->is_implemented( 'basic_dashboard' ), 'basic_dashboard implemented in stage 1' );
 $runner->assert( $free->is_implemented( 'article_generation' ), 'article_generation implemented in stage 3' );
-$runner->assert( ! $free->is_implemented( 'bulk_generation' ), 'bulk_generation NOT implemented in stage 3' );
+$runner->assert( $free->is_implemented( 'bulk_generation' ), 'bulk_generation implemented in stage 5' );
+$runner->assert( $free->is_implemented( 'batch_processing' ), 'batch_processing implemented in stage 5' );
 $runner->assert( ! $free->is_premium(), 'free is not premium' );
 
 $premium = new FeatureManager( FeatureManager::EDITION_PREMIUM );
@@ -45,9 +47,11 @@ $runner->assert( ! $free->is_available( 'source_research' ), 'free is_available(
 $runner->assert( $premium->is_available( 'keyword_research' ), 'premium is_available(keyword_research) is true (Stage 4)' );
 $runner->assert( $premium->is_available( 'source_research' ), 'premium is_available(source_research) is true (Stage 4)' );
 $runner->assert( ! $free->is_available( 'bulk_generation' ), 'free is_available(bulk_generation) is false' );
-$runner->assert( ! $premium->is_available( 'bulk_generation' ), 'premium is_available(bulk_generation) is false until implemented' );
-$runner->assert( ! $premium->is_available( 'image_retrieval' ), 'premium is_available(image_retrieval) remains false in Stage 4' );
-$runner->assert( ! $premium->is_available( 'publishing_workflow' ), 'premium is_available(publishing_workflow) remains false in Stage 4' );
+$runner->assert( ! $free->is_available( 'batch_processing' ), 'free is_available(batch_processing) is false' );
+$runner->assert( $premium->is_available( 'bulk_generation' ), 'premium is_available(bulk_generation) is true (Stage 5)' );
+$runner->assert( $premium->is_available( 'batch_processing' ), 'premium is_available(batch_processing) is true (Stage 5)' );
+$runner->assert( ! $premium->is_available( 'image_retrieval' ), 'premium is_available(image_retrieval) remains false in Stage 5' );
+$runner->assert( ! $premium->is_available( 'publishing_workflow' ), 'premium is_available(publishing_workflow) remains false in Stage 5' );
 
 $registry = FeatureManager::registry();
 $runner->assert( isset( $registry['keyword_research'] ), 'registry contains keyword_research' );

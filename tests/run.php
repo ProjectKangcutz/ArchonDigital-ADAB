@@ -1,6 +1,6 @@
 <?php
 /**
- * Standalone test runner for ArchonDigital AutoBlog (Stages 1–4).
+ * Standalone test runner for ArchonDigital AutoBlog (Stages 1–5).
  *
  * Usage:
  *   php tests/run.php                  Run all suites.
@@ -84,6 +84,8 @@ function run_probe( string $probe ): void {
 		'research-test-cap-denied'    => array( Admin::class, 'handle_test_research_provider' ),
 		'research-clear-cap-denied'   => array( Admin::class, 'handle_clear_research_key' ),
 		'generate-cap-denied'         => array( Admin::class, 'handle_generate_article' ),
+		'bulk-create-cap-denied'      => array( Admin::class, 'handle_create_batch' ),
+		'bulk-action-cap-denied'      => array( Admin::class, 'handle_batch_action' ),
 	);
 
 	if ( isset( $cap_denied_probes[ $probe ] ) ) {
@@ -102,6 +104,24 @@ function run_probe( string $probe ): void {
 		);
 		call_user_func( $cap_denied_probes[ $probe ] );
 		echo "HANDLER_RETURNED_WITHOUT_DYING\n";
+		return;
+	}
+
+	if ( $probe === 'bulk-ajax-status-cap-denied' || $probe === 'bulk-ajax-step-cap-denied' ) {
+		wp_set_current_user( 0 );
+		$ajax_nonce = wp_create_nonce( Admin::BULK_AJAX_NONCE );
+		$_REQUEST['nonce'] = $ajax_nonce;
+		if ( $probe === 'bulk-ajax-status-cap-denied' ) {
+			$_SERVER['REQUEST_METHOD'] = 'GET';
+			$_GET['nonce']             = $ajax_nonce;
+			$_GET['batch_id']          = '1';
+			Admin::ajax_bulk_batch_status();
+		} else {
+			$_SERVER['REQUEST_METHOD'] = 'POST';
+			$_POST['nonce']            = $ajax_nonce;
+			$_POST['batch_id']         = '1';
+			Admin::ajax_bulk_process_step();
+		}
 		return;
 	}
 
@@ -132,6 +152,30 @@ function run_probe( string $probe ): void {
 		return;
 	}
 
+	if ( $probe === 'bulk-ajax-step-get-rejected' ) {
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+		Admin::ajax_bulk_process_step();
+		return;
+	}
+
+	if ( $probe === 'bulk-ajax-status-nonce-invalid' ) {
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+		$_REQUEST['nonce']         = 'bad-nonce';
+		$_GET['nonce']             = 'bad-nonce';
+		$_GET['batch_id']          = '1';
+		Admin::ajax_bulk_batch_status();
+		return;
+	}
+
+	if ( $probe === 'bulk-ajax-step-nonce-invalid' ) {
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_REQUEST['nonce']         = 'bad-nonce';
+		$_POST['nonce']            = 'bad-nonce';
+		$_POST['batch_id']         = '1';
+		Admin::ajax_bulk_process_step();
+		return;
+	}
+
 	$nonce_invalid_probes = array(
 		'providers-save-nonce-invalid'  => array( 'adab_save_providers', array( Admin::class, 'handle_save_providers' ) ),
 		'providers-test-nonce-invalid'  => array( 'adab_test_provider', array( Admin::class, 'handle_test_provider' ) ),
@@ -140,6 +184,8 @@ function run_probe( string $probe ): void {
 		'research-test-nonce-invalid'   => array( 'adab_test_research_provider', array( Admin::class, 'handle_test_research_provider' ) ),
 		'research-clear-nonce-invalid'  => array( 'adab_clear_research_key', array( Admin::class, 'handle_clear_research_key' ) ),
 		'generate-nonce-invalid'        => array( 'adab_generate_article', array( Admin::class, 'handle_generate_article' ) ),
+		'bulk-create-nonce-invalid'     => array( 'adab_create_batch', array( Admin::class, 'handle_create_batch' ) ),
+		'bulk-action-nonce-invalid'     => array( 'adab_batch_action', array( Admin::class, 'handle_batch_action' ) ),
 	);
 
 	if ( isset( $nonce_invalid_probes[ $probe ] ) ) {
@@ -154,7 +200,7 @@ function run_probe( string $probe ): void {
 	echo "UNKNOWN_PROBE\n";
 }
 
-echo "ArchonDigital AutoBlog — Stage 1, 2, 3 & 4 test suite\n";
+echo "ArchonDigital AutoBlog — Stage 1, 2, 3, 4 & 5 test suite\n";
 echo 'PHP ' . PHP_VERSION . ' | WordPress ' . get_bloginfo( 'version' ) . "\n";
 
 $runner = new TestRunner();

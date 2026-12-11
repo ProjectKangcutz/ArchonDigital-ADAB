@@ -1055,7 +1055,7 @@ if ( $preflight_usage_id > 0 ) {
 // L-2: Free edition explicitly enables article_generation via FeatureManager.
 $free_features = new FeatureManager( FeatureManager::EDITION_FREE );
 $runner->assert( $free_features->is_available( 'article_generation' ), 'FeatureManager Free edition permits Stage 3 article_generation' );
-$runner->assert( ! $free_features->is_available( 'bulk_generation' ), 'FeatureManager keeps bulk_generation locked and unimplemented' );
+$runner->assert( ! $free_features->is_available( 'bulk_generation' ), 'FeatureManager keeps bulk_generation locked in Free edition' );
 
 // --- 8. GeneratePage rendering & capability/nonce subprocess probes ---------
 wp_set_current_user( 0 );

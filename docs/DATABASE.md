@@ -1,4 +1,4 @@
-# ArchonDigital AutoBlog — Database Schema v4
+# ArchonDigital AutoBlog — Database Schema v5
 
 All tables: InnoDB, WordPress charset/collation (`$wpdb->get_charset_collate()`),
 physical names built from the active prefix (`{$prefix}adab_<name>` — never
@@ -20,35 +20,44 @@ by the application in UTC (`current_time('mysql', true)`).
 
 Indexes: `idx_keywords_status`, `idx_keywords_created`.
 
-### adab_jobs
+### adab_jobs *(upgraded in schema v5)*
 | Column | Type | Notes |
 |---|---|---|
-| batch_id, keyword_id | BIGINT UNSIGNED NULL | Optional parents |
-| idempotency_key | VARCHAR(191) NOT NULL | **UNIQUE `uq_jobs_idempotency_key`** — see policy below |
-| status | VARCHAR(32) NOT NULL DEFAULT 'queued' | App-validated |
+| batch_id, keyword_id, article_id | BIGINT UNSIGNED NULL | Parent batch, keyword, & finalized `adab_articles.id` (`article_id` added in v5) |
+| idempotency_key | VARCHAR(191) NOT NULL | **UNIQUE `uq_jobs_idempotency_key`** (`sha256('adab_job_v5\|' . $batch_id . '\|' . $keyword_hash)`) |
+| status | VARCHAR(32) NOT NULL DEFAULT 'queued' | `queued`, `processing`, `completed`, `failed`, `cancelled`, `quarantined` |
 | priority | INT NOT NULL DEFAULT 0 | Higher = sooner (app policy) |
-| attempts / max_attempts | INT UNSIGNED NOT NULL DEFAULT 0 / 3 | |
-| last_error | TEXT NULL | Sanitized by app; never secrets |
+| attempts / max_attempts | INT UNSIGNED NOT NULL DEFAULT 0 / 3 | Stage 5 bulk jobs initialize `max_attempts = 1` (0 automatic retries) |
+| locked_by / locked_at | VARCHAR(64) NULL / DATETIME NULL | Worker lease identity & UTC claim stamp *(added in v5)* |
+| error_code / last_error | VARCHAR(64) NULL / TEXT NULL | Structured error code *(v5)* & secret-sanitized failure text |
+| payload_json | LONGTEXT NULL | Validated job settings & primary keyword snapshot *(added in v5)* |
 | scheduled_at, started_at, finished_at | DATETIME NULL | Lifecycle stamps |
-| created_at, updated_at | DATETIME NOT NULL | |
+| created_at, updated_at | DATETIME NOT NULL | App-assigned UTC |
 
-Indexes: `idx_jobs_status_priority (status, priority)`, `idx_jobs_batch`,
-`idx_jobs_keyword`, `idx_jobs_scheduled`.
+Indexes: `idx_jobs_status_priority (status, priority)`, `idx_jobs_batch (batch_id)`,
+`idx_jobs_keyword (keyword_id)`, `idx_jobs_scheduled (scheduled_at)`,
+`idx_jobs_batch_status (batch_id, status, priority, id)` *(v5)*,
+`idx_jobs_lock (status, locked_at)` *(v5)*, `idx_jobs_article (article_id)` *(v5)*.
 
 **Idempotency policy (critical decision).** A nullable UNIQUE column would
 NOT enforce idempotency: MySQL and MariaDB both permit unlimited NULLs in a
 UNIQUE index, so jobs inserted without keys would never collide. Therefore
 `idempotency_key` is `NOT NULL` + `UNIQUE`: the database guarantees at most
-one row per key. The application layer MUST additionally reject empty
-strings and build scope-unique keys (e.g. SHA-256 of
-`batch_id|keyword_id|provider|...` or a UUID). Verified in tests: NULL
-insert fails with "cannot be null"; duplicate keys fail on the UNIQUE index;
-a second empty-string key also collides.
+one row per key. In Stage 5 bulk batches, each job computes
+`hash('sha256', 'adab_job_v5|' . $batch_id . '|' . $keyword_hash)` (64-hex),
+which is also propagated to `adab_articles.idempotency_key` and WP Draft post
+meta `_adab_generation_token` for Gate B / Gate C reconciliation. Verified in
+tests: NULL insert fails with "cannot be null"; duplicate keys fail on the
+UNIQUE index; a second empty-string key also collides.
 
-### adab_batches
-name VARCHAR(191); status VARCHAR(32) DEFAULT 'pending'; total/completed/
-failed_jobs INT UNSIGNED DEFAULT 0; settings_json LONGTEXT NULL (app-encoded
-JSON). Indexes: `idx_batches_status`, `idx_batches_created`.
+### adab_batches *(upgraded in schema v5)*
+`user_id` BIGINT UNSIGNED NOT NULL DEFAULT 0 *(v5 batch owner)*;
+`name` VARCHAR(191); `status` VARCHAR(32) DEFAULT 'pending' (`pending`, `processing`,
+`paused`, `cancelling`, `cancelled`, `completed`, `failed`);
+`total_jobs`, `completed_jobs`, `failed_jobs`, `cancelled_jobs` *(v5)* INT UNSIGNED DEFAULT 0;
+`settings_json` LONGTEXT NULL (app-encoded JSON).
+Indexes: `idx_batches_status (status)`, `idx_batches_created (created_at)`,
+`idx_batches_user (user_id)` *(v5)*.
 
 ### adab_articles
 job_id, keyword_id NULL; idempotency_key VARCHAR(64) NULL *(added in schema v3)*
@@ -65,11 +74,11 @@ article_id BIGINT UNSIGNED NOT NULL; version_number INT UNSIGNED NOT NULL;
 title/content/change_note NULL; created_by BIGINT UNSIGNED NULL (WP user).
 UNIQUE `uq_article_version (article_id, version_number)` — one row per version.
 
-### adab_research_sources *(upgraded in schema v4)*
+### adab_research_sources *(upgraded in schema v4 & v5)*
 | Column | Type | Notes |
 |---|---|---|
-| article_id | BIGINT UNSIGNED NULL | Linked `adab_articles.id`; nullable in v4 for session-staged sources |
-| job_id | BIGINT UNSIGNED NULL | Optional batch/job traceability |
+| article_id | BIGINT UNSIGNED NULL | Linked `adab_articles.id`; nullable in v4+ for session-staged sources |
+| job_id | BIGINT UNSIGNED NULL | Optional batch/job traceability (`idx_research_job` added in v5) |
 | provider | VARCHAR(64) NOT NULL DEFAULT 'tavily' | Research provider ID (`tavily`) |
 | research_token | VARCHAR(64) NULL | 64-hex generation/session correlation token |
 | url_hash | CHAR(64) NOT NULL | SHA-256 of normalized canonical URL |
@@ -85,7 +94,8 @@ UNIQUE `uq_article_version (article_id, version_number)` — one row per version
 
 Indexes: `UNIQUE uq_source_per_article (article_id, url_hash)`,
 `UNIQUE uq_source_per_session (research_token, url_hash)`,
-`KEY idx_research_article (article_id)`, `KEY idx_research_token (research_token)`.
+`KEY idx_research_article (article_id)`, `KEY idx_research_token (research_token)`,
+`KEY idx_research_job (job_id)` *(v5)*.
 Application invariant: `ResearchSourceRepository::save_sources()` rejects rows
 where both `article_id` and `research_token` are empty/null so MySQL/MariaDB
 NULL-unique semantics cannot bypass deduplication.
@@ -119,11 +129,12 @@ Stage 2 `connection_test` and Stage 4 `research_connection_test` rows omit
 `tokens_in`, `tokens_out`, `cost_usd`, `job_id`, and `article_id` so MySQL stores
 `NULL` rather than fabricated zero metrics (`research_connection_test` also keeps
 `model = NULL` and `units = NULL`).
-Stage 3/4 `article_generation` rows store actual provider `tokens_in` /
-`tokens_out` when reported by the API (otherwise SQL `NULL`) and always keep
-`cost_usd = NULL`. Stage 4 `web_research` rows record at most one row per run
-with `provider = 'tavily'`, `model = NULL`, `units = usage.credits` when
-reported by Tavily (otherwise `NULL`), and `cost_usd = NULL`.
+Stage 3–5 `article_generation` rows store actual provider `tokens_in` /
+`tokens_out` when reported by the API (otherwise SQL `NULL`), always keep
+`cost_usd = NULL`, and populate `job_id` for Stage 5 bulk jobs. Stage 4–5
+`web_research` rows record at most one row per run with `provider = 'tavily'`,
+`model = NULL`, `units = usage.credits` when reported by Tavily (otherwise `NULL`),
+`cost_usd = NULL`, and `job_id` when executed inside a bulk job.
 
 ### adab_logs
 level VARCHAR(16) (debug|info|warning|error); context VARCHAR(64);

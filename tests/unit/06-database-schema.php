@@ -80,14 +80,14 @@ $runner->assert_same( array( 'InnoDB' ), $engines, 'all plugin tables use InnoDB
 // FND-007: expected indexes (unique + key) present.
 $expected_indexes = array(
 	'keywords'          => array( 'uq_keywords_hash' ),
-	'jobs'              => array( 'uq_jobs_idempotency_key', 'idx_jobs_status_priority' ),
+	'jobs'              => array( 'uq_jobs_idempotency_key', 'idx_jobs_status_priority', 'idx_jobs_batch_status', 'idx_jobs_lock', 'idx_jobs_article' ),
 	'article_versions'  => array( 'uq_article_version' ),
-	'research_sources'  => array( 'uq_source_per_article', 'uq_source_per_session', 'idx_research_article', 'idx_research_token' ),
+	'research_sources'  => array( 'uq_source_per_article', 'uq_source_per_session', 'idx_research_article', 'idx_research_token', 'idx_research_job' ),
 	'provider_configs'  => array( 'uq_provider_name', 'idx_provider_active' ),
 	'templates'         => array( 'uq_template_slug' ),
 	'logs'              => array( 'idx_logs_level_created' ),
 	'usage_logs'        => array( 'idx_usage_provider_created' ),
-	'batches'           => array( 'idx_batches_status' ),
+	'batches'           => array( 'idx_batches_status', 'idx_batches_user' ),
 	'articles'          => array( 'idx_articles_status' ),
 );
 foreach ( $expected_indexes as $short => $names ) {
@@ -173,6 +173,8 @@ $messages = Installer::install_schema_v1();
 $runner->assert_same( array(), $messages, 'dbDelta re-run reports no changes (idempotent DDL)' );
 $v4_messages = Installer::install_schema_v4();
 $runner->assert_same( array(), $v4_messages, 'install_schema_v4() re-run reports no changes (idempotent DDL)' );
+$v5_messages = Installer::install_schema_v5();
+$runner->assert_same( array(), $v5_messages, 'install_schema_v5() re-run reports no changes (idempotent DDL)' );
 $still = $wpdb->get_var(
 	$wpdb->prepare( 'SELECT keyword_hash FROM %i WHERE id = %d', Database::table_name( 'keywords' ), $keyword_id ) // phpcs:ignore
 );

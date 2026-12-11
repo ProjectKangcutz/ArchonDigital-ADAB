@@ -292,6 +292,78 @@
 	padding-left: 18px;
 }
 
+.adab-field textarea {
+	width: 100%;
+	max-width: 100%;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.adab-bulk-create-form .adab-save-row {
+	margin: 16px 0 0;
+}
+
+.adab-progress-track {
+	width: 100%;
+	height: 12px;
+	background: #e6edf5;
+	border-radius: 999px;
+	overflow: hidden;
+	margin: 10px 0 12px;
+}
+
+.adab-progress-fill {
+	width: 0;
+	height: 100%;
+	background: linear-gradient(90deg, #10243b, #29d5e8);
+	transition: width 0.25s ease;
+}
+
+.adab-bulk-counters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 8px 0 12px;
+}
+
+.adab-badge--queued {
+	background: #f3f6fa;
+	color: #36475c;
+	border: 1px solid #cbd6e2;
+}
+
+.adab-badge--processing {
+	background: #e8f4ff;
+	color: #0b5394;
+	border: 1px solid #6ab0f3;
+}
+
+.adab-badge--paused {
+	background: #f4f1ff;
+	color: #4f3a8a;
+	border: 1px solid #c3b5f5;
+}
+
+.adab-badge--cancelled {
+	background: #f5f5f5;
+	color: #616161;
+	border: 1px solid #cccccc;
+}
+
+.adab-badge--quarantined {
+	background: #fdecec;
+	color: #8f1d1d;
+	border: 1px solid #e4a3a3;
+}
+
+.adab-live-status {
+	margin-top: 8px;
+	min-height: 18px;
+}
+
+.adab-pagination {
+	margin: 12px 0 0;
+}
+
 @media (max-width: 600px) {
 	.adab-hero,
 	.adab-notice,

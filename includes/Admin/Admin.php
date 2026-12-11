@@ -9,6 +9,13 @@
 
 namespace ArchonDigital\AutoBlog\Admin;
 
+use ArchonDigital\AutoBlog\Bulk\BatchCronDispatcher;
+use ArchonDigital\AutoBlog\Bulk\BatchRepository;
+use ArchonDigital\AutoBlog\Bulk\BatchService;
+use ArchonDigital\AutoBlog\Bulk\BatchWorker;
+use ArchonDigital\AutoBlog\Bulk\BulkRequest;
+use ArchonDigital\AutoBlog\Bulk\JobRepository;
+use ArchonDigital\AutoBlog\Bulk\PreflightChecker;
 use ArchonDigital\AutoBlog\Database\Database;
 use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Generation\ArticleRepository;
@@ -34,6 +41,7 @@ final class Admin {
 	public const MENU_SLUG             = 'archondigital-autoblog';
 	public const PROVIDERS_SLUG        = 'archondigital-autoblog-providers';
 	public const GENERATE_SLUG         = 'archondigital-autoblog-generate';
+	public const BULK_SLUG             = 'archondigital-autoblog-bulk';
 	public const NONCE_ACTION          = 'adab_diagnostics';
 	public const PROVIDERS_SAVE_NONCE  = 'adab_save_providers';
 	public const PROVIDERS_TEST_NONCE  = 'adab_test_provider';
@@ -42,6 +50,9 @@ final class Admin {
 	public const RESEARCH_TEST_NONCE   = 'adab_test_research_provider';
 	public const RESEARCH_CLEAR_NONCE  = 'adab_clear_research_key';
 	public const GENERATE_NONCE        = 'adab_generate_article';
+	public const BULK_CREATE_NONCE     = 'adab_create_batch';
+	public const BULK_ACTION_NONCE     = 'adab_batch_action';
+	public const BULK_AJAX_NONCE       = 'adab_bulk_ajax';
 
 	public static function register(): void {
 		add_action( 'admin_menu', array( self::class, 'register_menu' ) );
@@ -54,6 +65,10 @@ final class Admin {
 		add_action( 'admin_post_adab_test_research_provider', array( self::class, 'handle_test_research_provider' ) );
 		add_action( 'admin_post_adab_clear_research_key', array( self::class, 'handle_clear_research_key' ) );
 		add_action( 'admin_post_adab_generate_article', array( self::class, 'handle_generate_article' ) );
+		add_action( 'admin_post_adab_create_batch', array( self::class, 'handle_create_batch' ) );
+		add_action( 'admin_post_adab_batch_action', array( self::class, 'handle_batch_action' ) );
+		add_action( 'wp_ajax_adab_bulk_batch_status', array( self::class, 'ajax_bulk_batch_status' ) );
+		add_action( 'wp_ajax_adab_bulk_process_step', array( self::class, 'ajax_bulk_process_step' ) );
 		add_action( 'add_meta_boxes_post', array( self::class, 'register_draft_meta_box' ) );
 		add_action( 'admin_notices', array( self::class, 'show_diagnostics_notice' ) );
 	}
@@ -95,6 +110,15 @@ final class Admin {
 			self::GENERATE_SLUG,
 			array( GeneratePage::class, 'render' )
 		);
+
+		add_submenu_page(
+			self::MENU_SLUG,
+			__( 'Bulk Generate — ArchonDigital AutoBlog', 'archondigital-autoblog' ),
+			__( 'Bulk Generate', 'archondigital-autoblog' ),
+			Capabilities::MANAGE_CONTENT,
+			self::BULK_SLUG,
+			array( BulkPage::class, 'render' )
+		);
 	}
 
 	/**
@@ -107,6 +131,7 @@ final class Admin {
 			strpos( $hook_suffix, self::MENU_SLUG ) === false
 			&& strpos( $hook_suffix, self::PROVIDERS_SLUG ) === false
 			&& strpos( $hook_suffix, self::GENERATE_SLUG ) === false
+			&& strpos( $hook_suffix, self::BULK_SLUG ) === false
 		) {
 			return;
 		}
@@ -705,6 +730,246 @@ final class Admin {
 	}
 
 	/**
+	 * Create a Stage 5 bulk generation batch and queue child jobs.
+	 */
+	public static function handle_create_batch(): void {
+		self::require_content_capability();
+		check_admin_referer( self::BULK_CREATE_NONCE );
+
+		$raw_post = wp_unslash( $_POST ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+
+		try {
+			$request = BulkRequest::from_array( is_array( $raw_post ) ? $raw_post : array() );
+		} catch ( \InvalidArgumentException | ProviderException $e ) {
+			self::store_bulk_notice( 'error', $e->getMessage() );
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::BULK_SLUG ) );
+			exit;
+		}
+
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		$result  = ( new BatchService() )->create_batch( $request, $user_id );
+
+		$message = (string) ( $result['message'] ?? '' );
+		if ( ! empty( $result['ok'] ) && ! empty( $result['deduplicated_count'] ) ) {
+			$message .= ' ' . sprintf(
+				/* translators: %d: count of duplicate keyword lines skipped */
+				__( '(%d duplicate keyword lines skipped)', 'archondigital-autoblog' ),
+				(int) $result['deduplicated_count']
+			);
+		}
+
+		self::store_bulk_notice( ! empty( $result['ok'] ) ? 'success' : 'error', $message );
+
+		$redirect_args = array( 'page' => self::BULK_SLUG );
+		if ( ! empty( $result['batch_id'] ) ) {
+			$redirect_args['batch_id'] = (int) $result['batch_id'];
+		}
+
+		wp_safe_redirect( add_query_arg( $redirect_args, admin_url( 'admin.php' ) ) );
+		exit;
+	}
+
+	/**
+	 * Execute Pause, Resume, Cancel, Manual Job Retry, or Step Now on a batch.
+	 */
+	public static function handle_batch_action(): void {
+		self::require_content_capability();
+		check_admin_referer( self::BULK_ACTION_NONCE );
+
+		$batch_id     = isset( $_POST['batch_id'] ) ? absint( $_POST['batch_id'] ) : 0;
+		$job_id       = isset( $_POST['job_id'] ) ? absint( $_POST['job_id'] ) : 0;
+		$batch_action = isset( $_POST['batch_action'] ) ? sanitize_key( wp_unslash( $_POST['batch_action'] ) ) : '';
+		$user_id      = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		$service      = new BatchService();
+
+		if ( $batch_id <= 0 ) {
+			self::store_bulk_notice( 'error', __( 'Invalid batch selected.', 'archondigital-autoblog' ) );
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::BULK_SLUG ) );
+			exit;
+		}
+
+		$result = array(
+			'ok'      => false,
+			'message' => __( 'Unsupported batch action.', 'archondigital-autoblog' ),
+		);
+
+		switch ( $batch_action ) {
+			case 'pause':
+				$result = $service->pause_batch( $batch_id, $user_id );
+				break;
+			case 'resume':
+				$result = $service->resume_batch( $batch_id, $user_id );
+				break;
+			case 'cancel':
+				$result = $service->cancel_batch( $batch_id, $user_id );
+				break;
+			case 'retry_job':
+				$result = $service->manual_retry_job( $batch_id, $job_id, $user_id );
+				break;
+			case 'step_now':
+				$auth_err = $service->authorize_batch_access( $batch_id, $user_id );
+				if ( $auth_err !== null ) {
+					$result = $auth_err;
+				} else {
+					$step   = ( new BatchWorker() )->process_batch_step( $batch_id, 'manual' );
+					$result = array(
+						'ok'      => ! empty( $step['ok'] ),
+						'message' => sprintf(
+							/* translators: %s: step execution status */
+							__( 'Step executed: %s', 'archondigital-autoblog' ),
+							(string) ( $step['status'] ?? 'done' )
+						),
+					);
+				}
+				break;
+		}
+
+		self::store_bulk_notice(
+			! empty( $result['ok'] ) ? 'success' : 'error',
+			(string) ( $result['message'] ?? __( 'Batch action completed.', 'archondigital-autoblog' ) )
+		);
+
+		wp_safe_redirect(
+			add_query_arg(
+				array(
+					'page'     => self::BULK_SLUG,
+					'batch_id' => $batch_id,
+				),
+				admin_url( 'admin.php' )
+			)
+		);
+		exit;
+	}
+
+	/**
+	 * Read-only GET AJAX endpoint returning current batch progress and job summary.
+	 * Strictly mutates ZERO database or cron state.
+	 */
+	public static function ajax_bulk_batch_status(): void {
+		if ( ! check_ajax_referer( self::BULK_AJAX_NONCE, 'nonce', false ) ) {
+			wp_send_json_error( array( 'message' => __( 'Invalid security token.', 'archondigital-autoblog' ) ), 403 );
+			return;
+		}
+		if ( ! Capabilities::can( Capabilities::MANAGE_CONTENT ) ) {
+			wp_send_json_error( array( 'message' => __( 'Forbidden.', 'archondigital-autoblog' ) ), 403 );
+			return;
+		}
+
+		$batch_id = isset( $_GET['batch_id'] ) ? absint( $_GET['batch_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$user_id  = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		$service  = new BatchService();
+		$auth_err = $service->authorize_batch_access( $batch_id, $user_id );
+		if ( $auth_err !== null ) {
+			$code = ( $auth_err['error_code'] ?? '' ) === 'batch_not_found' ? 404 : 403;
+			wp_send_json_error( array( 'message' => (string) ( $auth_err['message'] ?? __( 'Forbidden.', 'archondigital-autoblog' ) ) ), $code );
+			return;
+		}
+
+		$batch_repo = new BatchRepository();
+		$job_repo   = new JobRepository();
+		$batch      = $batch_repo->find_by_id( $batch_id );
+		if ( $batch === null ) {
+			wp_send_json_error( array( 'message' => __( 'Batch not found.', 'archondigital-autoblog' ) ), 404 );
+			return;
+		}
+
+		$jobs_page = isset( $_GET['jpage'] ) ? max( 1, absint( $_GET['jpage'] ) ) : 1; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$jobs_data = $job_repo->list_for_batch( $batch_id, $jobs_page, 25 );
+		$preflight = ( new BatchWorker() )->evaluate_batch_preflight( $batch );
+
+		$items = array();
+		foreach ( $jobs_data['items'] as $job ) {
+			$payload  = json_decode( (string) ( $job['payload_json'] ?? '{}' ), true );
+			$post_id  = isset( $job['article_post_id'] ) ? (int) $job['article_post_id'] : 0;
+			$edit_url = ( $post_id > 0 && function_exists( 'get_edit_post_link' ) ) ? (string) get_edit_post_link( $post_id, 'raw' ) : '';
+			$items[]  = array(
+				'id'           => (int) $job['id'],
+				'keyword'      => is_array( $payload ) && isset( $payload['keyword'] ) ? (string) $payload['keyword'] : '',
+				'status'       => (string) $job['status'],
+				'attempts'     => (int) $job['attempts'],
+				'max_attempts' => (int) $job['max_attempts'],
+				'article_title'=> isset( $job['article_title'] ) ? (string) $job['article_title'] : '',
+				'edit_url'     => $edit_url,
+				'error_code'   => isset( $job['error_code'] ) ? (string) $job['error_code'] : '',
+				'last_error'   => isset( $job['last_error'] ) ? (string) $job['last_error'] : '',
+			);
+		}
+
+		wp_send_json_success(
+			array(
+				'batch' => array(
+					'id'             => (int) $batch['id'],
+					'name'           => (string) $batch['name'],
+					'status'         => (string) $batch['status'],
+					'total_jobs'     => (int) $batch['total_jobs'],
+					'completed_jobs' => (int) $batch['completed_jobs'],
+					'failed_jobs'    => (int) $batch['failed_jobs'],
+					'cancelled_jobs' => (int) $batch['cancelled_jobs'],
+					'updated_at'     => (string) $batch['updated_at'],
+				),
+				'counts'           => $jobs_data['counts'],
+				'jobs'             => $items,
+				'wp_cron_disabled' => BatchCronDispatcher::is_wp_cron_disabled(),
+				'preflight_ok'     => ! empty( $preflight['ok'] ),
+				'preflight_verdict'=> (string) ( $preflight['verdict'] ?? 'ok' ),
+			)
+		);
+	}
+
+	/**
+	 * POST-only AJAX endpoint executing at most ONE batch job tick.
+	 */
+	public static function ajax_bulk_process_step(): void {
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : 'GET';
+		if ( $method !== 'POST' ) {
+			wp_send_json_error( array( 'message' => __( 'Method not allowed. Use POST.', 'archondigital-autoblog' ) ), 405 );
+			return;
+		}
+		if ( ! check_ajax_referer( self::BULK_AJAX_NONCE, 'nonce', false ) ) {
+			wp_send_json_error( array( 'message' => __( 'Invalid security token.', 'archondigital-autoblog' ) ), 403 );
+			return;
+		}
+		if ( ! Capabilities::can( Capabilities::MANAGE_CONTENT ) ) {
+			wp_send_json_error( array( 'message' => __( 'Forbidden.', 'archondigital-autoblog' ) ), 403 );
+			return;
+		}
+
+		$batch_id = isset( $_POST['batch_id'] ) ? absint( $_POST['batch_id'] ) : 0;
+		$user_id  = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		$service  = new BatchService();
+		$auth_err = $service->authorize_batch_access( $batch_id, $user_id );
+		if ( $auth_err !== null ) {
+			$code = ( $auth_err['error_code'] ?? '' ) === 'batch_not_found' ? 404 : 403;
+			wp_send_json_error( array( 'message' => (string) ( $auth_err['message'] ?? __( 'Forbidden.', 'archondigital-autoblog' ) ) ), $code );
+			return;
+		}
+
+		$step   = ( new BatchWorker() )->process_batch_step( $batch_id, 'ajax' );
+		$batch  = ( new BatchRepository() )->find_by_id( $batch_id );
+		$counts = ( new JobRepository() )->list_for_batch( $batch_id, 1, 1 )['counts'] ?? array();
+
+		wp_send_json_success(
+			array(
+				'step' => array(
+					'ok'              => ! empty( $step['ok'] ),
+					'status'          => (string) ( $step['status'] ?? '' ),
+					'error_code'      => (string) ( $step['error_code'] ?? '' ),
+					'shutdown_worker' => ! empty( $step['shutdown_worker'] ),
+				),
+				'batch' => $batch !== null ? array(
+					'id'             => (int) $batch['id'],
+					'status'         => (string) $batch['status'],
+					'total_jobs'     => (int) $batch['total_jobs'],
+					'completed_jobs' => (int) $batch['completed_jobs'],
+					'failed_jobs'    => (int) $batch['failed_jobs'],
+					'cancelled_jobs' => (int) $batch['cancelled_jobs'],
+				) : null,
+				'counts' => $counts,
+			)
+		);
+	}
+
+	/**
 	 * Display stored Primary Keyword & Web Research metadata in WordPress Edit Draft screen.
 	 *
 	 * @param \WP_Post|mixed $post Current post object.
@@ -798,6 +1063,14 @@ final class Admin {
 		return 'adab_gen_notice_' . $user_id;
 	}
 
+	/**
+	 * Per-user one-shot transient key for Bulk Generation feedback.
+	 */
+	public static function bulk_notice_key(): string {
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		return 'adab_bulk_notice_' . $user_id;
+	}
+
 	private static function store_providers_notice( string $type, string $message ): void {
 		if ( function_exists( 'set_transient' ) ) {
 			set_transient(
@@ -815,6 +1088,19 @@ final class Admin {
 		if ( function_exists( 'set_transient' ) ) {
 			set_transient(
 				self::generate_notice_key(),
+				array(
+					'type'    => $type,
+					'message' => $message,
+				),
+				60
+			);
+		}
+	}
+
+	private static function store_bulk_notice( string $type, string $message ): void {
+		if ( function_exists( 'set_transient' ) ) {
+			set_transient(
+				self::bulk_notice_key(),
 				array(
 					'type'    => $type,
 					'message' => $message,
@@ -854,7 +1140,8 @@ final class Admin {
 				return $screen->id === 'toplevel_page_' . self::MENU_SLUG
 					|| strpos( (string) $screen->id, self::MENU_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::PROVIDERS_SLUG ) !== false
-					|| strpos( (string) $screen->id, self::GENERATE_SLUG ) !== false;
+					|| strpos( (string) $screen->id, self::GENERATE_SLUG ) !== false
+					|| strpos( (string) $screen->id, self::BULK_SLUG ) !== false;
 			}
 		}
 
@@ -862,7 +1149,8 @@ final class Admin {
 			$page = sanitize_key( wp_unslash( $_GET['page'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			return $page === self::MENU_SLUG
 				|| $page === self::PROVIDERS_SLUG
-				|| $page === self::GENERATE_SLUG;
+				|| $page === self::GENERATE_SLUG
+				|| $page === self::BULK_SLUG;
 		}
 
 		return false;
