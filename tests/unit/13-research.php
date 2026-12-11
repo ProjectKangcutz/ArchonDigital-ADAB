@@ -133,22 +133,77 @@ if ( $null_article_rows === 0 ) {
 	}
 }
 
-// Verify session-staged source persistence with article_id = NULL works at SQL level.
-$staged_tok  = 'stage4_null_check_' . bin2hex( random_bytes( 8 ) );
-$staged_repo = new ResearchSourceRepository();
+// Verify session-staged source persistence (SQL NULL), valid article_id, invalid 0/dual-NULL rejection, and attach flow.
+$max_res_art_id = (int) $wpdb->get_var( "SELECT COALESCE(MAX(article_id), 0) FROM {$research_table}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+$staged_tok     = 'stage4_null_check_' . bin2hex( random_bytes( 8 ) );
+$attached_tok   = 'stage4_attach_check_' . bin2hex( random_bytes( 8 ) );
+$direct_art_id  = $max_res_art_id + 10001;
+$attach_art_id  = $max_res_art_id + 10002;
+$staged_repo   = new ResearchSourceRepository();
+$staged_src    = array(
+	new ResearchSourceItem( 'https://example.org/stage4-null-test', 'Stage 4 Null Check', 'Snippet', 'example.org', 0.85, null, null, 'tavily' ),
+);
 try {
-	$staged_count = $staged_repo->save_sources(
-		null,
-		$staged_tok,
-		array(
-			new ResearchSourceItem( 'https://example.org/stage4-null-test', 'Stage 4 Null Check', 'Snippet', 'example.org', 0.85, null, null, 'tavily' ),
-		)
-	);
+	// 1) article_id = NULL + valid research_token => SQL NULL stored.
+	$staged_count = $staged_repo->save_sources( null, $staged_tok, $staged_src );
 	$runner->assert_same( 1, $staged_count, 'ResearchSourceRepository inserts staged source with article_id = NULL' );
 	$staged_rows = $staged_repo->find_by_research_token( $staged_tok );
-	$runner->assert_same( null, $staged_rows[0]['article_id'] ?? 'non-null', 'Staged research_sources row stores SQL NULL for article_id' );
+	$runner->assert(
+		is_array( $staged_rows ) && count( $staged_rows ) === 1 && array_key_exists( 'article_id', $staged_rows[0] ),
+		'Staged research_sources row includes article_id column key'
+	);
+	$runner->assert_same( null, $staged_rows[0]['article_id'], 'Staged research_sources row stores SQL NULL for article_id' );
+	$sql_null_matches = (int) $wpdb->get_var(
+		$wpdb->prepare(
+			"SELECT COUNT(*) FROM {$research_table} WHERE research_token = %s AND article_id IS NULL", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$staged_tok
+		)
+	);
+	$runner->assert_same( 1, $sql_null_matches, 'MySQL query confirms article_id IS NULL for staged research_sources row' );
+
+	// 2) Valid positive article_id + valid research_token => article_id stored as integer ID.
+	$direct_count = $staged_repo->save_sources( $direct_art_id, $attached_tok, $staged_src );
+	$runner->assert_same( 1, $direct_count, 'ResearchSourceRepository inserts source with valid article_id and research_token' );
+	$direct_rows = $staged_repo->find_by_article_id( $direct_art_id );
+	$runner->assert_same( (string) $direct_art_id, (string) ( $direct_rows[0]['article_id'] ?? '' ), 'research_sources row stores valid integer article_id' );
+
+	// 3) Both NULL (and NULL + whitespace token) rejected.
+	try {
+		$staged_repo->save_sources( null, '   ', $staged_src );
+		$runner->assert( false, 'ResearchSourceRepository rejects NULL article_id with empty research_token' );
+	} catch ( \InvalidArgumentException $e ) {
+		$runner->assert( true, 'ResearchSourceRepository rejects NULL article_id with empty research_token' );
+	}
+
+	// 4) article_id = 0 rejected as invalid article ID (both save_sources and save_for_article).
+	try {
+		$staged_repo->save_sources( 0, $staged_tok, $staged_src );
+		$runner->assert( false, 'ResearchSourceRepository::save_sources() rejects article_id = 0' );
+	} catch ( \InvalidArgumentException $e ) {
+		$runner->assert( true, 'ResearchSourceRepository::save_sources() rejects article_id = 0' );
+	}
+	try {
+		$staged_repo->save_for_article( 0, $staged_tok, $staged_src );
+		$runner->assert( false, 'ResearchSourceRepository::save_for_article() rejects article_id = 0' );
+	} catch ( \InvalidArgumentException $e ) {
+		$runner->assert( true, 'ResearchSourceRepository::save_for_article() rejects article_id = 0' );
+	}
+
+	// 5) Staged NULL row can be attached to an article after generation succeeds.
+	$attached_num = $staged_repo->attach_to_article( $staged_tok, $attach_art_id );
+	$runner->assert_same( 1, $attached_num, 'attach_to_article() links staged SQL NULL row to article_id' );
+	$linked_rows = $staged_repo->find_by_article_id( $attach_art_id );
+	$runner->assert_same( (string) $attach_art_id, (string) ( $linked_rows[0]['article_id'] ?? '' ), 'Attached staged row persists target article_id' );
+	$remaining_nulls = (int) $wpdb->get_var(
+		$wpdb->prepare(
+			"SELECT COUNT(*) FROM {$research_table} WHERE research_token = %s AND article_id IS NULL", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$staged_tok
+		)
+	);
+	$runner->assert_same( 0, $remaining_nulls, 'Attached staged row no longer has article_id IS NULL' );
 } finally {
 	$wpdb->delete( $research_table, array( 'research_token' => $staged_tok ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	$wpdb->delete( $research_table, array( 'research_token' => $attached_tok ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 }
 
 // --- 3. HttpTransport 2 MiB response size bound -----------------------------

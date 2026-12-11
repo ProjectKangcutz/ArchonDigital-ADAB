@@ -29,7 +29,12 @@ final class ResearchSourceRepository {
 	 * @throws \RuntimeException On database write failure.
 	 */
 	public function save_sources( ?int $article_id, ?string $research_token, array $sources ): int {
-		$clean_article_id = ( $article_id !== null && $article_id > 0 ) ? $article_id : null;
+		if ( $article_id !== null && $article_id <= 0 ) {
+			throw new \InvalidArgumentException(
+				__( 'Article ID must be positive when provided.', 'archondigital-autoblog' )
+			);
+		}
+		$clean_article_id = $article_id;
 		$clean_token      = ( $research_token !== null && trim( $research_token ) !== '' )
 			? substr( trim( $research_token ), 0, 64 )
 			: null;
@@ -84,6 +89,9 @@ final class ResearchSourceRepository {
 				$columns[]      = 'article_id';
 				$placeholders[] = '%d';
 				$params[]       = $clean_article_id;
+			} else {
+				$columns[]      = 'article_id';
+				$placeholders[] = 'NULL';
 			}
 			if ( $clean_token !== null ) {
 				$columns[]      = 'research_token';
