@@ -361,6 +361,11 @@ final class BulkPage {
 						<a class="button button-secondary" href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::BULK_SLUG . '&batch_id=' . $bid ) ); ?>">
 							<?php echo esc_html__( 'Refresh Batch View', 'archondigital-autoblog' ); ?>
 						</a>
+						<?php if ( $completed_cnt > 0 && $features->is_available( 'publishing_workflow' ) && $features->is_available( 'scheduling_automation' ) ) : ?>
+							<a class="button button-secondary" href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::PUBLISHING_SLUG ) ); ?>">
+								<?php echo esc_html__( 'Schedule Completed Articles', 'archondigital-autoblog' ); ?>
+							</a>
+						<?php endif; ?>
 					</div>
 
 					<p class="description adab-live-status" id="adab-live-status" aria-live="polite"></p>

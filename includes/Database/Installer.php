@@ -235,6 +235,41 @@ final class Installer {
 	}
 
 	/**
+	 * Create `publication_events` audit table in schema v6 for Stage 6
+	 * Publishing & Scheduling Engine. Idempotent via dbDelta(); preserves all
+	 * Stage 1–5 data.
+	 *
+	 * @return string[] Human-readable dbDelta result messages.
+	 * @throws \RuntimeException When the database layer reports an error.
+	 */
+	public static function install_schema_v6(): array {
+		if ( ! function_exists( 'dbDelta' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		}
+
+		global $wpdb;
+		$collate = Database::charset_collate();
+		$table   = Database::table_name( 'publication_events' );
+		$lines   = array();
+		foreach ( self::schema_v6_publication_events() as $line ) {
+			$lines[] = '  ' . $line;
+		}
+
+		$sql    = "CREATE TABLE {$table} (\n" . implode( ",\n", $lines ) . "\n) ENGINE=InnoDB {$collate};";
+		$result = dbDelta( array( $sql ) );
+
+		if ( $wpdb->last_error ) {
+			$message          = $wpdb->last_error;
+			$wpdb->last_error = '';
+			throw new \RuntimeException( 'dbDelta v6 failed: ' . $message );
+		}
+
+		self::ensure_innodb();
+
+		return is_array( $result ) ? $result : array();
+	}
+
+	/**
 	 * Safety net: force InnoDB on any plugin table whose engine drifted
 	 * (dbDelta preserves engines on ALTER, but a table pre-created by
 	 * other means could differ). Runs only during install/migration.
@@ -614,6 +649,33 @@ final class Installer {
 			'KEY idx_research_article (article_id)',
 			'KEY idx_research_token (research_token)',
 			'KEY idx_research_job (job_id)',
+		);
+	}
+
+	/**
+	 * Schema v6 definition for `publication_events` audit log.
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v6_publication_events(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'article_id BIGINT UNSIGNED NOT NULL',
+			'batch_id BIGINT UNSIGNED NULL',
+			'event_type VARCHAR(64) NOT NULL',
+			'previous_status VARCHAR(32) NOT NULL',
+			'new_status VARCHAR(32) NOT NULL',
+			'scheduled_at DATETIME NULL',
+			'result VARCHAR(32) NOT NULL',
+			'error_code VARCHAR(64) NULL',
+			'error_message TEXT NULL',
+			'actor_user_id BIGINT UNSIGNED NULL',
+			'created_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'KEY idx_pub_events_article (article_id, created_at)',
+			'KEY idx_pub_events_batch (batch_id, created_at)',
+			'KEY idx_pub_events_type_created (event_type, created_at)',
+			'KEY idx_pub_events_result_created (result, created_at)',
 		);
 	}
 

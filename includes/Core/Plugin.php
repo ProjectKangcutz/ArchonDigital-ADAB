@@ -11,6 +11,7 @@ namespace ArchonDigital\AutoBlog\Core;
 use ArchonDigital\AutoBlog\Admin\Admin;
 use ArchonDigital\AutoBlog\Bulk\BatchCronDispatcher;
 use ArchonDigital\AutoBlog\Logging\Logger;
+use ArchonDigital\AutoBlog\Publishing\PublishingHooks;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -26,6 +27,7 @@ final class Plugin {
 
 		add_action( 'init', array( self::class, 'load_textdomain' ) );
 		BatchCronDispatcher::register();
+		PublishingHooks::register();
 
 		if ( is_admin() ) {
 			Admin::register();

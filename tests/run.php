@@ -1,6 +1,6 @@
 <?php
 /**
- * Standalone test runner for ArchonDigital AutoBlog (Stages 1–5).
+ * Standalone test runner for ArchonDigital AutoBlog (Stages 1–6).
  *
  * Usage:
  *   php tests/run.php                  Run all suites.
@@ -86,6 +86,9 @@ function run_probe( string $probe ): void {
 		'generate-cap-denied'         => array( Admin::class, 'handle_generate_article' ),
 		'bulk-create-cap-denied'      => array( Admin::class, 'handle_create_batch' ),
 		'bulk-action-cap-denied'      => array( Admin::class, 'handle_batch_action' ),
+		'publish-single-cap-denied'   => array( Admin::class, 'handle_publish_single' ),
+		'publish-bulk-cap-denied'     => array( Admin::class, 'handle_publish_bulk' ),
+		'publish-settings-cap-denied' => array( Admin::class, 'handle_save_publishing_settings' ),
 	);
 
 	if ( isset( $cap_denied_probes[ $probe ] ) ) {
@@ -122,6 +125,30 @@ function run_probe( string $probe ): void {
 			$_POST['batch_id']         = '1';
 			Admin::ajax_bulk_process_step();
 		}
+		return;
+	}
+
+	if ( $probe === 'publish-settings-editor-denied' ) {
+		$editors = get_users( array( 'role' => 'editor', 'number' => 1 ) );
+		if ( ! $editors ) {
+			echo "NO_EDITOR\n";
+			return;
+		}
+		wp_set_current_user( $editors[0]->ID );
+		add_filter(
+			'wp_die_handler',
+			static function () {
+				return static function ( $message, $title = '', $args = array() ) {
+					$status = is_array( $args ) && isset( $args['response'] )
+						? (int) $args['response']
+						: ( is_int( $args ) ? $args : 500 );
+					echo "WP_DIE_STATUS={$status}\n";
+					exit( 0 );
+				};
+			}
+		);
+		Admin::handle_save_publishing_settings();
+		echo "HANDLER_RETURNED_WITHOUT_DYING\n";
 		return;
 	}
 
@@ -186,6 +213,9 @@ function run_probe( string $probe ): void {
 		'generate-nonce-invalid'        => array( 'adab_generate_article', array( Admin::class, 'handle_generate_article' ) ),
 		'bulk-create-nonce-invalid'     => array( 'adab_create_batch', array( Admin::class, 'handle_create_batch' ) ),
 		'bulk-action-nonce-invalid'     => array( 'adab_batch_action', array( Admin::class, 'handle_batch_action' ) ),
+		'publish-single-nonce-invalid'  => array( 'adab_publish_single', array( Admin::class, 'handle_publish_single' ) ),
+		'publish-bulk-nonce-invalid'    => array( 'adab_publish_bulk', array( Admin::class, 'handle_publish_bulk' ) ),
+		'publish-settings-nonce-invalid'=> array( 'adab_save_publishing_settings', array( Admin::class, 'handle_save_publishing_settings' ) ),
 	);
 
 	if ( isset( $nonce_invalid_probes[ $probe ] ) ) {
@@ -200,7 +230,7 @@ function run_probe( string $probe ): void {
 	echo "UNKNOWN_PROBE\n";
 }
 
-echo "ArchonDigital AutoBlog — Stage 1, 2, 3, 4 & 5 test suite\n";
+echo "ArchonDigital AutoBlog — Stage 1–6 test suite\n";
 echo 'PHP ' . PHP_VERSION . ' | WordPress ' . get_bloginfo( 'version' ) . "\n";
 
 $runner = new TestRunner();

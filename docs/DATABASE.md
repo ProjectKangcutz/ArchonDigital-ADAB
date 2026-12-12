@@ -1,4 +1,4 @@
-# ArchonDigital AutoBlog — Database Schema v5
+# ArchonDigital AutoBlog — Database Schema v6
 
 All tables: InnoDB, WordPress charset/collation (`$wpdb->get_charset_collate()`),
 physical names built from the active prefix (`{$prefix}adab_<name>` — never
@@ -146,6 +146,26 @@ user_id BIGINT UNSIGNED NULL. Indexes: `(level, created_at)`,
 name VARCHAR(191); slug VARCHAR(191) UNIQUE `uq_template_slug`;
 prompt_template LONGTEXT NOT NULL; variables_json LONGTEXT NULL;
 is_default TINYINT DEFAULT 0.
+
+### adab_publication_events *(added in schema v6)*
+| Column | Type | Notes |
+|---|---|---|
+| article_id | BIGINT UNSIGNED NOT NULL | Linked `adab_articles.id` |
+| batch_id | BIGINT UNSIGNED NULL | Optional linked Stage 5 `adab_batches.id` |
+| event_type | VARCHAR(64) NOT NULL | `scheduled`, `rescheduled`, `schedule_cancelled`, `published_now`, `auto_published`, `bulk_scheduled`, `wp_cron_published`, `quality_gate_failed`, `schedule_conflict`, etc. |
+| previous_status | VARCHAR(32) NOT NULL DEFAULT '' | Prior WP/article status (`draft`, `future`, etc.) |
+| new_status | VARCHAR(32) NOT NULL DEFAULT '' | Resulting WP/article status (`draft`, `future`, `publish`) |
+| scheduled_at | DATETIME NULL | Target publication timestamp in UTC (if scheduled) |
+| result | VARCHAR(32) NOT NULL DEFAULT 'success' | `success`, `blocked`, `failed` |
+| error_code | VARCHAR(64) NULL | Structured Quality Gate / publishing error code |
+| error_message | TEXT NULL | Secret-scrubbed diagnostic message |
+| actor_user_id | BIGINT UNSIGNED NULL | Initiating WP user ID (`NULL` for WP-Cron/external transitions) |
+| created_at | DATETIME NOT NULL | App-assigned UTC timestamp |
+
+Indexes: `KEY idx_pub_events_article (article_id, created_at)`,
+`KEY idx_pub_events_batch (batch_id, created_at)`,
+`KEY idx_pub_events_type_created (event_type, created_at)`,
+`KEY idx_pub_events_result_created (result, created_at)`.
 
 ## Schema design rules applied
 

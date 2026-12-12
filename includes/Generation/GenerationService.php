@@ -27,6 +27,8 @@ use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
 use ArchonDigital\AutoBlog\Providers\TextGenerationInterface;
+use ArchonDigital\AutoBlog\Publishing\PublishingService;
+use ArchonDigital\AutoBlog\Publishing\PublishingSettings;
 use ArchonDigital\AutoBlog\Research\KeywordAnalyzer;
 use ArchonDigital\AutoBlog\Research\ResearchConfigRepository;
 use ArchonDigital\AutoBlog\Research\ResearchContextBuilder;
@@ -649,20 +651,33 @@ final class GenerationService {
 			);
 			$this->log_research_usage_once( $research_result, 'success', $article_id, $tavily_logged );
 
+			$post_status    = 'draft';
+			$auto_published = false;
+			if ( PublishingSettings::is_auto_publish_enabled() ) {
+				$pub_res = ( new PublishingService( $this->articles, null, null, $this->features ) )
+					->try_auto_publish( $article_id, $user_id, null );
+				if ( ! empty( $pub_res['ok'] ) && ( $pub_res['post_status'] ?? '' ) === 'publish' ) {
+					$post_status    = 'publish';
+					$auto_published = true;
+				}
+			}
+
 			Logger::info(
 				'generation',
 				'Article draft generated.',
 				array(
-					'provider'      => $gen->provider,
-					'model'         => $gen->model,
-					'article_id'    => $article_id,
-					'post_id'       => $post_id,
-					'word_count'    => $validated['word_count'],
-					'category_id'   => $validated['category_id'],
-					'tag_count'     => count( $validated['tags'] ),
-					'has_keyword'   => $request->keyword !== '',
-					'research_mode' => $request->generation_mode,
-					'source_count'  => $source_count,
+					'provider'       => $gen->provider,
+					'model'          => $gen->model,
+					'article_id'     => $article_id,
+					'post_id'        => $post_id,
+					'post_status'    => $post_status,
+					'auto_published' => $auto_published,
+					'word_count'     => $validated['word_count'],
+					'category_id'    => $validated['category_id'],
+					'tag_count'      => count( $validated['tags'] ),
+					'has_keyword'    => $request->keyword !== '',
+					'research_mode'  => $request->generation_mode,
+					'source_count'   => $source_count,
 				)
 			);
 
@@ -671,6 +686,8 @@ final class GenerationService {
 				'deduplicated'   => false,
 				'article_id'     => $article_id,
 				'post_id'        => $post_id,
+				'post_status'    => $post_status,
+				'auto_published' => $auto_published,
 				'keyword'        => $request->keyword,
 				'research_mode'  => $request->generation_mode,
 				'source_count'   => $source_count,
@@ -681,7 +698,9 @@ final class GenerationService {
 				'tokens_out'     => $gen->tokens_out,
 				'duration_ms'    => $gen->duration_ms,
 				'error_code'     => '',
-				'message'        => __( 'Article generated and saved as a WordPress Draft.', 'archondigital-autoblog' ),
+				'message'        => $auto_published
+					? __( 'Article generated, passed Quality Gate, and was auto-published.', 'archondigital-autoblog' )
+					: __( 'Article generated and saved as a WordPress Draft.', 'archondigital-autoblog' ),
 			);
 		} finally {
 			if ( isset( $wpdb ) && $locked === 1 ) {

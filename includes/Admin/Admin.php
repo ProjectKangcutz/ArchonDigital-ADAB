@@ -25,6 +25,8 @@ use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
+use ArchonDigital\AutoBlog\Publishing\PublishingService;
+use ArchonDigital\AutoBlog\Publishing\PublishingSettings;
 use ArchonDigital\AutoBlog\Research\ResearchConfigRepository;
 use ArchonDigital\AutoBlog\Research\ResearchProviderRegistry;
 use ArchonDigital\AutoBlog\Research\ResearchSourceRepository;
@@ -42,6 +44,7 @@ final class Admin {
 	public const PROVIDERS_SLUG        = 'archondigital-autoblog-providers';
 	public const GENERATE_SLUG         = 'archondigital-autoblog-generate';
 	public const BULK_SLUG             = 'archondigital-autoblog-bulk';
+	public const PUBLISHING_SLUG       = 'archondigital-autoblog-publishing';
 	public const NONCE_ACTION          = 'adab_diagnostics';
 	public const PROVIDERS_SAVE_NONCE  = 'adab_save_providers';
 	public const PROVIDERS_TEST_NONCE  = 'adab_test_provider';
@@ -53,6 +56,9 @@ final class Admin {
 	public const BULK_CREATE_NONCE     = 'adab_create_batch';
 	public const BULK_ACTION_NONCE     = 'adab_batch_action';
 	public const BULK_AJAX_NONCE       = 'adab_bulk_ajax';
+	public const PUBLISHING_SINGLE_NONCE   = 'adab_publish_single';
+	public const PUBLISHING_BULK_NONCE     = 'adab_publish_bulk';
+	public const PUBLISHING_SETTINGS_NONCE = 'adab_save_publishing_settings';
 
 	public static function register(): void {
 		add_action( 'admin_menu', array( self::class, 'register_menu' ) );
@@ -67,6 +73,9 @@ final class Admin {
 		add_action( 'admin_post_adab_generate_article', array( self::class, 'handle_generate_article' ) );
 		add_action( 'admin_post_adab_create_batch', array( self::class, 'handle_create_batch' ) );
 		add_action( 'admin_post_adab_batch_action', array( self::class, 'handle_batch_action' ) );
+		add_action( 'admin_post_adab_publish_single', array( self::class, 'handle_publish_single' ) );
+		add_action( 'admin_post_adab_publish_bulk', array( self::class, 'handle_publish_bulk' ) );
+		add_action( 'admin_post_adab_save_publishing_settings', array( self::class, 'handle_save_publishing_settings' ) );
 		add_action( 'wp_ajax_adab_bulk_batch_status', array( self::class, 'ajax_bulk_batch_status' ) );
 		add_action( 'wp_ajax_adab_bulk_process_step', array( self::class, 'ajax_bulk_process_step' ) );
 		add_action( 'add_meta_boxes_post', array( self::class, 'register_draft_meta_box' ) );
@@ -119,6 +128,15 @@ final class Admin {
 			self::BULK_SLUG,
 			array( BulkPage::class, 'render' )
 		);
+
+		add_submenu_page(
+			self::MENU_SLUG,
+			__( 'Publishing & Scheduling — ArchonDigital AutoBlog', 'archondigital-autoblog' ),
+			__( 'Publishing & Scheduling', 'archondigital-autoblog' ),
+			Capabilities::MANAGE_CONTENT,
+			self::PUBLISHING_SLUG,
+			array( PublishingPage::class, 'render' )
+		);
 	}
 
 	/**
@@ -132,6 +150,7 @@ final class Admin {
 			&& strpos( $hook_suffix, self::PROVIDERS_SLUG ) === false
 			&& strpos( $hook_suffix, self::GENERATE_SLUG ) === false
 			&& strpos( $hook_suffix, self::BULK_SLUG ) === false
+			&& strpos( $hook_suffix, self::PUBLISHING_SLUG ) === false
 		) {
 			return;
 		}
@@ -970,6 +989,157 @@ final class Admin {
 	}
 
 	/**
+	 * Execute Single Article Schedule, Reschedule, Cancel Schedule, or Publish Now (Stage 6).
+	 */
+	public static function handle_publish_single(): void {
+		self::require_content_capability();
+		check_admin_referer( self::PUBLISHING_SINGLE_NONCE );
+
+		$article_id   = isset( $_POST['article_id'] ) ? absint( $_POST['article_id'] ) : 0;
+		$pub_action   = isset( $_POST['pub_action'] ) ? sanitize_key( wp_unslash( $_POST['pub_action'] ) ) : '';
+		$scheduled_at = isset( $_POST['scheduled_at'] ) ? sanitize_text_field( (string) wp_unslash( $_POST['scheduled_at'] ) ) : '';
+		$confirmed    = ! empty( $_POST['confirm_publish_now'] );
+		$user_id      = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		$service      = new PublishingService();
+
+		if ( $article_id <= 0 ) {
+			self::store_publishing_notice( 'error', __( 'Invalid article selected.', 'archondigital-autoblog' ) );
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::PUBLISHING_SLUG ) );
+			exit;
+		}
+
+		$result = array(
+			'ok'      => false,
+			'message' => __( 'Unsupported publishing action.', 'archondigital-autoblog' ),
+		);
+
+		switch ( $pub_action ) {
+			case 'schedule':
+				$result = $service->schedule_article( $article_id, $scheduled_at, null, $user_id );
+				break;
+			case 'reschedule':
+				$result = $service->reschedule_article( $article_id, $scheduled_at, null, $user_id );
+				break;
+			case 'cancel_schedule':
+				$result = $service->cancel_schedule( $article_id, $user_id );
+				break;
+			case 'publish_now':
+				$result = $service->publish_now( $article_id, $user_id, $confirmed );
+				break;
+		}
+
+		self::store_publishing_notice(
+			! empty( $result['ok'] ) ? 'success' : 'error',
+			(string) ( $result['message'] ?? __( 'Publishing action completed.', 'archondigital-autoblog' ) )
+		);
+
+		wp_safe_redirect(
+			add_query_arg(
+				array(
+					'page'       => self::PUBLISHING_SLUG,
+					'article_id' => $article_id,
+				),
+				admin_url( 'admin.php' )
+			)
+		);
+		exit;
+	}
+
+	/**
+	 * Preview or execute sequential Bulk Scheduled Publishing on completed Stage 5 jobs.
+	 */
+	public static function handle_publish_bulk(): void {
+		self::require_content_capability();
+		check_admin_referer( self::PUBLISHING_BULK_NONCE );
+
+		$raw_job_ids = isset( $_POST['job_ids'] ) && is_array( $_POST['job_ids'] )
+			? wp_unslash( $_POST['job_ids'] ) // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+			: array();
+		$job_ids     = array_map( 'absint', $raw_job_ids );
+		$start_at    = isset( $_POST['start_at'] ) ? sanitize_text_field( (string) wp_unslash( $_POST['start_at'] ) ) : '';
+		$interval    = isset( $_POST['interval_minutes'] ) ? (int) $_POST['interval_minutes'] : PublishingSettings::DEFAULT_INTERVAL_MINS;
+		$bulk_mode   = isset( $_POST['bulk_mode'] ) ? sanitize_key( wp_unslash( $_POST['bulk_mode'] ) ) : 'preview';
+		$user_id     = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		$service     = new PublishingService();
+
+		if ( $bulk_mode === 'schedule' ) {
+			$result = $service->schedule_bulk_articles( $job_ids, $start_at, $interval, null, $user_id );
+			if ( function_exists( 'set_transient' ) ) {
+				set_transient( self::publishing_bulk_results_key(), $result, 120 );
+			}
+			self::store_publishing_notice(
+				! empty( $result['ok'] ) ? 'success' : 'error',
+				(string) ( $result['message'] ?? __( 'Bulk scheduling finished.', 'archondigital-autoblog' ) )
+			);
+		} else {
+			$preview = $service->preview_bulk_schedule( $job_ids, $start_at, $interval, null, $user_id );
+			if ( ! empty( $preview['ok'] ) ) {
+				if ( function_exists( 'set_transient' ) ) {
+					set_transient( self::publishing_preview_key(), $preview, 120 );
+				}
+				self::store_publishing_notice(
+					'info',
+					sprintf(
+						/* translators: 1: ready count, 2: blocked count */
+						__( 'Schedule preview ready: %1$d passed Quality Gate, %2$d blocked/skipped.', 'archondigital-autoblog' ),
+						(int) ( $preview['ready_count'] ?? 0 ),
+						(int) ( $preview['blocked_count'] ?? 0 )
+					)
+				);
+			} else {
+				self::store_publishing_notice(
+					'error',
+					(string) ( $preview['message'] ?? __( 'Unable to build schedule preview.', 'archondigital-autoblog' ) )
+				);
+			}
+		}
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::PUBLISHING_SLUG ) );
+		exit;
+	}
+
+	/**
+	 * Persist global Stage 6 Publishing & Quality Gate settings (requires manage_adab_settings).
+	 */
+	public static function handle_save_publishing_settings(): void {
+		self::require_settings_capability();
+		check_admin_referer( self::PUBLISHING_SETTINGS_NONCE );
+
+		$raw_post = wp_unslash( $_POST ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$saved    = PublishingSettings::update(
+			array(
+				'auto_publish_enabled'          => ! empty( $raw_post['auto_publish_enabled'] ),
+				'require_excerpt'               => ! empty( $raw_post['require_excerpt'] ),
+				'require_seo_meta'              => ! empty( $raw_post['require_seo_meta'] ),
+				'require_category'              => ! empty( $raw_post['require_category'] ),
+				'require_research_sources'      => ! empty( $raw_post['require_research_sources'] ),
+				'min_content_words'             => isset( $raw_post['min_content_words'] ) ? (int) $raw_post['min_content_words'] : PublishingSettings::DEFAULT_MIN_WORDS,
+				'min_title_length'              => isset( $raw_post['min_title_length'] ) ? (int) $raw_post['min_title_length'] : PublishingSettings::DEFAULT_MIN_TITLE_LEN,
+				'default_bulk_interval_minutes' => isset( $raw_post['default_bulk_interval_minutes'] ) ? (int) $raw_post['default_bulk_interval_minutes'] : PublishingSettings::DEFAULT_INTERVAL_MINS,
+			)
+		);
+
+		Logger::info(
+			'publishing',
+			'Publishing and Quality Gate settings updated.',
+			array(
+				'auto_publish_enabled' => ! empty( $saved['auto_publish_enabled'] ),
+				'min_content_words'    => (int) $saved['min_content_words'],
+			)
+		);
+
+		self::store_publishing_notice(
+			'success',
+			! empty( $saved['auto_publish_enabled'] )
+				? __( 'Publishing settings saved. Auto-Publish is ON (Quality Gate still mandatory).', 'archondigital-autoblog' )
+				: __( 'Publishing settings saved. Manual Draft mode remains active.', 'archondigital-autoblog' )
+		);
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::PUBLISHING_SLUG ) );
+		exit;
+	}
+
+	/**
 	 * Display stored Primary Keyword & Web Research metadata in WordPress Edit Draft screen.
 	 *
 	 * @param \WP_Post|mixed $post Current post object.
@@ -1026,6 +1196,21 @@ final class Admin {
 			. esc_html( $mode === GenerationRequest::MODE_WEB_RESEARCH ? __( 'Web Research', 'archondigital-autoblog' ) : __( 'AI-Only', 'archondigital-autoblog' ) )
 			. '</p>';
 
+		$wp_status = isset( $post->post_status ) ? (string) $post->post_status : 'draft';
+		$pub_label = __( 'Draft', 'archondigital-autoblog' );
+		if ( $wp_status === 'future' ) {
+			$pub_label = sprintf(
+				/* translators: %s: scheduled local date/time */
+				__( 'Scheduled (%s)', 'archondigital-autoblog' ),
+				isset( $post->post_date ) ? (string) $post->post_date : ''
+			);
+		} elseif ( $wp_status === 'publish' ) {
+			$pub_label = __( 'Published', 'archondigital-autoblog' );
+		}
+		echo '<p><strong>' . esc_html__( 'Publication Status:', 'archondigital-autoblog' ) . '</strong><br />'
+			. esc_html( $pub_label )
+			. '</p>';
+
 		if ( ! empty( $sources ) ) {
 			echo '<p><strong>' . esc_html__( 'Research Sources Used:', 'archondigital-autoblog' ) . '</strong></p><ul>';
 			foreach ( $sources as $src ) {
@@ -1071,6 +1256,30 @@ final class Admin {
 		return 'adab_bulk_notice_' . $user_id;
 	}
 
+	/**
+	 * Per-user one-shot transient key for Publishing & Scheduling feedback.
+	 */
+	public static function publishing_notice_key(): string {
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		return 'adab_pub_notice_' . $user_id;
+	}
+
+	/**
+	 * Per-user one-shot transient key for Bulk Schedule preview summary.
+	 */
+	public static function publishing_preview_key(): string {
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		return 'adab_pub_preview_' . $user_id;
+	}
+
+	/**
+	 * Per-user one-shot transient key for Bulk Schedule execution summary.
+	 */
+	public static function publishing_bulk_results_key(): string {
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		return 'adab_pub_bulk_res_' . $user_id;
+	}
+
 	private static function store_providers_notice( string $type, string $message ): void {
 		if ( function_exists( 'set_transient' ) ) {
 			set_transient(
@@ -1101,6 +1310,19 @@ final class Admin {
 		if ( function_exists( 'set_transient' ) ) {
 			set_transient(
 				self::bulk_notice_key(),
+				array(
+					'type'    => $type,
+					'message' => $message,
+				),
+				60
+			);
+		}
+	}
+
+	private static function store_publishing_notice( string $type, string $message ): void {
+		if ( function_exists( 'set_transient' ) ) {
+			set_transient(
+				self::publishing_notice_key(),
 				array(
 					'type'    => $type,
 					'message' => $message,
@@ -1141,7 +1363,8 @@ final class Admin {
 					|| strpos( (string) $screen->id, self::MENU_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::PROVIDERS_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::GENERATE_SLUG ) !== false
-					|| strpos( (string) $screen->id, self::BULK_SLUG ) !== false;
+					|| strpos( (string) $screen->id, self::BULK_SLUG ) !== false
+					|| strpos( (string) $screen->id, self::PUBLISHING_SLUG ) !== false;
 			}
 		}
 
@@ -1150,7 +1373,8 @@ final class Admin {
 			return $page === self::MENU_SLUG
 				|| $page === self::PROVIDERS_SLUG
 				|| $page === self::GENERATE_SLUG
-				|| $page === self::BULK_SLUG;
+				|| $page === self::BULK_SLUG
+				|| $page === self::PUBLISHING_SLUG;
 		}
 
 		return false;

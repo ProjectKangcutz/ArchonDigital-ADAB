@@ -25,7 +25,7 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
 | 03 Secret Manager | Hex/base64/raw keys; Sodium + OpenSSL roundtrips; random nonces; tamper/tag/wrong-key rejection; fail-closed without key (no plaintext fallback) |
 | 04 Logger | Levels, recursive secret redaction, invalid-level coercion |
 | 05 Capabilities | Administrator grants (incl. remove-then-regrant proof); anonymous denial |
-| 06 Database schema | 10 tables; alternative-prefix naming + no hardcoded prefixes in source; InnoDB; expected indexes; UNIQUE/NOT NULL idempotency policies; dbDelta re-run = zero changes; migration re-run preserves data |
+| 06 Database schema | 11 tables; alternative-prefix naming + no hardcoded prefixes in source; InnoDB; expected indexes; UNIQUE/NOT NULL idempotency policies; dbDelta re-run = zero changes; migration re-run preserves data |
 | 07 Lifecycle | Activation, deactivation preserves tables/rows/options, reactivation, repeated activation |
 | 08 Admin & nonce | Menu registration; asset scoping; dashboard denial for anonymous; dashboard content for administrator; invalid/valid nonce at unit level + handler level (subprocess probes, since `check_admin_referer` dies by design) |
 | 09 Direct access | Every runtime PHP file exits silently without `ABSPATH` |
@@ -34,6 +34,21 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
 | 12 Article Generation | Stage 3 class autoloading, schema v3 (`idempotency_key` + `uq_articles_idempotency`) & v2→v3 migration, `HttpTransport::post_json()` (`5..120s`, HTTPS-only), Gemini & OpenAI mock generation (no `temperature`, `thought` filtering, reasoning-before-message, `refusal`/`incomplete`/`SAFETY`), `GenerationRequest` Primary Keyword (`2–120` chars), `PromptBuilder` & `ArticleValidator` (`wp_kses_post`, `<h1>`→`<h2>`, WP category validation & tag dedupe/fallbacks), WP Draft creation (`_adab_primary_keyword` + taxonomy assignment/resilience + compensation rollback + orphan recovery), `GenerationService` deduplication & `UsageLogger`, `GeneratePage` & capability/nonce probes |
 | 13 Web Research Engine | Stage 4 class autoloading, schema v4 (`adab_research_sources` columns/indexes + `v3→v4` migration), `HttpTransport` 2 MiB response cap (`response_too_large`), `TavilyProvider` (`GET /usage` 0-credit check, `POST /search` clamped `1..8`, `include_answer/images/raw_content=false`, `include_usage=true`, HTTP `302/400/401/403/429/432/433/500` mapping, 0 retries), `KeywordAnalyzer` 5 intents (0 API calls), `ResearchContextBuilder` SSRF/URL validation + tracking/fragment stripping + SHA-256 deduplication + delimiter stripping, `ArticleValidator` link allowlist & `ResearchReferenceFormatter` (`References`/`Referensi`), `ResearchConfigRepository` isolation from LLM rows, Free vs Premium gate enforcement, `ai_only` regression without Tavily, full E2E mock `web_research` Draft + single `web_research` usage row + `keyword_id` metric preservation, fail-closed on Tavily error/`no_valid_sources`, dual-NULL guard & InnoDB rollback leaving 0 orphan sources, `ProvidersPage`/`GeneratePage`/Draft meta box rendering, & `research_*` capability/nonce probes |
 | 14 Bulk Generation | Stage 5 class autoloading, schema v5 (`adab_batches`, `adab_jobs`, `adab_research_sources` columns/indexes + `v4→v5` migration), `FeatureManager` (`bulk_generation` & `batch_processing` Premium-enabled, Free-locked), `BulkRequest` deduplication & max-25 validation, K-07 `PreflightChecker` independent timestamp fallback & execution budget, `BatchTxExecutor` 7-state Parent-First closure contracts + 2-connection MySQL `COMMIT` ambiguity Cases 1–4 (`TransactionIndeterminateException`), K-05 non-destructive lost-lease preservation (`0` `wp_delete_post()`), Gate B late-draft adoption, Gate C duplicate quarantine, `article_ownership_conflict`, 3-phase stale recovery, extra late-draft reconciliation, K-06 `skipped_locked` `[60, 180]s` cron backoff & `DISABLE_WP_CRON` detection, H-06 cooperative `cancelling` → `cancelled`, E2E mock `ai_only` & `web_research` batches, fail-closed Tavily abort, Pause/Resume/Manual Retry, editor ownership enforcement, `BulkPage` render, & `bulk_*` GET/POST capability/nonce/method probes |
+| 15 Publishing & Scheduling | Stage 6 class autoloading, schema v6 (`adab_publication_events` + `v5→v6` migration & idempotency), `FeatureManager` (`publishing_workflow` & `scheduling_automation` Premium-enabled, Free-locked), `PublishingSettings` (`auto_publish_enabled=false` default + clamping), `QualityGate` 12 technical/policy checks (incl. `web_research` source check & XSS rejection), `ScheduleCalculator` WP timezone conversion + impossible/past rejection + occupied slot collision avoidance, Single Article `schedule`/`reschedule`/`cancel_schedule`/`publish_now`, WP-Cron `future→publish` hook (`PublishingHooks`), Optional Auto-Publish OFF vs ON, Bulk Scheduled Publishing partial failure leaving Stage 5 `adab_jobs.status` intact & 0 deletions, ownership denial, `PublishingPage` render, & `publish_*` capability/editor/nonce probes |
+
+## Production WP-Cron / System Cron Configuration
+
+WordPress native scheduled publishing (`post_status = 'future'` and `publish_future_post`) relies on WP-Cron running on schedule. On production sites that define `define( 'DISABLE_WP_CRON', true );` in `wp-config.php`, configure an external System Cron job (e.g. every 1–5 minutes) so scheduled articles and Stage 5 bulk batches advance reliably without admin page traffic:
+
+```bash
+*/2 * * * * curl -fsS https://your-site.example/wp-cron.php?doing_wp_cron >/dev/null 2>&1
+```
+
+Or via WP-CLI:
+
+```bash
+*/2 * * * * wp --path=/path/to/wordpress cron event run --due-now >/dev/null 2>&1
+```
 
 ## Reference environment results
 
@@ -45,16 +60,16 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
 - Activation created exactly 10 InnoDB tables; schema version option = 1;
   administrator holds all 4 capabilities.
 
-### Stage 2–5 verification
-- Suites `11-providers.php`, `12-generation.php`, `13-research.php`, and
-  `14-bulk.php`, schema migrations (`v1→v2→v3→v4→v5`), 2-connection MySQL
-  `COMMIT` ambiguity probes, and subprocess capability/nonce/method probes
-  require a CLI PHP 8.2+ runtime with WordPress and MySQL (`php tests/run.php`).
+### Stage 2–6 verification
+- Suites `11-providers.php`, `12-generation.php`, `13-research.php`,
+  `14-bulk.php`, and `15-publishing.php`, schema migrations (`v1→v2→v3→v4→v5→v6`),
+  2-connection MySQL `COMMIT` ambiguity probes, and subprocess capability/nonce/method
+  probes require a CLI PHP 8.2+ runtime with WordPress and MySQL (`php tests/run.php`).
 - In this container environment (no `php` binary, no live WordPress/MySQL
-  instance), Stage 5 PHP syntax (`php -l`) and CLI suite execution
+  instance), Stage 6 PHP syntax (`php -l`) and CLI suite execution
   (`php tests/run.php`) are **NOT RUN** and must be verified locally on
-  Laragon/WordPress before Stage 5 acceptance.
-- Adapter and generation tests in Suites 11–14 use an injected `HttpTransport`
+  Laragon/WordPress before Stage 6 acceptance.
+- Adapter and generation tests in Suites 11–15 use an injected `HttpTransport`
   mock sender. Live outbound generation across LLM presets (`gemini-3.8-flash`,
   `gemini-3.5-flash-lite`, `gpt-6.2-sol`, `gpt-6.2-astra`) and live Tavily
   `/usage` + `/search` require real BYOK credentials in a live WordPress
@@ -62,7 +77,7 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
 
 ## Not run / limitations (honest gaps)
 
-- **Stage 5 PHP syntax (`php -l`) & runtime suite (`php tests/run.php`)**:
+- **Stage 6 PHP syntax (`php -l`) & runtime suite (`php tests/run.php`)**:
   **NOT RUN** in the container environment (`php` binary and WordPress/MySQL
   absent); required on Laragon before acceptance.
 - **MariaDB 10.6**: no MariaDB instance in the reference environment.
@@ -74,7 +89,9 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
   API keys in test environment).
 - **Authenticated browser visual check & live WP-Cron/AJAX flow** of the
   Dashboard, Providers (LLM & Web Research), Generate Article (AI-Only vs Web
-  Research toggle), Edit Draft meta box, and Bulk Generate live monitor: no
+  Research toggle), Edit Draft meta box, Bulk Generate live monitor, and
+  Publishing & Scheduling screen (Single, Bulk Schedule Preview/Confirm,
+  Settings, Audit Log, and live `publish_future_post` WP-Cron firing): no
   browser session or live WP-Cron daemon is available to the automated
   environment. End-to-end visual, CSS, AJAX polling, and background cron
   confirmation in a real browser remain for manual review.

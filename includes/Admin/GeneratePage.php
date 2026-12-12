@@ -450,6 +450,11 @@ final class GeneratePage {
 							<a class="button button-primary" href="<?php echo esc_url( $preview_edit_link ); ?>">
 								<?php echo esc_html__( 'Edit Draft in WordPress', 'archondigital-autoblog' ); ?>
 							</a>
+							<?php if ( $features->is_available( 'publishing_workflow' ) && $features->is_available( 'scheduling_automation' ) ) : ?>
+								<a class="button button-secondary" href="<?php echo esc_url( add_query_arg( array( 'page' => Admin::PUBLISHING_SLUG, 'article_id' => $selected_id ), admin_url( 'admin.php' ) ) ); ?>">
+									<?php echo esc_html__( 'Schedule / Publish', 'archondigital-autoblog' ); ?>
+								</a>
+							<?php endif; ?>
 						</p>
 					<?php endif; ?>
 				</section>

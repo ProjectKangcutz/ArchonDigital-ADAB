@@ -38,11 +38,11 @@ final class FeatureManager {
 		// Recognized centrally; implemented in later stages.
 		'image_retrieval'        => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
 		'ai_image_generation'    => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
-		'publishing_workflow'    => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
+		'publishing_workflow'    => array( 'min' => self::EDITION_PREMIUM, 'stage' => 6, 'implemented' => true ),
 		'bulk_generation'        => array( 'min' => self::EDITION_PREMIUM, 'stage' => 5, 'implemented' => true ),
 		'batch_processing'       => array( 'min' => self::EDITION_PREMIUM, 'stage' => 5, 'implemented' => true ),
 		'advanced_queue'         => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
-		'scheduling_automation'  => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
+		'scheduling_automation'  => array( 'min' => self::EDITION_PREMIUM, 'stage' => 6, 'implemented' => true ),
 		'adsense_optimization'   => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
 	);
 

@@ -20,6 +20,8 @@ use ArchonDigital\AutoBlog\Generation\GenerationService;
 use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
+use ArchonDigital\AutoBlog\Publishing\PublishingService;
+use ArchonDigital\AutoBlog\Publishing\PublishingSettings;
 use ArchonDigital\AutoBlog\Research\ResearchConfigRepository;
 
 defined( 'ABSPATH' ) || exit;
@@ -835,6 +837,7 @@ final class BatchWorker {
 							'post_id'         => (int) ( $res['post_id'] ?? 0 ),
 							'article_id'      => (int) ( $res['article_id'] ?? 0 ),
 							'job_id'          => $job_id,
+							'user_id'         => $batch_user_id,
 							'keyword'         => $gen_request->keyword,
 							'mode'            => $gen_request->generation_mode,
 							'validated'       => array(),
@@ -904,6 +907,7 @@ final class BatchWorker {
 						'post_id'         => $post_id,
 						'article_id'      => $article_id,
 						'job_id'          => $job_id,
+						'user_id'         => $batch_user_id,
 						'keyword'         => $gen_request->keyword,
 						'mode'            => $gen_request->generation_mode,
 						'validated'       => $validated,
@@ -980,6 +984,7 @@ final class BatchWorker {
 								'post_id'         => (int) ( $res['post_id'] ?? 0 ),
 								'article_id'      => (int) ( $res['article_id'] ?? 0 ),
 								'job_id'          => $job_id,
+								'user_id'         => $batch_user_id,
 								'keyword'         => $gen_request->keyword,
 								'mode'            => $gen_request->generation_mode,
 								'validated'       => array(),
@@ -1037,6 +1042,7 @@ final class BatchWorker {
 								'post_id'         => $adopted_pid,
 								'article_id'      => $adopted_article_id,
 								'job_id'          => $job_id,
+								'user_id'         => $batch_user_id,
 								'keyword'         => $gen_request->keyword,
 								'mode'            => $gen_request->generation_mode,
 								'validated'       => array(),
@@ -1286,6 +1292,11 @@ final class BatchWorker {
 					(int) ( $effect['post_id'] ?? 0 ),
 					$effect['extra_draft_ids']
 				);
+			}
+			$effect_article_id = (int) ( $effect['article_id'] ?? 0 );
+			if ( $effect_article_id > 0 && PublishingSettings::is_auto_publish_enabled() ) {
+				( new PublishingService( $this->articles, null, null, $this->features, $this->db ) )
+					->try_auto_publish( $effect_article_id, (int) ( $effect['user_id'] ?? 0 ), $batch_id );
 			}
 		} elseif ( $type === 'quarantined' ) {
 			JobRepository::apply_quarantine_reason_meta_post_commit(

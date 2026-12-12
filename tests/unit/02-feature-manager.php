@@ -21,6 +21,8 @@ $runner->assert( $free->is_implemented( 'basic_dashboard' ), 'basic_dashboard im
 $runner->assert( $free->is_implemented( 'article_generation' ), 'article_generation implemented in stage 3' );
 $runner->assert( $free->is_implemented( 'bulk_generation' ), 'bulk_generation implemented in stage 5' );
 $runner->assert( $free->is_implemented( 'batch_processing' ), 'batch_processing implemented in stage 5' );
+$runner->assert( $free->is_implemented( 'publishing_workflow' ), 'publishing_workflow implemented in stage 6' );
+$runner->assert( $free->is_implemented( 'scheduling_automation' ), 'scheduling_automation implemented in stage 6' );
 $runner->assert( ! $free->is_premium(), 'free is not premium' );
 
 $premium = new FeatureManager( FeatureManager::EDITION_PREMIUM );
@@ -29,7 +31,7 @@ $runner->assert( $premium->is_premium(), 'premium flag set' );
 $runner->assert( $premium->entitled( 'article_generation' ), 'premium entitled to article_generation' );
 $runner->assert( $premium->entitled( 'scheduling_automation' ), 'premium entitled to scheduling_automation (recognition)' );
 $runner->assert( $premium->is_implemented( 'article_generation' ), 'article_generation implemented for premium' );
-$runner->assert( ! $premium->is_implemented( 'scheduling_automation' ), 'premium entitlement does NOT imply unbuilt features are implemented' );
+$runner->assert( ! $premium->is_implemented( 'image_retrieval' ), 'premium entitlement does NOT imply unbuilt features are implemented' );
 
 $runner->assert( ! $free->entitled( 'no_such_feature' ), 'unknown feature never entitled (free)' );
 $runner->assert( ! $premium->entitled( 'no_such_feature' ), 'unknown feature never entitled (premium)' );
@@ -50,8 +52,12 @@ $runner->assert( ! $free->is_available( 'bulk_generation' ), 'free is_available(
 $runner->assert( ! $free->is_available( 'batch_processing' ), 'free is_available(batch_processing) is false' );
 $runner->assert( $premium->is_available( 'bulk_generation' ), 'premium is_available(bulk_generation) is true (Stage 5)' );
 $runner->assert( $premium->is_available( 'batch_processing' ), 'premium is_available(batch_processing) is true (Stage 5)' );
-$runner->assert( ! $premium->is_available( 'image_retrieval' ), 'premium is_available(image_retrieval) remains false in Stage 5' );
-$runner->assert( ! $premium->is_available( 'publishing_workflow' ), 'premium is_available(publishing_workflow) remains false in Stage 5' );
+$runner->assert( ! $free->is_available( 'publishing_workflow' ), 'free is_available(publishing_workflow) is false' );
+$runner->assert( ! $free->is_available( 'scheduling_automation' ), 'free is_available(scheduling_automation) is false' );
+$runner->assert( $premium->is_available( 'publishing_workflow' ), 'premium is_available(publishing_workflow) is true (Stage 6)' );
+$runner->assert( $premium->is_available( 'scheduling_automation' ), 'premium is_available(scheduling_automation) is true (Stage 6)' );
+$runner->assert( ! $premium->is_available( 'image_retrieval' ), 'premium is_available(image_retrieval) remains false in Stage 6' );
+$runner->assert( ! $premium->is_available( 'adsense_optimization' ), 'premium is_available(adsense_optimization) remains false in Stage 6' );
 
 $registry = FeatureManager::registry();
 $runner->assert( isset( $registry['keyword_research'] ), 'registry contains keyword_research' );

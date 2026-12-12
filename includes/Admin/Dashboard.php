@@ -14,6 +14,7 @@ use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Features\FeatureManager;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
+use ArchonDigital\AutoBlog\Publishing\PublishingSettings;
 use ArchonDigital\AutoBlog\Research\ResearchConfigRepository;
 use ArchonDigital\AutoBlog\Research\ResearchProviderRegistry;
 use ArchonDigital\AutoBlog\Security\Capabilities;
@@ -59,6 +60,8 @@ final class Dashboard {
 		$res_ready       = is_array( $res_cfg ) && ! empty( $res_cfg['has_key'] );
 		$res_entitled    = $features->is_available( 'source_research' );
 		$bulk_entitled   = $features->is_available( 'bulk_generation' ) && $features->is_available( 'batch_processing' );
+		$pub_entitled    = $features->is_available( 'publishing_workflow' ) && $features->is_available( 'scheduling_automation' );
+		$auto_publish_on = PublishingSettings::is_auto_publish_enabled();
 
 		?>
 		<div class="wrap adab-wrap">
@@ -68,7 +71,7 @@ final class Dashboard {
 					<?php
 					printf(
 						/* translators: %s: plugin version */
-						esc_html__( 'AI, Web Research & Bulk Batch Draft Engine (Stage 5) · Version %s', 'archondigital-autoblog' ),
+						esc_html__( 'AI, Web Research, Bulk & Publishing Engine (Stage 6) · Version %s', 'archondigital-autoblog' ),
 						esc_html( ADAB_VERSION )
 					);
 					?>
@@ -77,8 +80,8 @@ final class Dashboard {
 
 			<div class="notice adab-notice">
 				<p>
-					<strong><?php echo esc_html__( 'Stage 5 active:', 'archondigital-autoblog' ); ?></strong>
-					<?php echo esc_html__( 'Single-article WordPress draft generation is available on the Generate Article screen (AI-only Free; Web Research Premium). Premium Bulk Generation & Batch Processing is active on the Bulk Generate screen; automated publishing and scheduling remain deferred to later stages.', 'archondigital-autoblog' ); ?>
+					<strong><?php echo esc_html__( 'Stage 6 active:', 'archondigital-autoblog' ); ?></strong>
+					<?php echo esc_html__( 'Single-article WordPress draft generation is available on the Generate Article screen (AI-only Free; Web Research Premium). Premium Bulk Generation and Quality Gate Publishing & Scheduling are active; Manual Draft remains the default.', 'archondigital-autoblog' ); ?>
 				</p>
 			</div>
 
@@ -233,6 +236,30 @@ final class Dashboard {
 					<p>
 						<a href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::BULK_SLUG ) ); ?>" class="button button-secondary">
 							<?php echo esc_html__( 'Open Bulk Generate', 'archondigital-autoblog' ); ?>
+						</a>
+					</p>
+				</section>
+
+				<section class="adab-card">
+					<h2><?php echo esc_html__( 'Publishing & Scheduling (Stage 6)', 'archondigital-autoblog' ); ?></h2>
+					<p>
+						<span class="adab-badge adab-badge--edition">
+							<?php echo $pub_entitled ? esc_html__( 'Premium Active', 'archondigital-autoblog' ) : esc_html__( 'Premium Feature', 'archondigital-autoblog' ); ?>
+						</span>
+						<span class="adab-badge <?php echo $auto_publish_on ? 'adab-badge--warn' : 'adab-badge--ok'; ?>">
+							<?php echo $auto_publish_on ? esc_html__( 'Auto-Publish: ON', 'archondigital-autoblog' ) : esc_html__( 'Default: Manual Draft', 'archondigital-autoblog' ); ?>
+						</span>
+					</p>
+					<p>
+						<?php
+						echo $pub_entitled
+							? esc_html__( 'Native WordPress scheduling, sequential bulk scheduling, and mandatory Quality Gate checks are active.', 'archondigital-autoblog' )
+							: esc_html__( 'Scheduled and automated publishing require Premium. Manual WordPress Draft remains default.', 'archondigital-autoblog' );
+						?>
+					</p>
+					<p>
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::PUBLISHING_SLUG ) ); ?>" class="button button-secondary">
+							<?php echo esc_html__( 'Open Publishing & Scheduling', 'archondigital-autoblog' ); ?>
 						</a>
 					</p>
 				</section>

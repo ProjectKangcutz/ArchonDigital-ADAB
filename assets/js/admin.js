@@ -17,7 +17,7 @@
 		});
 	}
 
-	var providerForms = document.querySelectorAll('.adab-providers-form, .adab-inline-form, .adab-generate-form, .adab-bulk-create-form');
+	var providerForms = document.querySelectorAll('.adab-providers-form, .adab-inline-form, .adab-generate-form, .adab-bulk-create-form, .adab-publishing-form, .adab-publish-now-form, .adab-bulk-schedule-form, .adab-pub-settings-form');
 	providerForms.forEach(function (form) {
 		form.addEventListener('submit', function (event) {
 			var submitter = event.submitter || form.querySelector('.adab-submit-btn');

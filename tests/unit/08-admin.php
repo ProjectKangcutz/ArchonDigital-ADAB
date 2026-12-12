@@ -65,15 +65,16 @@ if ( $admins ) {
 		Dashboard::render();
 		$html = ob_get_clean();
 		$runner->assert( strpos( $html, 'ArchonDigital AutoBlog' ) !== false, 'dashboard shows plugin name' );
-		$runner->assert( strpos( $html, '10 of 10 present' ) !== false, 'dashboard shows 10 of 10 tables' );
+		$runner->assert( strpos( $html, '11 of 11 present' ) !== false, 'dashboard shows 11 of 11 tables' );
 		$runner->assert( strpos( $html, 'Not configured' ) !== false, 'dashboard states providers not configured (Stage 2)' );
 		$runner->assert( strpos( $html, 'Web Research (Stage 4)' ) !== false, 'dashboard renders Web Research (Stage 4) card' );
 		$runner->assert( strpos( $html, 'Bulk Generation (Stage 5)' ) !== false, 'dashboard renders Bulk Generation (Stage 5) card' );
+		$runner->assert( strpos( $html, 'Publishing &amp; Scheduling (Stage 6)' ) !== false, 'dashboard renders Publishing & Scheduling (Stage 6) card' );
 		$runner->assert(
 			strpos( $html, 'Single-article WordPress draft generation is available' ) !== false
-				&& strpos( $html, 'Premium Bulk Generation &amp; Batch Processing is active' ) !== false
-				&& strpos( $html, 'automated publishing and scheduling remain deferred' ) !== false,
-			'dashboard reflects Stage 5 bulk generation and deferred future features'
+				&& strpos( $html, 'Quality Gate Publishing &amp; Scheduling are active' ) !== false
+				&& strpos( $html, 'Manual Draft remains the default' ) !== false,
+			'dashboard reflects Stage 6 Publishing & Scheduling and Manual Draft default'
 		);
 		$runner->assert( strpos( $html, Admin::NONCE_ACTION ) !== false || strpos( $html, '_wpnonce' ) !== false, 'diagnostics form carries a nonce field' );
 

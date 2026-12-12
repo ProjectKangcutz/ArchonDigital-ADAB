@@ -364,6 +364,19 @@
 	margin: 12px 0 0;
 }
 
+.adab-qg-list {
+	margin: 6px 0 0 18px;
+	list-style: disc;
+}
+
+.adab-checkbox-label {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 6px 0;
+	font-weight: 500;
+}
+
 @media (max-width: 600px) {
 	.adab-hero,
 	.adab-notice,
