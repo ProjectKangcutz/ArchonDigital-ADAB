@@ -243,7 +243,7 @@ try {
 			wp_set_post_tags( $post_id, $tags, false );
 		}
 		if ( $primary_kw !== '' ) {
-			update_post_meta( $post_id, ArticleRepository::META_PRIMARY_KEYWORD, $primary_kw );
+			update_post_meta( $post_id, ArticleRepository::META_KEYWORD, $primary_kw );
 		}
 		update_post_meta( $post_id, ArticleRepository::META_RESEARCH_MODE, $mode );
 		update_post_meta( $post_id, ArticleRepository::META_GENERATION_TOKEN, $tok );
