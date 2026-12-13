@@ -346,33 +346,7 @@ $mock_state   = array(
 );
 
 try {
-	$prov_reg  = new ProviderRegistry();
-	$prov_cfg  = new ProviderConfigRepository( $prov_reg );
-	$res_reg   = new ResearchProviderRegistry();
-	$res_cfg   = new ResearchConfigRepository( $res_reg );
-
-	$prov_cfg->save_all(
-		'gemini',
-		array(
-			'gemini' => array(
-				'model'           => 'gemini-3.8-flash',
-				'timeout_seconds' => 30,
-				'api_key'         => $fake_gem_key,
-			),
-		)
-	);
-	$res_cfg->save(
-		'tavily',
-		array(
-			'timeout_seconds'      => 20,
-			'default_search_depth' => 'basic',
-			'default_max_results'  => 3,
-			'api_key'              => $fake_tav_key,
-			'is_active'            => true,
-		)
-	);
-
-	// Build mock HttpTransport registry for GenerationService.
+	// Build mock HttpTransport registry for GenerationService & BatchService.
 	$mock_llm_transport = new HttpTransport(
 		static function () use ( &$mock_state ) {
 			$mock_state['llm_calls']++;
@@ -450,6 +424,29 @@ try {
 
 	$mock_prov_reg = new ProviderRegistry( $mock_llm_transport );
 	$mock_res_reg  = new ResearchProviderRegistry( $mock_res_transport );
+	$prov_cfg      = new ProviderConfigRepository( $mock_prov_reg );
+	$res_cfg       = new ResearchConfigRepository( $mock_res_reg );
+
+	$prov_cfg->save_all(
+		'gemini',
+		array(
+			'gemini' => array(
+				'model'           => 'gemini-3.8-flash',
+				'timeout_seconds' => 30,
+				'api_key'         => $fake_gem_key,
+			),
+		)
+	);
+	$res_cfg->save(
+		'tavily',
+		array(
+			'timeout_seconds'      => 20,
+			'default_search_depth' => 'basic',
+			'default_max_results'  => 3,
+			'api_key'              => $fake_tav_key,
+			'is_active'            => true,
+		)
+	);
 
 	$prem_features = new FeatureManager(
 		EntitlementResolver::for_testing(
@@ -469,16 +466,16 @@ try {
 	$job_repo      = new JobRepository();
 	$gen_service   = new GenerationService(
 		$mock_prov_reg,
-		new ProviderConfigRepository( $mock_prov_reg ),
+		$prov_cfg,
 		$articles_repo,
 		$prem_features,
 		null,
 		$mock_res_reg,
-		new ResearchConfigRepository( $mock_res_reg )
+		$res_cfg
 	);
 
-	$prem_service = new BatchService( $batch_repo, $job_repo, $articles_repo, $prem_features, $mock_prov_reg, null, $mock_res_reg );
-	$free_service = new BatchService( $batch_repo, $job_repo, $articles_repo, $free_features, $mock_prov_reg, null, $mock_res_reg );
+	$prem_service = new BatchService( $batch_repo, $job_repo, $articles_repo, $prem_features, $mock_prov_reg, $prov_cfg, $mock_res_reg, $res_cfg );
+	$free_service = new BatchService( $batch_repo, $job_repo, $articles_repo, $free_features, $mock_prov_reg, $prov_cfg, $mock_res_reg, $res_cfg );
 
 	// --- 5. Free vs Premium Batch Creation & Validation ---------------------
 	$tok_free = BatchService::issue_batch_token( $admin_id );
@@ -508,6 +505,144 @@ try {
 		}
 		return $res;
 	};
+
+	// --- 5b. Preflight API Key Regression Tests (sodium_memzero safety) ------
+	$pf_ok_ai = $make_batch( array( 'preflight valid llm key' ), GenerationRequest::MODE_AI_ONLY, 'Preflight Valid AI' );
+	$runner->assert(
+		! empty( $pf_ok_ai['ok'] ) && ( $pf_ok_ai['error_code'] ?? '' ) !== 'missing_key',
+		'Preflight accepts valid mock LLM API key without false missing_key after sodium_memzero'
+	);
+	if ( ! empty( $pf_ok_ai['batch_id'] ) ) {
+		BatchCronDispatcher::clear_batch_cron_events( (int) $pf_ok_ai['batch_id'] );
+	}
+
+	$pf_ok_wr = $make_batch( array( 'preflight valid tavily key' ), GenerationRequest::MODE_WEB_RESEARCH, 'Preflight Valid Research' );
+	$runner->assert(
+		! empty( $pf_ok_wr['ok'] ) && ( $pf_ok_wr['error_code'] ?? '' ) !== 'research_missing_key',
+		'Preflight accepts valid mock Tavily API key without false research_missing_key after sodium_memzero'
+	);
+	if ( ! empty( $pf_ok_wr['batch_id'] ) ) {
+		BatchCronDispatcher::clear_batch_cron_events( (int) $pf_ok_wr['batch_id'] );
+	}
+
+	$make_preflight_req = static function ( string $mode, string $kw ) use ( $admin_id, &$created_trans ): BulkRequest {
+		$tok             = BatchService::issue_batch_token( $admin_id );
+		$created_trans[] = BatchService::token_transient_key( $admin_id, $tok );
+		return BulkRequest::from_array(
+			array(
+				'keywords'        => $kw,
+				'generation_mode' => $mode,
+				'batch_token'     => $tok,
+			)
+		);
+	};
+
+	$restore_mock_providers = static function () use ( $prov_cfg, $res_cfg, $fake_gem_key, $fake_tav_key ): void {
+		$prov_cfg->save_all(
+			'gemini',
+			array(
+				'gemini' => array(
+					'model'           => 'gemini-3.8-flash',
+					'timeout_seconds' => 30,
+					'api_key'         => $fake_gem_key,
+				),
+			)
+		);
+		$res_cfg->save(
+			'tavily',
+			array(
+				'timeout_seconds'      => 20,
+				'default_search_depth' => 'basic',
+				'default_max_results'  => 3,
+				'api_key'              => $fake_tav_key,
+				'is_active'            => true,
+			)
+		);
+	};
+
+	try {
+		// SecretUnavailableException & SecretDecryptionException (LLM) remain fail-closed.
+		$unavail_svc = new BatchService( $batch_repo, $job_repo, $articles_repo, $prem_features, $mock_prov_reg, $prov_cfg, $mock_res_reg, $res_cfg, new SecretManager( '' ) );
+		$unavail_res = $unavail_svc->create_batch( $make_preflight_req( GenerationRequest::MODE_AI_ONLY, 'pf secret unavailable' ), $admin_id );
+		$runner->assert(
+			empty( $unavail_res['ok'] ) && ( $unavail_res['error_code'] ?? '' ) === 'secret_unavailable',
+			'Preflight fails closed with secret_unavailable when SecretManager master key is unavailable'
+		);
+
+		$wrong_key_mgr = new SecretManager( base64_encode( random_bytes( 32 ) ) );
+		$dec_fail_svc  = new BatchService( $batch_repo, $job_repo, $articles_repo, $prem_features, $mock_prov_reg, $prov_cfg, $mock_res_reg, $res_cfg, $wrong_key_mgr );
+		$dec_fail_res  = $dec_fail_svc->create_batch( $make_preflight_req( GenerationRequest::MODE_AI_ONLY, 'pf decrypt fail' ), $admin_id );
+		$runner->assert(
+			empty( $dec_fail_res['ok'] ) && ( $dec_fail_res['error_code'] ?? '' ) === 'secret_decryption_failed',
+			'Preflight fails closed with secret_decryption_failed on SecretDecryptionException'
+		);
+
+		// Empty / NULL LLM key rejected with missing_key.
+		$wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$cfg_table} SET encrypted_key = NULL WHERE provider = %s AND name = %s",
+				'gemini',
+				ProviderConfigRepository::DEFAULT_NAME
+			)
+		); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$empty_llm_res = $prem_service->create_batch( $make_preflight_req( GenerationRequest::MODE_AI_ONLY, 'pf empty llm key' ), $admin_id );
+		$runner->assert(
+			empty( $empty_llm_res['ok'] ) && ( $empty_llm_res['error_code'] ?? '' ) === 'missing_key',
+			'Preflight rejects empty LLM API key with missing_key'
+		);
+
+		// Whitespace-only encrypted LLM key rejected with missing_key.
+		$ws_payload = SecretManager::from_config()->encrypt( '   ' );
+		$wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$cfg_table} SET encrypted_key = %s, key_alg = %s, key_nonce = %s, key_tag = %s WHERE provider = %s AND name = %s",
+				$ws_payload['ciphertext'],
+				$ws_payload['alg'],
+				$ws_payload['nonce'],
+				$ws_payload['tag'],
+				'gemini',
+				ProviderConfigRepository::DEFAULT_NAME
+			)
+		); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$ws_llm_res = $prem_service->create_batch( $make_preflight_req( GenerationRequest::MODE_AI_ONLY, 'pf whitespace llm key' ), $admin_id );
+		$runner->assert(
+			empty( $ws_llm_res['ok'] ) && ( $ws_llm_res['error_code'] ?? '' ) === 'missing_key',
+			'Preflight rejects whitespace-only decrypted LLM API key with missing_key'
+		);
+
+		$restore_mock_providers();
+
+		// Empty / NULL Tavily Research key rejected with research_missing_key.
+		$wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$cfg_table} SET encrypted_key = NULL WHERE provider = %s AND name = %s",
+				'tavily',
+				ResearchConfigRepository::SCOPE_NAME
+			)
+		); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$empty_res_res = $prem_service->create_batch( $make_preflight_req( GenerationRequest::MODE_WEB_RESEARCH, 'pf empty tavily key' ), $admin_id );
+		$runner->assert(
+			empty( $empty_res_res['ok'] ) && ( $empty_res_res['error_code'] ?? '' ) === 'research_missing_key',
+			'Preflight rejects empty Tavily API key on Web Research mode with research_missing_key'
+		);
+
+		// Tavily SecretDecryptionException fails closed cleanly.
+		$wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$cfg_table} SET encrypted_key = %s WHERE provider = %s AND name = %s",
+				base64_encode( 'tampered-ciphertext' ),
+				'tavily',
+				ResearchConfigRepository::SCOPE_NAME
+			)
+		); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$bad_res_dec = $prem_service->create_batch( $make_preflight_req( GenerationRequest::MODE_WEB_RESEARCH, 'pf decrypt tavily fail' ), $admin_id );
+		$runner->assert(
+			empty( $bad_res_dec['ok'] ) && ( $bad_res_dec['error_code'] ?? '' ) === 'secret_decryption_failed',
+			'Preflight fails closed with secret_decryption_failed when Tavily API key cannot be decrypted'
+		);
+	} finally {
+		$restore_mock_providers();
+	}
 
 	// --- 6. Transaction Closure Contracts (Scenarios 1–8) -------------------
 	$tx_seed = $make_batch( array( 'tx contract keyword' ), GenerationRequest::MODE_AI_ONLY, 'TX Closure Contract Batch' );

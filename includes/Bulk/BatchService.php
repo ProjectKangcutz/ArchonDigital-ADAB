@@ -724,9 +724,11 @@ final class BatchService {
 			);
 		}
 
-		$plain_key = null;
+		$plain_key     = null;
+		$has_valid_key = false;
 		try {
-			$plain_key = $this->provider_cfg->decrypt_key( $active_id, $this->secrets );
+			$plain_key     = $this->provider_cfg->decrypt_key( $active_id, $this->secrets );
+			$has_valid_key = is_string( $plain_key ) && trim( $plain_key ) !== '';
 		} catch ( SecretUnavailableException $e ) {
 			return array(
 				'ok'         => false,
@@ -745,7 +747,7 @@ final class BatchService {
 			}
 		}
 
-		if ( ! is_string( $plain_key ) || trim( $plain_key ) === '' ) {
+		if ( ! $has_valid_key ) {
 			return array(
 				'ok'         => false,
 				'error_code' => 'missing_key',
@@ -771,9 +773,11 @@ final class BatchService {
 				);
 			}
 
-			$res_key = null;
+			$res_key           = null;
+			$has_valid_res_key = false;
 			try {
-				$res_key = $this->research_cfg->decrypt_key( $res_id, $this->secrets );
+				$res_key           = $this->research_cfg->decrypt_key( $res_id, $this->secrets );
+				$has_valid_res_key = is_string( $res_key ) && trim( $res_key ) !== '';
 			} catch ( SecretUnavailableException $e ) {
 				return array(
 					'ok'         => false,
@@ -792,7 +796,7 @@ final class BatchService {
 				}
 			}
 
-			if ( ! is_string( $res_key ) || trim( $res_key ) === '' ) {
+			if ( ! $has_valid_res_key ) {
 				return array(
 					'ok'         => false,
 					'error_code' => 'research_missing_key',
