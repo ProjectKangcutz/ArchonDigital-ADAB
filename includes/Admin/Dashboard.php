@@ -119,6 +119,11 @@ final class Dashboard {
 							</span>
 						</dd>
 					</dl>
+					<p>
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::LICENSE_SLUG ) ); ?>" class="button button-secondary">
+							<?php echo esc_html__( 'Manage License', 'archondigital-autoblog' ); ?>
+						</a>
+					</p>
 				</section>
 
 				<section class="adab-card">

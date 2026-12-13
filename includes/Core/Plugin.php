@@ -10,6 +10,7 @@ namespace ArchonDigital\AutoBlog\Core;
 
 use ArchonDigital\AutoBlog\Admin\Admin;
 use ArchonDigital\AutoBlog\Bulk\BatchCronDispatcher;
+use ArchonDigital\AutoBlog\License\UpdateGuard;
 use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Publishing\PublishingHooks;
 
@@ -28,6 +29,7 @@ final class Plugin {
 		add_action( 'init', array( self::class, 'load_textdomain' ) );
 		BatchCronDispatcher::register();
 		PublishingHooks::register();
+		UpdateGuard::register();
 
 		if ( is_admin() ) {
 			Admin::register();

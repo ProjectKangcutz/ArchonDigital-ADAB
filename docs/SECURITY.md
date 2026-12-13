@@ -177,3 +177,29 @@ are removed:
 - **Unimplemented features remain locked**: `image_retrieval`,
   `ai_image_generation`, `advanced_queue`, and `adsense_optimization` stay
   `implemented: false` regardless of trial or paid license status.
+
+## Dual-Channel Licensing & Channel Isolation (Stage 8B)
+
+- **Admin surface & endpoints**: The `License` screen
+  (`archondigital-autoblog-license`) and its POST endpoints
+  (`adab_activate_license`, `adab_deactivate_license`, `adab_refresh_license`)
+  strictly require `manage_adab_settings` plus `check_admin_referer()`, render
+  license inputs as empty `type="password"` (`value=""`), apply
+  `sodium_memzero()` to transient plaintext key variables, and never place raw
+  keys in redirect query parameters, HTML, JS, or `adab_logs`.
+- **Freemius (Global — USD)**: Integrates with the official Freemius
+  WordPress SDK only when bundled and configured with real product credentials
+  (`ADAB_FREEMIUS_PRODUCT_ID`, `ADAB_FREEMIUS_PUBLIC_KEY`) and explicit
+  Freemius plan ID allowlist mapping (`ADAB_FREEMIUS_PLAN_MAP` /
+  `adab_freemius_plan_map`). Fails closed (`provider_unavailable`) otherwise.
+- **WooCommerce + License Manager (Indonesia — IDR)**: `lmfwc/v2` store REST
+  endpoints require WooCommerce `consumer_key` and `consumer_secret`. Distributed
+  plugin code never embeds or persists WooCommerce REST secrets; runtime calls
+  fail closed (`provider_unavailable`) unless backed by an approved server-side
+  Broker bridge outside the plugin.
+- **Indonesia 30-day Trial**: Local or client-clock trial issuance is blocked
+  (`trial_not_eligible`). Active trials still require `server_issued === true`
+  and verified UTC bounds matching exactly `2592000` seconds.
+- **Update Guard**: `UpdateGuard` strips `wordpress.org` update transient
+  entries (`downloads.wordpress.org` / `api.wordpress.org`) whenever the active
+  provider is `woocommerce` or `ADAB_DISTRIBUTION_CHANNEL === 'indonesia_pro'`.

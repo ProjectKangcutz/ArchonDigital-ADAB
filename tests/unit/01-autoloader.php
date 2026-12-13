@@ -31,8 +31,12 @@ $classes = array(
 	'ArchonDigital\\AutoBlog\\License\\LicenseRepository',
 	'ArchonDigital\\AutoBlog\\License\\EntitlementResolver',
 	'ArchonDigital\\AutoBlog\\License\\LicenseManager',
+	'ArchonDigital\\AutoBlog\\License\\UpdateGuard',
+	'ArchonDigital\\AutoBlog\\License\\Providers\\FreemiusLicenseProvider',
+	'ArchonDigital\\AutoBlog\\License\\Providers\\WooCommerceLicenseProvider',
 	'ArchonDigital\\AutoBlog\\Admin\\Admin',
 	'ArchonDigital\\AutoBlog\\Admin\\Dashboard',
+	'ArchonDigital\\AutoBlog\\Admin\\LicensePage',
 	'ArchonDigital\\AutoBlog\\Logging\\Logger',
 );
 

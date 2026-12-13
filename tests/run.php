@@ -89,9 +89,12 @@ function run_probe( string $probe ): void {
 		'publish-single-cap-denied'   => array( Admin::class, 'handle_publish_single' ),
 		'publish-bulk-cap-denied'     => array( Admin::class, 'handle_publish_bulk' ),
 		'publish-settings-cap-denied' => array( Admin::class, 'handle_save_publishing_settings' ),
-		'seo-analyze-cap-denied'      => array( Admin::class, 'handle_seo_analyze' ),
-		'seo-apply-meta-cap-denied'   => array( Admin::class, 'handle_seo_apply_metadata' ),
-		'seo-settings-cap-denied'     => array( Admin::class, 'handle_save_seo_settings' ),
+		'seo-analyze-cap-denied'        => array( Admin::class, 'handle_seo_analyze' ),
+		'seo-apply-meta-cap-denied'     => array( Admin::class, 'handle_seo_apply_metadata' ),
+		'seo-settings-cap-denied'       => array( Admin::class, 'handle_save_seo_settings' ),
+		'license-activate-cap-denied'   => array( Admin::class, 'handle_activate_license' ),
+		'license-deactivate-cap-denied' => array( Admin::class, 'handle_deactivate_license' ),
+		'license-refresh-cap-denied'    => array( Admin::class, 'handle_refresh_license' ),
 	);
 
 	if ( isset( $cap_denied_probes[ $probe ] ) ) {
@@ -131,7 +134,11 @@ function run_probe( string $probe ): void {
 		return;
 	}
 
-	if ( $probe === 'publish-settings-editor-denied' || $probe === 'seo-settings-editor-denied' ) {
+	if (
+		$probe === 'publish-settings-editor-denied'
+		|| $probe === 'seo-settings-editor-denied'
+		|| $probe === 'license-activate-editor-denied'
+	) {
 		$editors = get_users( array( 'role' => 'editor', 'number' => 1 ) );
 		if ( ! $editors ) {
 			echo "NO_EDITOR\n";
@@ -152,6 +159,8 @@ function run_probe( string $probe ): void {
 		);
 		if ( $probe === 'seo-settings-editor-denied' ) {
 			Admin::handle_save_seo_settings();
+		} elseif ( $probe === 'license-activate-editor-denied' ) {
+			Admin::handle_activate_license();
 		} else {
 			Admin::handle_save_publishing_settings();
 		}
@@ -223,9 +232,12 @@ function run_probe( string $probe ): void {
 		'publish-single-nonce-invalid'  => array( 'adab_publish_single', array( Admin::class, 'handle_publish_single' ) ),
 		'publish-bulk-nonce-invalid'    => array( 'adab_publish_bulk', array( Admin::class, 'handle_publish_bulk' ) ),
 		'publish-settings-nonce-invalid'=> array( 'adab_save_publishing_settings', array( Admin::class, 'handle_save_publishing_settings' ) ),
-		'seo-analyze-nonce-invalid'     => array( 'adab_seo_analyze', array( Admin::class, 'handle_seo_analyze' ) ),
-		'seo-apply-meta-nonce-invalid'  => array( 'adab_seo_apply_meta', array( Admin::class, 'handle_seo_apply_metadata' ) ),
-		'seo-settings-nonce-invalid'    => array( 'adab_save_seo_settings', array( Admin::class, 'handle_save_seo_settings' ) ),
+		'seo-analyze-nonce-invalid'        => array( 'adab_seo_analyze', array( Admin::class, 'handle_seo_analyze' ) ),
+		'seo-apply-meta-nonce-invalid'     => array( 'adab_seo_apply_meta', array( Admin::class, 'handle_seo_apply_metadata' ) ),
+		'seo-settings-nonce-invalid'       => array( 'adab_save_seo_settings', array( Admin::class, 'handle_save_seo_settings' ) ),
+		'license-activate-nonce-invalid'   => array( 'adab_activate_license', array( Admin::class, 'handle_activate_license' ) ),
+		'license-deactivate-nonce-invalid' => array( 'adab_deactivate_license', array( Admin::class, 'handle_deactivate_license' ) ),
+		'license-refresh-nonce-invalid'    => array( 'adab_refresh_license', array( Admin::class, 'handle_refresh_license' ) ),
 	);
 
 	if ( isset( $nonce_invalid_probes[ $probe ] ) ) {

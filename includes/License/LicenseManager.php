@@ -18,6 +18,8 @@
 namespace ArchonDigital\AutoBlog\License;
 
 use ArchonDigital\AutoBlog\License\Contracts\LicenseProviderInterface;
+use ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider;
+use ArchonDigital\AutoBlog\License\Providers\WooCommerceLicenseProvider;
 use ArchonDigital\AutoBlog\Logging\Logger;
 
 defined( 'ABSPATH' ) || exit;
@@ -65,6 +67,20 @@ final class LicenseManager {
 		}
 	}
 
+	/**
+	 * Build production LicenseManager with Dual-Channel provider adapters registered.
+	 */
+	public static function create_default( ?LicenseRepository $repository = null ): self {
+		$repo = $repository ?? new LicenseRepository();
+		return new self(
+			$repo,
+			array(
+				new FreemiusLicenseProvider(),
+				new WooCommerceLicenseProvider(),
+			)
+		);
+	}
+
 	public function register_provider( LicenseProviderInterface $provider ): void {
 		$id = strtolower( trim( $provider->id() ) );
 		if ( $id !== '' && $id !== LicenseStatus::PROVIDER_NONE ) {
@@ -73,7 +89,7 @@ final class LicenseManager {
 	}
 
 	public function get_provider( string $provider_id ): ?LicenseProviderInterface {
-		$id = strtolower( trim( $provider_id ) );
+		$id = LicenseStatus::migrate_legacy_provider( $provider_id );
 		return $this->providers[ $id ] ?? null;
 	}
 
@@ -139,6 +155,170 @@ final class LicenseManager {
 		}
 
 		return $this->process_provider_outcome( $provider, 'activate', $response, $raw_key );
+	}
+
+	/**
+	 * Atomically switch active license provider following Stage 8B safety order:
+	 * 1. Verify target provider activation response + EntitlementResolver validation.
+	 * 2. Deactivate previously active provider (if different & currently entitling).
+	 * 3. Persist normalized new provider state (single active source).
+	 * 4. Resolve entitlements via EntitlementResolver (refreshed by FeatureManager).
+	 *
+	 * Failures never grant unverified Premium or leave two providers active.
+	 *
+	 * @param array<string,mixed> $payload
+	 * @return array<string,mixed>
+	 */
+	public function switch_provider( string $target_provider_id, array $payload = array() ): array {
+		$target_id = LicenseStatus::migrate_legacy_provider( $target_provider_id );
+		$target    = $this->get_provider( $target_id );
+		if ( $target === null ) {
+			return $this->provider_unavailable_result( $target_id );
+		}
+
+		$prev_state    = $this->repository->get();
+		$prev_provider = LicenseStatus::migrate_legacy_provider( (string) ( $prev_state['provider'] ?? LicenseStatus::PROVIDER_NONE ) );
+		$prev_status   = LicenseStatus::normalize_status( (string) ( $prev_state['status'] ?? LicenseStatus::FREE ) );
+		$raw_key       = isset( $payload['license_key'] ) && is_string( $payload['license_key'] )
+			? $payload['license_key']
+			: '';
+
+		// Same provider or no active different provider -> standard activation path.
+		if ( $prev_provider === LicenseStatus::PROVIDER_NONE || $prev_provider === $target_id || ! LicenseStatus::is_entitling_status( $prev_status ) ) {
+			return $this->activate( $target_id, $payload );
+		}
+
+		// Step 1: Verify target provider BEFORE touching previous active state.
+		try {
+			$response = $target->activate( $payload );
+		} catch ( \Throwable $e ) {
+			Logger::warning(
+				'license',
+				'Target provider verification threw during provider switch.',
+				array(
+					'provider'   => $target->id(),
+					'error_code' => $e->getCode(),
+				)
+			);
+			return $this->network_or_unavailable_failure(
+				$target->id(),
+				LicenseStatus::ERROR_PROVIDER_UNAVAILABLE,
+				__( 'Target license provider is currently unavailable; existing license state preserved.', 'archondigital-autoblog' )
+			);
+		}
+
+		if ( ! is_array( $response ) || ! array_key_exists( 'ok', $response ) || ! is_bool( $response['ok'] ) || ! array_key_exists( 'status', $response ) || ! is_string( $response['status'] ) ) {
+			return $this->switch_failure_preserve_prev(
+				$target->id(),
+				LicenseStatus::ERROR_INVALID_RESPONSE,
+				__( 'Target provider returned an invalid or unverified license response.', 'archondigital-autoblog' )
+			);
+		}
+
+		if ( ! $response['ok'] ) {
+			$err_code = LicenseStatus::normalize_error_code( isset( $response['error_code'] ) && is_string( $response['error_code'] ) ? $response['error_code'] : LicenseStatus::ERROR_INVALID_LICENSE );
+			if ( $err_code === LicenseStatus::ERROR_NONE ) {
+				$err_code = LicenseStatus::ERROR_INVALID_RESPONSE;
+			}
+			$msg = isset( $response['message'] ) && is_string( $response['message'] ) && $response['message'] !== ''
+				? $response['message']
+				: __( 'Target license verification failed.', 'archondigital-autoblog' );
+			return $this->switch_failure_preserve_prev( $target->id(), $err_code, $msg );
+		}
+
+		$now_ts  = (int) call_user_func( $this->clock );
+		$now_str = gmdate( 'Y-m-d H:i:s', $now_ts );
+		$status  = LicenseStatus::normalize_status( $response['status'] );
+
+		if ( ! LicenseStatus::is_entitling_status( $status ) ) {
+			return $this->switch_failure_preserve_prev(
+				$target->id(),
+				LicenseStatus::ERROR_UNVERIFIED_ENTITLEMENT,
+				__( 'Target provider did not verify an active license.', 'archondigital-autoblog' )
+			);
+		}
+
+		$candidate_state = $this->build_candidate_state( $target, $response, $raw_key, $now_str );
+		$evaluated       = $this->resolver->evaluate_state( $candidate_state, $now_ts );
+		if ( ! $evaluated['is_premium'] ) {
+			Logger::warning(
+				'license',
+				'Target provider claimed active status during switch but failed strict entitlement validation.',
+				array(
+					'provider' => $target->id(),
+					'reason'   => $evaluated['reason'],
+				)
+			);
+			return $this->switch_failure_preserve_prev(
+				$target->id(),
+				LicenseStatus::ERROR_INVALID_RESPONSE,
+				__( 'Target license failed strict entitlement validation.', 'archondigital-autoblog' )
+			);
+		}
+
+		// Step 2: Deactivate previous provider using its official contract.
+		$prev_obj = $this->get_provider( $prev_provider );
+		if ( $prev_obj !== null ) {
+			try {
+				$prev_deact = $prev_obj->deactivate();
+			} catch ( \Throwable $e ) {
+				Logger::warning(
+					'license',
+					'Previous provider deactivation threw during provider switch.',
+					array(
+						'previous_provider' => $prev_provider,
+						'target_provider'   => $target->id(),
+						'error_code'        => $e->getCode(),
+					)
+				);
+				return $this->switch_failure_preserve_prev(
+					$prev_provider,
+					LicenseStatus::ERROR_PROVIDER_UNAVAILABLE,
+					__( 'Could not deactivate the previous license provider. Provider switch aborted to prevent dual active licenses.', 'archondigital-autoblog' )
+				);
+			}
+
+			if ( ! is_array( $prev_deact ) || empty( $prev_deact['ok'] ) ) {
+				$deact_err = is_array( $prev_deact ) && isset( $prev_deact['error_code'] ) && is_string( $prev_deact['error_code'] )
+					? LicenseStatus::normalize_error_code( $prev_deact['error_code'] )
+					: LicenseStatus::ERROR_PROVIDER_UNAVAILABLE;
+				if ( $deact_err === LicenseStatus::ERROR_NONE ) {
+					$deact_err = LicenseStatus::ERROR_PROVIDER_UNAVAILABLE;
+				}
+				return $this->switch_failure_preserve_prev(
+					$prev_provider,
+					$deact_err,
+					__( 'Failed to deactivate the previous license provider cleanly. Provider switch aborted.', 'archondigital-autoblog' )
+				);
+			}
+		}
+
+		// Step 3 & 4: Persist normalized new provider state (overwriting previous) & resolve entitlements.
+		$saved       = $this->repository->save( $candidate_state );
+		$entitlement = $this->resolver->resolve();
+
+		Logger::info(
+			'license',
+			'License provider switched cleanly.',
+			array(
+				'previous_provider' => $prev_provider,
+				'provider'          => $saved['provider'],
+				'status'            => $saved['status'],
+				'plan'              => $saved['plan'],
+				'edition'           => $entitlement['edition'],
+			)
+		);
+
+		return array(
+			'ok'          => true,
+			'status'      => $saved['status'],
+			'error_code'  => LicenseStatus::ERROR_NONE,
+			'message'     => isset( $response['message'] ) && is_string( $response['message'] ) && $response['message'] !== ''
+				? $response['message']
+				: __( 'License provider switched and verified.', 'archondigital-autoblog' ),
+			'state'       => $saved,
+			'entitlement' => $entitlement,
+		);
 	}
 
 	/**
@@ -393,21 +573,7 @@ final class LicenseManager {
 			return $this->invalid_response_failure( $provider->id() );
 		}
 
-		$candidate_state = array(
-			'provider'         => $provider->id(),
-			'status'           => $status,
-			'license_type'     => $license_type,
-			'plan'             => isset( $response['plan'] ) && is_string( $response['plan'] ) ? $response['plan'] : 'free',
-			'product_id'       => isset( $response['product_id'] ) && is_string( $response['product_id'] ) ? $response['product_id'] : '',
-			'entitlements'     => array_key_exists( 'entitlements', $response ) ? $response['entitlements'] : null,
-			'server_issued'    => isset( $response['server_issued'] ) && $response['server_issued'] === true,
-			'trial_started_at' => $response['trial_started_at'] ?? ( $response['issued_at'] ?? null ),
-			'expires_at'       => $response['expires_at'] ?? null,
-			'verified_at'      => $response['verified_at'] ?? $now_str,
-			'last_check_at'    => $now_str,
-			'last_error_code'  => LicenseStatus::ERROR_NONE,
-			'key_hint'         => isset( $response['key_hint'] ) && is_string( $response['key_hint'] ) ? $response['key_hint'] : ( $raw_key !== '' ? LicenseRepository::mask_key_hint( $raw_key ) : '' ),
-		);
+		$candidate_state = $this->build_candidate_state( $provider, $response, $raw_key, $now_str );
 
 		// Validate candidate against EntitlementResolver BEFORE persisting if status claims Premium!
 		if ( LicenseStatus::is_entitling_status( $status ) ) {
@@ -465,6 +631,51 @@ final class LicenseManager {
 	 * @return array<string,mixed>
 	 */
 	private function network_or_unavailable_failure( string $provider_id, string $error_code, string $message ): array {
+		$current = $this->repository->get();
+		return array(
+			'ok'          => false,
+			'status'      => $current['status'],
+			'error_code'  => $error_code,
+			'message'     => $message,
+			'state'       => $current,
+			'entitlement' => $this->resolver->resolve(),
+		);
+	}
+
+	/**
+	 * @param array<string,mixed> $response
+	 * @return array<string,mixed>
+	 */
+	private function build_candidate_state(
+		LicenseProviderInterface $provider,
+		array $response,
+		string $raw_key,
+		string $now_str
+	): array {
+		$status       = LicenseStatus::normalize_status( isset( $response['status'] ) && is_string( $response['status'] ) ? $response['status'] : LicenseStatus::FREE );
+		$license_type = LicenseStatus::normalize_type( isset( $response['license_type'] ) && is_string( $response['license_type'] ) ? $response['license_type'] : LicenseStatus::TYPE_UNKNOWN );
+
+		return array(
+			'provider'         => $provider->id(),
+			'status'           => $status,
+			'license_type'     => $license_type,
+			'plan'             => isset( $response['plan'] ) && is_string( $response['plan'] ) ? $response['plan'] : LicenseStatus::PLAN_FREE,
+			'product_id'       => isset( $response['product_id'] ) && is_string( $response['product_id'] ) ? $response['product_id'] : '',
+			'entitlements'     => array_key_exists( 'entitlements', $response ) ? $response['entitlements'] : null,
+			'server_issued'    => isset( $response['server_issued'] ) && $response['server_issued'] === true,
+			'trial_started_at' => $response['trial_started_at'] ?? ( $response['issued_at'] ?? null ),
+			'expires_at'       => $response['expires_at'] ?? null,
+			'verified_at'      => $response['verified_at'] ?? $now_str,
+			'last_check_at'    => $now_str,
+			'last_error_code'  => LicenseStatus::ERROR_NONE,
+			'key_hint'         => isset( $response['key_hint'] ) && is_string( $response['key_hint'] ) ? $response['key_hint'] : ( $raw_key !== '' ? LicenseRepository::mask_key_hint( $raw_key ) : '' ),
+		);
+	}
+
+	/**
+	 * @return array<string,mixed>
+	 */
+	private function switch_failure_preserve_prev( string $provider_id, string $error_code, string $message ): array {
 		$current = $this->repository->get();
 		return array(
 			'ok'          => false,

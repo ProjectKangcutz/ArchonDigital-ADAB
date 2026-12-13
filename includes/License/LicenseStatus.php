@@ -56,12 +56,32 @@ final class LicenseStatus {
 
 	public const PROVIDER_NONE          = 'none';
 	public const PROVIDER_FREEMIUS      = 'freemius';
+	public const PROVIDER_WOOCOMMERCE   = 'woocommerce';
+	/** @deprecated Stage 8A legacy alias; migrated to PROVIDER_WOOCOMMERCE. */
 	public const PROVIDER_ARCHONDIGITAL = 'archondigital';
+
+	public const ACTIVE_PROVIDERS = array(
+		self::PROVIDER_FREEMIUS,
+		self::PROVIDER_WOOCOMMERCE,
+	);
 
 	public const KNOWN_PROVIDERS = array(
 		self::PROVIDER_NONE,
 		self::PROVIDER_FREEMIUS,
+		self::PROVIDER_WOOCOMMERCE,
 		self::PROVIDER_ARCHONDIGITAL,
+	);
+
+	public const PLAN_FREE         = 'free';
+	public const PLAN_TRIAL_30D    = 'trial_30d';
+	public const PLAN_PRO_ANNUAL   = 'pro_annual';
+	public const PLAN_PRO_LIFETIME = 'pro_lifetime';
+
+	public const CANONICAL_PLANS = array(
+		self::PLAN_FREE,
+		self::PLAN_TRIAL_30D,
+		self::PLAN_PRO_ANNUAL,
+		self::PLAN_PRO_LIFETIME,
 	);
 
 	public const ERROR_NONE                   = '';
@@ -87,6 +107,23 @@ final class LicenseStatus {
 		self::ERROR_TRIAL_NOT_ELIGIBLE,
 		self::ERROR_UNVERIFIED_ENTITLEMENT,
 	);
+
+	/**
+	 * Migrate legacy Stage 8A provider IDs (`archondigital` -> `woocommerce`).
+	 */
+	public static function migrate_legacy_provider( ?string $provider ): string {
+		if ( $provider === null ) {
+			return self::PROVIDER_NONE;
+		}
+		$clean = strtolower( trim( $provider ) );
+		if ( $clean === '' ) {
+			return self::PROVIDER_NONE;
+		}
+		if ( $clean === self::PROVIDER_ARCHONDIGITAL ) {
+			return self::PROVIDER_WOOCOMMERCE;
+		}
+		return $clean;
+	}
 
 	/**
 	 * Normalize a license status string; unrecognized values fail closed to `unknown`.

@@ -1,10 +1,7 @@
 <?php
 /**
  * Contract for remote/local license provider adapters (Freemius,
- * ArchonDigital License Server, or test doubles).
- *
- * Stage 8A defines the contract only; full provider SDKs, payment flows,
- * webhooks, and License Server REST integrations are deferred to later stages.
+ * WooCommerce License Manager, or test doubles).
  *
  * Normalized result contract returned by activate(), validate(), deactivate(),
  * and get_status():
@@ -12,7 +9,7 @@
  * - `status` (string): one of LicenseStatus::ALL_STATUSES.
  * - `license_type` (string): one of LicenseStatus::ALL_TYPES.
  * - `provider` (string): provider identifier (`$this->id()`).
- * - `plan` (string): provider-specific plan slug (never assumed identical across providers).
+ * - `plan` (string): canonical plan ID (`free`, `trial_30d`, `pro_annual`, `pro_lifetime`).
  * - `product_id` (string, optional): provider-specific product/SKU identifier.
  * - `expires_at` (?string): UTC 'Y-m-d H:i:s' or null (required for trial & annual).
  * - `issued_at` (?string, optional): UTC 'Y-m-d H:i:s'.
@@ -33,7 +30,7 @@ defined( 'ABSPATH' ) || exit;
 interface LicenseProviderInterface {
 
 	/**
-	 * Stable lowercase machine identifier (e.g. 'freemius', 'archondigital').
+	 * Stable lowercase machine identifier (e.g. 'freemius', 'woocommerce').
 	 */
 	public function id(): string;
 

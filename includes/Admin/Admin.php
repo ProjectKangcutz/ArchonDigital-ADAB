@@ -21,6 +21,8 @@ use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Generation\ArticleRepository;
 use ArchonDigital\AutoBlog\Generation\GenerationRequest;
 use ArchonDigital\AutoBlog\Generation\GenerationService;
+use ArchonDigital\AutoBlog\License\LicenseManager;
+use ArchonDigital\AutoBlog\License\LicenseStatus;
 use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
@@ -49,6 +51,7 @@ final class Admin {
 	public const BULK_SLUG             = 'archondigital-autoblog-bulk';
 	public const PUBLISHING_SLUG       = 'archondigital-autoblog-publishing';
 	public const SEO_SLUG              = 'archondigital-autoblog-seo';
+	public const LICENSE_SLUG          = 'archondigital-autoblog-license';
 	public const NONCE_ACTION          = 'adab_diagnostics';
 	public const PROVIDERS_SAVE_NONCE  = 'adab_save_providers';
 	public const PROVIDERS_TEST_NONCE  = 'adab_test_provider';
@@ -66,6 +69,9 @@ final class Admin {
 	public const SEO_ANALYZE_NONCE         = 'adab_seo_analyze';
 	public const SEO_APPLY_META_NONCE      = 'adab_seo_apply_meta';
 	public const SEO_SETTINGS_NONCE        = 'adab_save_seo_settings';
+	public const LICENSE_ACTIVATE_NONCE    = 'adab_activate_license';
+	public const LICENSE_DEACTIVATE_NONCE  = 'adab_deactivate_license';
+	public const LICENSE_REFRESH_NONCE     = 'adab_refresh_license';
 
 	public static function register(): void {
 		add_action( 'admin_menu', array( self::class, 'register_menu' ) );
@@ -86,6 +92,9 @@ final class Admin {
 		add_action( 'admin_post_adab_seo_analyze', array( self::class, 'handle_seo_analyze' ) );
 		add_action( 'admin_post_adab_seo_apply_meta', array( self::class, 'handle_seo_apply_metadata' ) );
 		add_action( 'admin_post_adab_save_seo_settings', array( self::class, 'handle_save_seo_settings' ) );
+		add_action( 'admin_post_adab_activate_license', array( self::class, 'handle_activate_license' ) );
+		add_action( 'admin_post_adab_deactivate_license', array( self::class, 'handle_deactivate_license' ) );
+		add_action( 'admin_post_adab_refresh_license', array( self::class, 'handle_refresh_license' ) );
 		add_action( 'wp_ajax_adab_bulk_batch_status', array( self::class, 'ajax_bulk_batch_status' ) );
 		add_action( 'wp_ajax_adab_bulk_process_step', array( self::class, 'ajax_bulk_process_step' ) );
 		add_action( 'add_meta_boxes_post', array( self::class, 'register_draft_meta_box' ) );
@@ -156,6 +165,15 @@ final class Admin {
 			self::SEO_SLUG,
 			array( SEOPage::class, 'render' )
 		);
+
+		add_submenu_page(
+			self::MENU_SLUG,
+			__( 'License & Edition — ArchonDigital AutoBlog', 'archondigital-autoblog' ),
+			__( 'License', 'archondigital-autoblog' ),
+			Capabilities::MANAGE_SETTINGS,
+			self::LICENSE_SLUG,
+			array( LicensePage::class, 'render' )
+		);
 	}
 
 	/**
@@ -171,6 +189,7 @@ final class Admin {
 			&& strpos( $hook_suffix, self::BULK_SLUG ) === false
 			&& strpos( $hook_suffix, self::PUBLISHING_SLUG ) === false
 			&& strpos( $hook_suffix, self::SEO_SLUG ) === false
+			&& strpos( $hook_suffix, self::LICENSE_SLUG ) === false
 		) {
 			return;
 		}
@@ -1300,6 +1319,95 @@ final class Admin {
 	}
 
 	/**
+	 * Activate or atomically switch Dual-Channel license provider (`manage_adab_settings` required).
+	 * Never logs or persists plaintext license keys or redirects with keys in URL.
+	 */
+	public static function handle_activate_license(): void {
+		self::require_settings_capability();
+		check_admin_referer( self::LICENSE_ACTIVATE_NONCE );
+
+		$provider = isset( $_POST['provider'] ) ? sanitize_key( wp_unslash( $_POST['provider'] ) ) : '';
+		$provider = LicenseStatus::migrate_legacy_provider( $provider );
+		$raw_key  = isset( $_POST['license_key'] ) && is_string( $_POST['license_key'] )
+			? sanitize_text_field( (string) wp_unslash( $_POST['license_key'] ) )
+			: '';
+
+		try {
+			if ( ! in_array( $provider, LicenseStatus::ACTIVE_PROVIDERS, true ) ) {
+				self::store_license_notice(
+					'error',
+					__( 'Unsupported license provider selected.', 'archondigital-autoblog' )
+				);
+				wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
+				exit;
+			}
+
+			if ( $provider === LicenseStatus::PROVIDER_WOOCOMMERCE && $raw_key === '' ) {
+				self::store_license_notice(
+					'error',
+					__( 'Please enter a WooCommerce license key.', 'archondigital-autoblog' )
+				);
+				wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
+				exit;
+			}
+
+			$manager = LicenseManager::create_default();
+			$result  = $manager->switch_provider(
+				$provider,
+				array(
+					'license_key' => $raw_key,
+				)
+			);
+
+			self::store_license_notice(
+				! empty( $result['ok'] ) ? 'success' : 'error',
+				(string) ( $result['message'] ?? __( 'License check completed.', 'archondigital-autoblog' ) )
+			);
+		} finally {
+			if ( $raw_key !== '' && function_exists( 'sodium_memzero' ) ) {
+				sodium_memzero( $raw_key );
+			}
+		}
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
+		exit;
+	}
+
+	/**
+	 * Deactivate the active license and revert to Free (`manage_adab_settings` required).
+	 */
+	public static function handle_deactivate_license(): void {
+		self::require_settings_capability();
+		check_admin_referer( self::LICENSE_DEACTIVATE_NONCE );
+
+		$result = LicenseManager::create_default()->deactivate();
+		self::store_license_notice(
+			! empty( $result['ok'] ) ? 'success' : 'error',
+			(string) ( $result['message'] ?? __( 'License deactivation finished.', 'archondigital-autoblog' ) )
+		);
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
+		exit;
+	}
+
+	/**
+	 * Re-verify stored license state against active provider (`manage_adab_settings` required).
+	 */
+	public static function handle_refresh_license(): void {
+		self::require_settings_capability();
+		check_admin_referer( self::LICENSE_REFRESH_NONCE );
+
+		$result = LicenseManager::create_default()->refresh_status();
+		self::store_license_notice(
+			! empty( $result['ok'] ) ? 'success' : 'error',
+			(string) ( $result['message'] ?? __( 'License status refreshed.', 'archondigital-autoblog' ) )
+		);
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
+		exit;
+	}
+
+	/**
 	 * Display stored Primary Keyword & Web Research metadata in WordPress Edit Draft screen.
 	 *
 	 * @param \WP_Post|mixed $post Current post object.
@@ -1456,6 +1564,14 @@ final class Admin {
 		return 'adab_seo_last_' . $user_id;
 	}
 
+	/**
+	 * Per-user one-shot transient key for Stage 8B License & Edition feedback.
+	 */
+	public static function license_notice_key(): string {
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		return 'adab_lic_notice_' . $user_id;
+	}
+
 	private static function store_providers_notice( string $type, string $message ): void {
 		if ( function_exists( 'set_transient' ) ) {
 			set_transient(
@@ -1521,6 +1637,19 @@ final class Admin {
 		}
 	}
 
+	private static function store_license_notice( string $type, string $message ): void {
+		if ( function_exists( 'set_transient' ) ) {
+			set_transient(
+				self::license_notice_key(),
+				array(
+					'type'    => $type,
+					'message' => $message,
+				),
+				60
+			);
+		}
+	}
+
 	private static function require_settings_capability(): void {
 		if ( ! Capabilities::can( Capabilities::MANAGE_SETTINGS ) ) {
 			wp_die(
@@ -1554,7 +1683,8 @@ final class Admin {
 					|| strpos( (string) $screen->id, self::GENERATE_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::BULK_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::PUBLISHING_SLUG ) !== false
-					|| strpos( (string) $screen->id, self::SEO_SLUG ) !== false;
+					|| strpos( (string) $screen->id, self::SEO_SLUG ) !== false
+					|| strpos( (string) $screen->id, self::LICENSE_SLUG ) !== false;
 			}
 		}
 
@@ -1565,7 +1695,8 @@ final class Admin {
 				|| $page === self::GENERATE_SLUG
 				|| $page === self::BULK_SLUG
 				|| $page === self::PUBLISHING_SLUG
-				|| $page === self::SEO_SLUG;
+				|| $page === self::SEO_SLUG
+				|| $page === self::LICENSE_SLUG;
 		}
 
 		return false;

@@ -29,7 +29,7 @@ final class LicenseRepository {
 	/**
 	 * Secret-bearing and key-derived fields that must NEVER persist locally.
 	 */
-	private const FORBIDDEN_SECRET_PATTERN = '/license[_-]?key|api[_-]?key|private[_-]?key|master[_-]?key|key[_-]?fingerprint|fingerprint|secret|token|password|pass|auth|signature|credential/i';
+	private const FORBIDDEN_SECRET_PATTERN = '/license[_-]?key|api[_-]?key|consumer[_-]?key|public[_-]?key|private[_-]?key|master[_-]?key|key[_-]?fingerprint|fingerprint|secret|token|password|pass|auth|signature|credential/i';
 
 	/**
 	 * @return array<string,mixed>
@@ -72,7 +72,15 @@ final class LicenseRepository {
 			return $defaults;
 		}
 
-		return array_merge( $defaults, self::strip_forbidden_keys( $stored ) );
+		$merged = array_merge( $defaults, self::strip_forbidden_keys( $stored ) );
+		if ( isset( $merged['provider'] ) && is_string( $merged['provider'] ) && strtolower( trim( $merged['provider'] ) ) === LicenseStatus::PROVIDER_ARCHONDIGITAL ) {
+			$merged['provider'] = LicenseStatus::PROVIDER_WOOCOMMERCE;
+			if ( isset( $merged['plan'] ) && is_string( $merged['plan'] ) ) {
+				$merged['plan'] = self::migrate_legacy_plan( $merged['plan'] );
+			}
+		}
+
+		return $merged;
 	}
 
 	/**
@@ -112,9 +120,11 @@ final class LicenseRepository {
 		$defaults = self::default_state();
 		$raw      = self::strip_forbidden_keys( $raw );
 
-		$provider = isset( $raw['provider'] ) && is_string( $raw['provider'] )
+		$raw_provider = isset( $raw['provider'] ) && is_string( $raw['provider'] )
 			? self::sanitize_slug( $raw['provider'], 48 )
 			: LicenseStatus::PROVIDER_NONE;
+		$is_legacy_archondigital = ( $raw_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL );
+		$provider                = LicenseStatus::migrate_legacy_provider( $raw_provider );
 		if ( $provider === '' ) {
 			$provider = LicenseStatus::PROVIDER_NONE;
 		}
@@ -124,9 +134,12 @@ final class LicenseRepository {
 
 		$plan = isset( $raw['plan'] ) && is_string( $raw['plan'] )
 			? self::sanitize_slug( $raw['plan'], 64 )
-			: 'free';
+			: LicenseStatus::PLAN_FREE;
+		if ( $is_legacy_archondigital ) {
+			$plan = self::migrate_legacy_plan( $plan );
+		}
 		if ( $plan === '' ) {
-			$plan = 'free';
+			$plan = LicenseStatus::PLAN_FREE;
 		}
 
 		$product_id = isset( $raw['product_id'] ) && is_string( $raw['product_id'] )
@@ -285,6 +298,20 @@ final class LicenseRepository {
 		$clean = strtolower( trim( $val ) );
 		$clean = preg_replace( '/[^a-z0-9_\-]/', '', $clean );
 		return is_string( $clean ) ? substr( $clean, 0, $max_len ) : '';
+	}
+
+	private static function migrate_legacy_plan( string $plan ): string {
+		$clean = self::sanitize_slug( $plan, 64 );
+		switch ( $clean ) {
+			case 'trial':
+				return LicenseStatus::PLAN_TRIAL_30D;
+			case 'annual':
+				return LicenseStatus::PLAN_PRO_ANNUAL;
+			case 'lifetime':
+				return LicenseStatus::PLAN_PRO_LIFETIME;
+			default:
+				return $clean !== '' ? $clean : LicenseStatus::PLAN_FREE;
+		}
 	}
 
 	private static function sanitize_ascii_id( string $val, int $max_len ): string {

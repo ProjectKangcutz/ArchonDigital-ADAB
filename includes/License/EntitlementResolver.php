@@ -45,60 +45,45 @@ final class EntitlementResolver {
 	 * @var array<string,array<string,array{tier:string,types:string[],grant_all_premium:bool}>>
 	 */
 	private const PROVIDER_PLAN_MAP = array(
-		LicenseStatus::PROVIDER_FREEMIUS      => array(
-			'free'         => array(
+		LicenseStatus::PROVIDER_FREEMIUS    => array(
+			LicenseStatus::PLAN_FREE         => array(
 				'tier'              => FeatureManager::EDITION_FREE,
 				'types'             => array( LicenseStatus::TYPE_FREE ),
 				'grant_all_premium' => false,
 			),
-			'trial_30d'    => array(
+			LicenseStatus::PLAN_TRIAL_30D    => array(
 				'tier'              => FeatureManager::EDITION_PREMIUM,
 				'types'             => array( LicenseStatus::TYPE_TRIAL ),
 				'grant_all_premium' => true,
 			),
-			'pro_annual'   => array(
+			LicenseStatus::PLAN_PRO_ANNUAL   => array(
 				'tier'              => FeatureManager::EDITION_PREMIUM,
 				'types'             => array( LicenseStatus::TYPE_ANNUAL ),
 				'grant_all_premium' => true,
 			),
-			'pro_lifetime' => array(
+			LicenseStatus::PLAN_PRO_LIFETIME => array(
 				'tier'              => FeatureManager::EDITION_PREMIUM,
 				'types'             => array( LicenseStatus::TYPE_LIFETIME ),
 				'grant_all_premium' => true,
 			),
 		),
-		LicenseStatus::PROVIDER_ARCHONDIGITAL => array(
-			'free'         => array(
+		LicenseStatus::PROVIDER_WOOCOMMERCE => array(
+			LicenseStatus::PLAN_FREE         => array(
 				'tier'              => FeatureManager::EDITION_FREE,
 				'types'             => array( LicenseStatus::TYPE_FREE ),
 				'grant_all_premium' => false,
 			),
-			'trial'        => array(
+			LicenseStatus::PLAN_TRIAL_30D    => array(
 				'tier'              => FeatureManager::EDITION_PREMIUM,
 				'types'             => array( LicenseStatus::TYPE_TRIAL ),
 				'grant_all_premium' => true,
 			),
-			'trial_30d'    => array(
-				'tier'              => FeatureManager::EDITION_PREMIUM,
-				'types'             => array( LicenseStatus::TYPE_TRIAL ),
-				'grant_all_premium' => true,
-			),
-			'annual'       => array(
+			LicenseStatus::PLAN_PRO_ANNUAL   => array(
 				'tier'              => FeatureManager::EDITION_PREMIUM,
 				'types'             => array( LicenseStatus::TYPE_ANNUAL ),
 				'grant_all_premium' => true,
 			),
-			'pro_annual'   => array(
-				'tier'              => FeatureManager::EDITION_PREMIUM,
-				'types'             => array( LicenseStatus::TYPE_ANNUAL ),
-				'grant_all_premium' => true,
-			),
-			'lifetime'     => array(
-				'tier'              => FeatureManager::EDITION_PREMIUM,
-				'types'             => array( LicenseStatus::TYPE_LIFETIME ),
-				'grant_all_premium' => true,
-			),
-			'pro_lifetime' => array(
+			LicenseStatus::PLAN_PRO_LIFETIME => array(
 				'tier'              => FeatureManager::EDITION_PREMIUM,
 				'types'             => array( LicenseStatus::TYPE_LIFETIME ),
 				'grant_all_premium' => true,
@@ -238,14 +223,19 @@ final class EntitlementResolver {
 	public function evaluate_state( array $state, int $now_utc ): array {
 		$registry = FeatureManager::registry();
 
-		$provider     = isset( $state['provider'] ) && is_string( $state['provider'] )
+		$raw_provider = isset( $state['provider'] ) && is_string( $state['provider'] )
 			? strtolower( trim( $state['provider'] ) )
 			: LicenseStatus::PROVIDER_NONE;
+		$is_legacy    = ( $raw_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL );
+		$provider     = LicenseStatus::migrate_legacy_provider( $raw_provider );
 		$status       = LicenseStatus::normalize_status( isset( $state['status'] ) && is_string( $state['status'] ) ? $state['status'] : LicenseStatus::FREE );
 		$license_type = LicenseStatus::normalize_type( isset( $state['license_type'] ) && is_string( $state['license_type'] ) ? $state['license_type'] : LicenseStatus::TYPE_FREE );
 		$plan         = isset( $state['plan'] ) && is_string( $state['plan'] )
 			? strtolower( trim( $state['plan'] ) )
-			: 'free';
+			: LicenseStatus::PLAN_FREE;
+		if ( $is_legacy ) {
+			$plan = self::migrate_legacy_plan( $plan );
+		}
 		$expires_raw  = $state['expires_at'] ?? null;
 		$expires_str  = LicenseRepository::normalize_utc_string( $expires_raw );
 		$expires_ts   = LicenseRepository::parse_utc_timestamp( $expires_raw );
@@ -399,8 +389,13 @@ final class EntitlementResolver {
 	 * Check whether a specific provider/plan/license_type tuple is recognized in mapping.
 	 */
 	public static function is_valid_provider_plan( string $provider, string $plan, string $license_type ): bool {
-		$provider     = strtolower( trim( $provider ) );
+		$raw_provider = strtolower( trim( $provider ) );
+		$is_legacy    = ( $raw_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL );
+		$provider     = LicenseStatus::migrate_legacy_provider( $raw_provider );
 		$plan         = strtolower( trim( $plan ) );
+		if ( $is_legacy ) {
+			$plan = self::migrate_legacy_plan( $plan );
+		}
 		$license_type = LicenseStatus::normalize_type( $license_type );
 
 		if ( ! isset( self::PROVIDER_PLAN_MAP[ $provider ][ $plan ] ) ) {
@@ -475,6 +470,19 @@ final class EntitlementResolver {
 			'entitled_features' => $entitled,
 			'reason'            => $reason,
 		);
+	}
+
+	private static function migrate_legacy_plan( string $plan ): string {
+		switch ( $plan ) {
+			case 'trial':
+				return LicenseStatus::PLAN_TRIAL_30D;
+			case 'annual':
+				return LicenseStatus::PLAN_PRO_ANNUAL;
+			case 'lifetime':
+				return LicenseStatus::PLAN_PRO_LIFETIME;
+			default:
+				return $plan;
+		}
 	}
 
 	/**
