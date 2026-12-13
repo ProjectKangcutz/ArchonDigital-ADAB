@@ -28,6 +28,9 @@ use ArchonDigital\AutoBlog\Database\Database;
 use ArchonDigital\AutoBlog\Database\Installer;
 use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Features\FeatureManager;
+use ArchonDigital\AutoBlog\License\EntitlementResolver;
+use ArchonDigital\AutoBlog\License\LicenseRepository;
+use ArchonDigital\AutoBlog\License\LicenseStatus;
 use ArchonDigital\AutoBlog\Generation\ArticleRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
@@ -93,8 +96,19 @@ $runner->assert( MigrationManager::run_pending(), 'MigrationManager upgrades cle
 $runner->assert_same( 7, MigrationManager::current_version(), 'schema version reaches TARGET_VERSION 7' );
 
 // --- 3. FeatureManager Free vs Premium Stage 7 boundaries -------------------
-$free_fm    = new FeatureManager( FeatureManager::EDITION_FREE );
-$premium_fm = new FeatureManager( FeatureManager::EDITION_PREMIUM );
+$free_fm    = new FeatureManager( EntitlementResolver::from_state( LicenseRepository::default_state() ) );
+$premium_fm = new FeatureManager(
+	EntitlementResolver::from_state(
+		array(
+			'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+			'status'        => LicenseStatus::ACTIVE,
+			'license_type'  => LicenseStatus::TYPE_ANNUAL,
+			'plan'          => 'pro_annual',
+			'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
+			'server_issued' => true,
+		)
+	)
+);
 foreach ( array( 'basic_seo_analysis', 'readability_analysis', 'content_quality_score', 'seo_metadata_integration' ) as $fk ) {
 	$runner->assert( $free_fm->is_available( $fk ), "Free enables {$fk}" );
 	$runner->assert( $premium_fm->is_available( $fk ), "Premium enables {$fk}" );

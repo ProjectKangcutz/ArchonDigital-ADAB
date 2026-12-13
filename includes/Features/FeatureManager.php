@@ -1,23 +1,22 @@
 <?php
 /**
- * Central entitlement registry (Free / Premium).
+ * Central entitlement & implementation registry (Free / Premium).
  *
- * Edition resolution (highest priority first):
- *  1. Explicit constructor argument (used by tests / internal checks).
- *  2. ADAB_EDITION constant (wp-config.php, internal testing only).
- *  3. `adab_edition` filter.
- *  4. 'free' (safe default).
- *
- * Entitlement is not implementation: `entitled()` reports what an edition
- * may use; `is_implemented()` reports what actually exists in this stage.
- * Premium features are registered here so later stages can light them up
- * centrally without scattering edition checks across classes. There is
- * deliberately no license server or activation system in Stage 1.
+ * Stage 8A refactor:
+ * - All entitlement decisions delegate exclusively to EntitlementResolver.
+ * - Production bypasses (ADAB_EDITION constant, `adab_edition` filter, and
+ *   string `'premium'` constructor overrides) are removed.
+ * - `entitled()` reports what the resolved license/trial permits;
+ *   `is_implemented()` reports what actually exists in this plugin stage;
+ *   `is_available()` strictly enforces `entitled() && is_implemented()`.
  *
  * @package ArchonDigital\AutoBlog
  */
 
 namespace ArchonDigital\AutoBlog\Features;
+
+use ArchonDigital\AutoBlog\License\EntitlementResolver;
+use ArchonDigital\AutoBlog\License\LicenseStatus;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -54,40 +53,48 @@ final class FeatureManager {
 		'seo_analysis_history'      => array( 'min' => self::EDITION_PREMIUM, 'stage' => 7, 'implemented' => true ),
 	);
 
-	/** @var string */
-	private $edition;
+	/** @var EntitlementResolver */
+	private $resolver;
 
-	public function __construct( ?string $edition = null ) {
-		$edition = $edition !== null ? $edition : self::resolve_edition_from_config();
-		$edition = strtolower( trim( (string) $edition ) );
-		$this->edition = in_array( $edition, array( self::EDITION_FREE, self::EDITION_PREMIUM ), true )
-			? $edition
-			: self::EDITION_FREE;
-	}
+	/** @var array<string,mixed> */
+	private $resolved;
 
-	private static function resolve_edition_from_config(): string {
-		if ( defined( 'ADAB_EDITION' ) && is_string( ADAB_EDITION ) && ADAB_EDITION !== '' ) {
-			return ADAB_EDITION;
-		}
-		if ( function_exists( 'apply_filters' ) ) {
-			$filtered = apply_filters( 'adab_edition', self::EDITION_FREE );
-			if ( is_string( $filtered ) ) {
-				return $filtered;
-			}
-		}
-		return self::EDITION_FREE;
+	public function __construct( ?EntitlementResolver $resolver = null ) {
+		$this->resolver = $resolver ?? EntitlementResolver::from_repository();
+		$this->resolved = $this->resolver->resolve();
 	}
 
 	public function edition(): string {
-		return $this->edition;
+		return ( $this->resolved['edition'] ?? self::EDITION_FREE ) === self::EDITION_PREMIUM
+			? self::EDITION_PREMIUM
+			: self::EDITION_FREE;
 	}
 
 	public function is_premium(): bool {
-		return $this->edition === self::EDITION_PREMIUM;
+		return ! empty( $this->resolved['is_premium'] );
+	}
+
+	public function license_status(): string {
+		return isset( $this->resolved['status'] ) && is_string( $this->resolved['status'] )
+			? $this->resolved['status']
+			: LicenseStatus::FREE;
+	}
+
+	public function license_type(): string {
+		return isset( $this->resolved['license_type'] ) && is_string( $this->resolved['license_type'] )
+			? $this->resolved['license_type']
+			: LicenseStatus::TYPE_FREE;
 	}
 
 	/**
-	 * Whether the current edition is entitled to a feature.
+	 * @return array<string,mixed>
+	 */
+	public function entitlement_summary(): array {
+		return $this->resolved;
+	}
+
+	/**
+	 * Whether the resolved license entitlement grants access to a feature.
 	 * Unknown features are never entitled.
 	 */
 	public function entitled( string $feature ): bool {
@@ -97,7 +104,7 @@ final class FeatureManager {
 		if ( self::FEATURES[ $feature ]['min'] === self::EDITION_FREE ) {
 			return true;
 		}
-		return $this->is_premium();
+		return ! empty( $this->resolved['entitled_features'][ $feature ] );
 	}
 
 	/**

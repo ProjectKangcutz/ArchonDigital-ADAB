@@ -22,6 +22,8 @@ use ArchonDigital\AutoBlog\Database\Database;
 use ArchonDigital\AutoBlog\Database\Installer;
 use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Features\FeatureManager;
+use ArchonDigital\AutoBlog\License\EntitlementResolver;
+use ArchonDigital\AutoBlog\License\LicenseRepository;
 use ArchonDigital\AutoBlog\Generation\ArticleRepository;
 use ArchonDigital\AutoBlog\Generation\ArticleValidator;
 use ArchonDigital\AutoBlog\Generation\GenerationRequest;
@@ -1002,7 +1004,7 @@ $svc_no_secret = new GenerationService(
 	$svc_registry,
 	$svc_cfg_repo,
 	$repo_articles,
-	new FeatureManager( FeatureManager::EDITION_FREE ),
+	new FeatureManager( EntitlementResolver::from_state( LicenseRepository::default_state() ) ),
 	new SecretManager( '' )
 );
 $res_no_secret = $svc_no_secret->generate_and_save_draft( $req_preflight, $admin_id );
@@ -1053,7 +1055,7 @@ if ( $preflight_usage_id > 0 ) {
 }
 
 // L-2: Free edition explicitly enables article_generation via FeatureManager.
-$free_features = new FeatureManager( FeatureManager::EDITION_FREE );
+$free_features = new FeatureManager( EntitlementResolver::from_state( LicenseRepository::default_state() ) );
 $runner->assert( $free_features->is_available( 'article_generation' ), 'FeatureManager Free edition permits Stage 3 article_generation' );
 $runner->assert( ! $free_features->is_available( 'bulk_generation' ), 'FeatureManager keeps bulk_generation locked in Free edition' );
 

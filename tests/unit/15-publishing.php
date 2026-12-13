@@ -26,6 +26,9 @@ use ArchonDigital\AutoBlog\Database\Database;
 use ArchonDigital\AutoBlog\Database\Installer;
 use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Features\FeatureManager;
+use ArchonDigital\AutoBlog\License\EntitlementResolver;
+use ArchonDigital\AutoBlog\License\LicenseRepository;
+use ArchonDigital\AutoBlog\License\LicenseStatus;
 use ArchonDigital\AutoBlog\Generation\ArticleRepository;
 use ArchonDigital\AutoBlog\Generation\GenerationRequest;
 use ArchonDigital\AutoBlog\Generation\GenerationService;
@@ -91,8 +94,19 @@ $runner->assert( MigrationManager::run_pending(), 'MigrationManager upgrades cle
 $runner->assert_same( MigrationManager::TARGET_VERSION, MigrationManager::current_version(), 'schema version advances to MigrationManager::TARGET_VERSION' );
 
 // --- 3. FeatureManager & PublishingSettings defaults ------------------------
-$free_fm    = new FeatureManager( FeatureManager::EDITION_FREE );
-$premium_fm = new FeatureManager( FeatureManager::EDITION_PREMIUM );
+$free_fm    = new FeatureManager( EntitlementResolver::from_state( LicenseRepository::default_state() ) );
+$premium_fm = new FeatureManager(
+	EntitlementResolver::from_state(
+		array(
+			'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+			'status'        => LicenseStatus::ACTIVE,
+			'license_type'  => LicenseStatus::TYPE_ANNUAL,
+			'plan'          => 'pro_annual',
+			'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
+			'server_issued' => true,
+		)
+	)
+);
 $runner->assert( ! $free_fm->is_available( 'publishing_workflow' ), 'Free edition keeps publishing_workflow locked' );
 $runner->assert( ! $free_fm->is_available( 'scheduling_automation' ), 'Free edition keeps scheduling_automation locked' );
 $runner->assert( $premium_fm->is_available( 'publishing_workflow' ), 'Premium edition activates publishing_workflow' );

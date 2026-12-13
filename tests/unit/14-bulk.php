@@ -31,6 +31,9 @@ use ArchonDigital\AutoBlog\Database\Database;
 use ArchonDigital\AutoBlog\Database\Installer;
 use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Features\FeatureManager;
+use ArchonDigital\AutoBlog\License\EntitlementResolver;
+use ArchonDigital\AutoBlog\License\LicenseRepository;
+use ArchonDigital\AutoBlog\License\LicenseStatus;
 use ArchonDigital\AutoBlog\Generation\ArticleRepository;
 use ArchonDigital\AutoBlog\Generation\GenerationRequest;
 use ArchonDigital\AutoBlog\Generation\GenerationService;
@@ -450,8 +453,19 @@ try {
 	$mock_res_reg = new ResearchProviderRegistry();
 	$mock_res_reg->register( new TavilyProvider( $mock_res_transport ) );
 
-	$prem_features = new FeatureManager( FeatureManager::EDITION_PREMIUM );
-	$free_features = new FeatureManager( FeatureManager::EDITION_FREE );
+	$prem_features = new FeatureManager(
+		EntitlementResolver::from_state(
+			array(
+				'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+				'status'        => LicenseStatus::ACTIVE,
+				'license_type'  => LicenseStatus::TYPE_ANNUAL,
+				'plan'          => 'pro_annual',
+				'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
+				'server_issued' => true,
+			)
+		)
+	);
+	$free_features = new FeatureManager( EntitlementResolver::from_state( LicenseRepository::default_state() ) );
 	$articles_repo = new ArticleRepository();
 	$batch_repo    = new BatchRepository();
 	$job_repo      = new JobRepository();

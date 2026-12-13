@@ -1,0 +1,284 @@
+<?php
+/**
+ * Local persistence for normalized license state (`wp_options` key
+ * `adab_license_state`, `autoload = false`).
+ *
+ * Security & privacy invariants:
+ * - NEVER stores plaintext license keys, API keys, tokens, or provider secrets.
+ * - Strips secret-bearing keys unconditionally before persistence.
+ * - Stores only non-secret status metadata, masked key hints, optional SHA-256
+ *   key fingerprints, UTC timestamps, and validated entitlement snapshots.
+ * - Does not create custom database tables or touch Stage 1–7 migrations.
+ *
+ * @package ArchonDigital\AutoBlog
+ */
+
+namespace ArchonDigital\AutoBlog\License;
+
+defined( 'ABSPATH' ) || exit;
+
+final class LicenseRepository {
+
+	public const OPTION_KEY     = 'adab_license_state';
+	public const SCHEMA_VERSION = 1;
+
+	/**
+	 * Secret-bearing field names/patterns that must NEVER persist locally.
+	 */
+	private const FORBIDDEN_SECRET_PATTERN = '/license[_-]?key|api[_-]?key|private[_-]?key|master[_-]?key|secret|token|password|pass|auth|signature|credential/i';
+
+	/**
+	 * @return array<string,mixed>
+	 */
+	public static function default_state(): array {
+		return array(
+			'schema_version'   => self::SCHEMA_VERSION,
+			'provider'         => LicenseStatus::PROVIDER_NONE,
+			'status'           => LicenseStatus::FREE,
+			'license_type'     => LicenseStatus::TYPE_FREE,
+			'plan'             => 'free',
+			'product_id'       => '',
+			'entitlements'     => array(),
+			'server_issued'    => false,
+			'trial_started_at' => null,
+			'expires_at'       => null,
+			'verified_at'      => null,
+			'last_check_at'    => null,
+			'last_error_code'  => LicenseStatus::ERROR_NONE,
+			'key_hint'         => '',
+			'key_fingerprint'  => '',
+			'site_hash'        => self::current_site_hash(),
+		);
+	}
+
+	/**
+	 * Read persisted license state safely. Returns default Free state when absent
+	 * or malformed, while preserving non-array corruption as Free fail-closed.
+	 *
+	 * @return array<string,mixed>
+	 */
+	public function get(): array {
+		$defaults = self::default_state();
+		if ( ! function_exists( 'get_option' ) ) {
+			return $defaults;
+		}
+
+		$stored = get_option( self::OPTION_KEY, null );
+		if ( ! is_array( $stored ) ) {
+			return $defaults;
+		}
+
+		return array_merge( $defaults, self::strip_forbidden_keys( $stored ) );
+	}
+
+	/**
+	 * Save sanitized non-secret license metadata.
+	 *
+	 * @param array<string,mixed> $state
+	 * @return array<string,mixed> Sanitized persisted state.
+	 */
+	public function save( array $state ): array {
+		$clean = self::sanitize_for_storage( $state );
+		if ( function_exists( 'update_option' ) ) {
+			update_option( self::OPTION_KEY, $clean, false );
+		}
+		return $clean;
+	}
+
+	/**
+	 * Reset stored license state back to clean Free default (or delete option).
+	 */
+	public function clear( bool $delete_option = false ): void {
+		if ( $delete_option && function_exists( 'delete_option' ) ) {
+			delete_option( self::OPTION_KEY );
+			return;
+		}
+		$this->save( self::default_state() );
+	}
+
+	/**
+	 * Sanitize state prior to storage. Never persists raw license keys or secrets.
+	 *
+	 * @param array<string,mixed> $raw
+	 * @return array<string,mixed>
+	 */
+	public static function sanitize_for_storage( array $raw ): array {
+		$defaults = self::default_state();
+		$raw      = self::strip_forbidden_keys( $raw );
+
+		$provider = isset( $raw['provider'] ) && is_string( $raw['provider'] )
+			? self::sanitize_slug( $raw['provider'], 48 )
+			: LicenseStatus::PROVIDER_NONE;
+		if ( $provider === '' ) {
+			$provider = LicenseStatus::PROVIDER_NONE;
+		}
+
+		$status       = LicenseStatus::normalize_status( isset( $raw['status'] ) && is_string( $raw['status'] ) ? $raw['status'] : LicenseStatus::FREE );
+		$license_type = LicenseStatus::normalize_type( isset( $raw['license_type'] ) && is_string( $raw['license_type'] ) ? $raw['license_type'] : LicenseStatus::TYPE_FREE );
+
+		$plan = isset( $raw['plan'] ) && is_string( $raw['plan'] )
+			? self::sanitize_slug( $raw['plan'], 64 )
+			: 'free';
+		if ( $plan === '' ) {
+			$plan = 'free';
+		}
+
+		$product_id = isset( $raw['product_id'] ) && is_string( $raw['product_id'] )
+			? self::sanitize_ascii_id( $raw['product_id'], 64 )
+			: '';
+
+		$entitlements = array();
+		if ( isset( $raw['entitlements'] ) && is_array( $raw['entitlements'] ) ) {
+			foreach ( $raw['entitlements'] as $k => $v ) {
+				if ( is_int( $k ) && is_string( $v ) ) {
+					$fk = self::sanitize_slug( $v, 64 );
+					if ( $fk !== '' ) {
+						$entitlements[ $fk ] = true;
+					}
+				} elseif ( is_string( $k ) && is_bool( $v ) ) {
+					$fk = self::sanitize_slug( $k, 64 );
+					if ( $fk !== '' ) {
+						$entitlements[ $fk ] = $v;
+					}
+				}
+			}
+		}
+
+		$key_hint = '';
+		if ( isset( $raw['key_hint'] ) && is_string( $raw['key_hint'] ) ) {
+			$key_hint = self::sanitize_key_hint( $raw['key_hint'] );
+		}
+
+		$key_fingerprint = '';
+		if ( isset( $raw['key_fingerprint'] ) && is_string( $raw['key_fingerprint'] ) ) {
+			$cand = strtolower( trim( $raw['key_fingerprint'] ) );
+			if ( preg_match( '/^[a-f0-9]{64}$/', $cand ) ) {
+				$key_fingerprint = $cand;
+			}
+		}
+
+		$site_hash = isset( $raw['site_hash'] ) && is_string( $raw['site_hash'] ) && preg_match( '/^[a-f0-9]{64}$/', $raw['site_hash'] )
+			? $raw['site_hash']
+			: $defaults['site_hash'];
+
+		return array(
+			'schema_version'   => self::SCHEMA_VERSION,
+			'provider'         => $provider,
+			'status'           => $status,
+			'license_type'     => $license_type,
+			'plan'             => $plan,
+			'product_id'       => $product_id,
+			'entitlements'     => $entitlements,
+			'server_issued'    => ! empty( $raw['server_issued'] ),
+			'trial_started_at' => self::normalize_utc_string( $raw['trial_started_at'] ?? null ),
+			'expires_at'       => self::normalize_utc_string( $raw['expires_at'] ?? null ),
+			'verified_at'      => self::normalize_utc_string( $raw['verified_at'] ?? null ),
+			'last_check_at'    => self::normalize_utc_string( $raw['last_check_at'] ?? null ),
+			'last_error_code'  => LicenseStatus::normalize_error_code( isset( $raw['last_error_code'] ) && is_string( $raw['last_error_code'] ) ? $raw['last_error_code'] : '' ),
+			'key_hint'         => $key_hint,
+			'key_fingerprint'  => $key_fingerprint,
+			'site_hash'        => $site_hash,
+		);
+	}
+
+	/**
+	 * Parse a strict UTC 'Y-m-d H:i:s' timestamp into Unix seconds, or null if invalid.
+	 */
+	public static function parse_utc_timestamp( $value ): ?int {
+		if ( ! is_string( $value ) ) {
+			return null;
+		}
+		$value = trim( $value );
+		if ( ! preg_match( '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $value ) ) {
+			return null;
+		}
+		$tz = new \DateTimeZone( 'UTC' );
+		$dt = \DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $value, $tz );
+		if ( ! $dt instanceof \DateTimeImmutable ) {
+			return null;
+		}
+		$errors = \DateTimeImmutable::getLastErrors();
+		if ( is_array( $errors ) && ( $errors['warning_count'] > 0 || $errors['error_count'] > 0 ) ) {
+			return null;
+		}
+		if ( $dt->format( 'Y-m-d H:i:s' ) !== $value ) {
+			return null;
+		}
+		return $dt->getTimestamp();
+	}
+
+	/**
+	 * @param mixed $value
+	 */
+	public static function normalize_utc_string( $value ): ?string {
+		$ts = self::parse_utc_timestamp( $value );
+		return $ts !== null ? gmdate( 'Y-m-d H:i:s', $ts ) : null;
+	}
+
+	/**
+	 * Mask a license key down to a non-secret display hint (never reversible).
+	 */
+	public static function mask_key_hint( string $raw_key ): string {
+		$clean = preg_replace( '/[^A-Za-z0-9]/', '', $raw_key );
+		if ( ! is_string( $clean ) || strlen( $clean ) < 4 ) {
+			return '';
+		}
+		return '****-' . substr( $clean, -4 );
+	}
+
+	/**
+	 * Compute a one-way SHA-256 fingerprint of a license key (never stored raw).
+	 */
+	public static function fingerprint_key( string $raw_key ): string {
+		$trimmed = trim( $raw_key );
+		if ( $trimmed === '' ) {
+			return '';
+		}
+		return hash( 'sha256', $trimmed );
+	}
+
+	public static function current_site_hash(): string {
+		$url = function_exists( 'home_url' ) ? (string) home_url( '/' ) : 'http://localhost/';
+		return hash( 'sha256', strtolower( trim( $url ) ) );
+	}
+
+	/**
+	 * Remove any forbidden secret-bearing keys recursively before storage.
+	 *
+	 * @param array<string,mixed> $data
+	 * @return array<string,mixed>
+	 */
+	private static function strip_forbidden_keys( array $data ): array {
+		$out = array();
+		foreach ( $data as $key => $val ) {
+			if ( is_string( $key ) && preg_match( self::FORBIDDEN_SECRET_PATTERN, $key ) ) {
+				continue;
+			}
+			$out[ $key ] = is_array( $val ) ? self::strip_forbidden_keys( $val ) : $val;
+		}
+		return $out;
+	}
+
+	/**
+	 * Accept only pre-masked hints (containing '*' and <= 24 chars); reject unmasked raw keys.
+	 */
+	private static function sanitize_key_hint( string $hint ): string {
+		$hint = trim( preg_replace( '/[^A-Za-z0-9*\-]/', '', $hint ) );
+		if ( $hint === '' || strlen( $hint ) > 24 || strpos( $hint, '*' ) === false ) {
+			return '';
+		}
+		return $hint;
+	}
+
+	private static function sanitize_slug( string $val, int $max_len ): string {
+		$clean = strtolower( trim( $val ) );
+		$clean = preg_replace( '/[^a-z0-9_\-]/', '', $clean );
+		return is_string( $clean ) ? substr( $clean, 0, $max_len ) : '';
+	}
+
+	private static function sanitize_ascii_id( string $val, int $max_len ): string {
+		$clean = trim( $val );
+		$clean = preg_replace( '/[^A-Za-z0-9_\-.:]/', '', $clean );
+		return is_string( $clean ) ? substr( $clean, 0, $max_len ) : '';
+	}
+}

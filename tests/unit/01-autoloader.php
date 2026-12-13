@@ -27,6 +27,10 @@ $classes = array(
 	'ArchonDigital\\AutoBlog\\Security\\Capabilities',
 	'ArchonDigital\\AutoBlog\\Security\\SecretManager',
 	'ArchonDigital\\AutoBlog\\Features\\FeatureManager',
+	'ArchonDigital\\AutoBlog\\License\\LicenseStatus',
+	'ArchonDigital\\AutoBlog\\License\\LicenseRepository',
+	'ArchonDigital\\AutoBlog\\License\\EntitlementResolver',
+	'ArchonDigital\\AutoBlog\\License\\LicenseManager',
 	'ArchonDigital\\AutoBlog\\Admin\\Admin',
 	'ArchonDigital\\AutoBlog\\Admin\\Dashboard',
 	'ArchonDigital\\AutoBlog\\Logging\\Logger',
@@ -35,6 +39,11 @@ $classes = array(
 foreach ( $classes as $class ) {
 	$runner->assert( class_exists( $class ), "class_exists({$class})" );
 }
+
+$runner->assert(
+	interface_exists( 'ArchonDigital\\AutoBlog\\License\\Contracts\\LicenseProviderInterface' ),
+	'interface_exists(ArchonDigital\\AutoBlog\\License\\Contracts\\LicenseProviderInterface)'
+);
 
 // Unknown class in our prefix must be ignored quietly (no fatal).
 try {

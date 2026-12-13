@@ -1,16 +1,20 @@
 <?php
 /**
- * Feature Manager: Free/Premium entitlements vs. implemented features.
+ * Feature Manager: Free/Premium entitlements via EntitlementResolver,
+ * implemented-vs-entitled checks, and rejection of production overrides.
  *
  * @var TestRunner $runner
  * @package ArchonDigital\AutoBlog
  */
 
 use ArchonDigital\AutoBlog\Features\FeatureManager;
+use ArchonDigital\AutoBlog\License\EntitlementResolver;
+use ArchonDigital\AutoBlog\License\LicenseRepository;
+use ArchonDigital\AutoBlog\License\LicenseStatus;
 
 $runner->suite( '02 Feature Manager' );
 
-$free = new FeatureManager( FeatureManager::EDITION_FREE );
+$free = new FeatureManager( EntitlementResolver::from_state( LicenseRepository::default_state() ) );
 $runner->assert_same( 'free', $free->edition(), 'free edition resolves' );
 $runner->assert( $free->entitled( 'basic_dashboard' ), 'free entitled to basic_dashboard' );
 $runner->assert( $free->entitled( 'article_generation' ), 'free entitled to article_generation (Stage 3)' );
@@ -25,8 +29,19 @@ $runner->assert( $free->is_implemented( 'publishing_workflow' ), 'publishing_wor
 $runner->assert( $free->is_implemented( 'scheduling_automation' ), 'scheduling_automation implemented in stage 6' );
 $runner->assert( ! $free->is_premium(), 'free is not premium' );
 
-$premium = new FeatureManager( FeatureManager::EDITION_PREMIUM );
-$runner->assert_same( 'premium', $premium->edition(), 'premium edition resolves via internal test config' );
+$premium = new FeatureManager(
+	EntitlementResolver::from_state(
+		array(
+			'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+			'status'        => LicenseStatus::ACTIVE,
+			'license_type'  => LicenseStatus::TYPE_ANNUAL,
+			'plan'          => 'pro_annual',
+			'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
+			'server_issued' => true,
+		)
+	)
+);
+$runner->assert_same( 'premium', $premium->edition(), 'premium edition resolves via valid EntitlementResolver state' );
 $runner->assert( $premium->is_premium(), 'premium flag set' );
 $runner->assert( $premium->entitled( 'article_generation' ), 'premium entitled to article_generation' );
 $runner->assert( $premium->entitled( 'scheduling_automation' ), 'premium entitled to scheduling_automation (recognition)' );
@@ -37,11 +52,42 @@ $runner->assert( ! $free->entitled( 'no_such_feature' ), 'unknown feature never 
 $runner->assert( ! $premium->entitled( 'no_such_feature' ), 'unknown feature never entitled (premium)' );
 $runner->assert( ! $premium->is_implemented( 'no_such_feature' ), 'unknown feature never implemented' );
 
-$invalid = new FeatureManager( 'enterprise' );
-$runner->assert_same( 'free', $invalid->edition(), 'invalid edition falls back to free' );
+$invalid_state = new FeatureManager(
+	EntitlementResolver::from_state(
+		array(
+			'provider'     => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+			'status'       => LicenseStatus::ACTIVE,
+			'license_type' => LicenseStatus::TYPE_UNKNOWN,
+			'plan'         => 'enterprise',
+		)
+	)
+);
+$runner->assert_same( 'free', $invalid_state->edition(), 'invalid license state falls back to free' );
 
-$upper = new FeatureManager( 'PREMIUM' );
-$runner->assert_same( 'premium', $upper->edition(), 'edition matching is case-insensitive' );
+// Verify adab_edition filter and string constructor bypasses are rejected.
+$bypass_filter = static function () {
+	return 'premium';
+};
+add_filter( 'adab_edition', $bypass_filter );
+$orig_license_opt = get_option( LicenseRepository::OPTION_KEY, null );
+delete_option( LicenseRepository::OPTION_KEY );
+try {
+	$default_fm = new FeatureManager();
+	$runner->assert_same( 'free', $default_fm->edition(), 'adab_edition filter bypass is ignored without valid license' );
+} finally {
+	remove_filter( 'adab_edition', $bypass_filter );
+	if ( $orig_license_opt !== null ) {
+		update_option( LicenseRepository::OPTION_KEY, $orig_license_opt, false );
+	}
+}
+
+$string_ctor_rejected = false;
+try {
+	new FeatureManager( 'premium' );
+} catch ( \TypeError $e ) {
+	$string_ctor_rejected = true;
+}
+$runner->assert( $string_ctor_rejected, 'raw string "premium" constructor override is rejected' );
 
 $runner->assert( $free->is_available( 'article_generation' ), 'free is_available(article_generation) is true' );
 $runner->assert( ! $free->is_available( 'keyword_research' ), 'free is_available(keyword_research) is false' );

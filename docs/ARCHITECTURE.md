@@ -22,7 +22,14 @@ archondigital-autoblog/
 │   │   ├── SecretUnavailableException.php
 │   │   └── SecretDecryptionException.php
 │   ├── Features/
-│   │   └── FeatureManager.php   Central Free/Premium entitlement registry
+│   │   └── FeatureManager.php   Central entitlement & implementation registry delegating to EntitlementResolver
+│   ├── License/
+│   │   ├── Contracts/
+│   │   │   └── LicenseProviderInterface.php Normalized provider contract (Freemius / ArchonDigital / doubles)
+│   │   ├── LicenseStatus.php    Canonical statuses, plan types, provider IDs, and error categories
+│   │   ├── LicenseRepository.php Non-secret license metadata persistence (`adab_license_state`, autoload=false)
+│   │   ├── EntitlementResolver.php Single source of truth for fail-closed license/trial entitlement resolution
+│   │   └── LicenseManager.php   Provider lifecycle coordinator (`activate`, `validate`, `deactivate`, `refresh_status`)
 │   ├── Providers/
 │   │   ├── ProviderInterface.php        BYOK LLM provider adapter contract
 │   │   ├── TextGenerationInterface.php  Structured text generation contract (Stage 3)
@@ -108,7 +115,7 @@ archondigital-autoblog/
 └── tests/
     ├── bootstrap.php            CLI WordPress bootstrap for tests
     ├── run.php                  Standalone test runner + capability/nonce probes
-    └── unit/                    Suites 01–16
+    └── unit/                    Suites 01–17
 ```
 
 Namespaces map 1:1 to folders via the autoloader (`ArchonDigital\AutoBlog\`). No Composer or Node.js runtime dependencies are used.
@@ -166,3 +173,10 @@ Stage 7 adds deterministic on-page SEO evaluation, language-aware readability an
 - **Deterministic SEO & Language-Separated Readability**: `SEOAnalyzer` executes 12 deterministic checks (rewarding natural structure without forcing exact keyword repetition in every heading, failing keyword stuffing, marking `image_alt_attributes` as `not_applicable` when `<img>` count is 0, and never passing missing SEO metadata). `ReadabilityAnalyzer` strictly separates `'en'` (`en_flesch_structural` with English Flesch Reading Ease computed for `>= 20` words) from `'id'` (`id_structural`, marking English Flesch explicitly `not_applicable`).
 - **Normalized Weighted Scoring (`ContentScorer`)**: Weights `on_page_seo` (`35`), `content_structure` (`20`), `readability` (`20`), `content_completeness` (`15`), and `internal_linking` (`10`), excludes `unavailable` categories from the denominator, classifies `90+` (`Excellent`), `75+` (`Good`), `60+` (`Needs Improvement`), `<60` (`Poor`), and surfaces `critical_failures` independently of overall numerical score alongside an explicit non-ranking-guarantee disclaimer.
 - **Safe SEO Plugin Integration & Prompt-Isolated AI**: `YoastSEOAdapter` and `RankMathAdapter` refuse to guess when both plugins are active (`resolved_target = 'ambiguous'`), refuse silent overwrite of non-empty metadata without explicit `confirm_overwrite`, and reject stale applies via `SHA-256` `content_hash`. `RecommendationEngine` runs AI calls outside any DB TX (`0` retries), wraps article snippets in `<article_data type="untrusted_data">`, enforces a strict JSON schema (`<= 10` items, tags & secrets scrubbed), and degrades safely so AI errors never affect deterministic scores.
+
+## Stage 8A License Core & Entitlement Refactor
+
+Stage 8A introduces the foundational License Core and removes production edition bypasses (`ADAB_EDITION`, `adab_edition` filter, and raw `'premium'` string constructor overrides):
+- **Provider Contract (`LicenseProviderInterface`)**: Defines a normalized interface (`id`, `label`, `activate`, `validate`, `deactivate`, `get_status`) distinguishing transport/provider failures (`network_error`, `provider_unavailable`, `invalid_response`) from explicit license rejections (`invalid_license`, `expired_license`, `revoked_license`, `suspended_license`). Live Freemius SDK, ArchonDigital License Server HTTP APIs, payments, and webhooks remain out of scope for Stage 8A.
+- **Secret-Free Storage (`LicenseRepository`)**: Persists only normalized metadata (`adab_license_state` option, `autoload = false`, masked `key_hint`, optional SHA-256 `key_fingerprint`, UTC timestamps, and validated entitlement snapshots) and strips secret-bearing keys unconditionally. Schema remains at v7 (`MigrationManager::TARGET_VERSION = 7`, 12 InnoDB tables).
+- **Fail-Closed Resolution (`EntitlementResolver` + `FeatureManager`)**: `FeatureManager::entitled()` delegates strictly to `EntitlementResolver`, enforcing `feature_available = entitled && implemented`. Trials grant implemented Premium features only when `status = 'trial_active'`, `server_issued = true`, and server-issued UTC `expires_at` is in the future; `free`, `trial_pending`, `trial_expired`, `expired`, `suspended`, `revoked`, `pending`, `unknown`, and invalid provider/plan/entitlement mappings resolve fail-closed to Free. Global (`freemius`) and local (`archondigital`) plan maps are validated independently without assuming identical slugs.

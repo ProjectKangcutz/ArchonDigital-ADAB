@@ -20,8 +20,8 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
 
 | Suite | Covers |
 |---|---|
-| 01 Autoloader | Namespace → file mapping for all 12 classes; unknown/foreign classes ignored |
-| 02 Feature Manager | Free vs Premium entitlements; implemented-vs-entitled; unknown features; invalid editions |
+| 01 Autoloader | Namespace → file mapping for core + Stage 8A classes & `LicenseProviderInterface`; unknown/foreign classes ignored |
+| 02 Feature Manager | EntitlementResolver-backed Free vs Premium; implemented-vs-entitled; unknown features; rejection of `adab_edition` filter & string `'premium'` bypasses |
 | 03 Secret Manager | Hex/base64/raw keys; Sodium + OpenSSL roundtrips; random nonces; tamper/tag/wrong-key rejection; fail-closed without key (no plaintext fallback) |
 | 04 Logger | Levels, recursive secret redaction, invalid-level coercion |
 | 05 Capabilities | Administrator grants (incl. remove-then-regrant proof); anonymous denial |
@@ -36,6 +36,7 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
 | 14 Bulk Generation | Stage 5 class autoloading, schema v5 (`adab_batches`, `adab_jobs`, `adab_research_sources` columns/indexes + `v4→v5` migration), `FeatureManager` (`bulk_generation` & `batch_processing` Premium-enabled, Free-locked), `BulkRequest` deduplication & max-25 validation, K-07 `PreflightChecker` independent timestamp fallback & execution budget, `BatchTxExecutor` 7-state Parent-First closure contracts + 2-connection MySQL `COMMIT` ambiguity Cases 1–4 (`TransactionIndeterminateException`), K-05 non-destructive lost-lease preservation (`0` `wp_delete_post()`), Gate B late-draft adoption, Gate C duplicate quarantine, `article_ownership_conflict`, 3-phase stale recovery, extra late-draft reconciliation, K-06 `skipped_locked` `[60, 180]s` cron backoff & `DISABLE_WP_CRON` detection, H-06 cooperative `cancelling` → `cancelled`, E2E mock `ai_only` & `web_research` batches, fail-closed Tavily abort, Pause/Resume/Manual Retry, editor ownership enforcement, `BulkPage` render, & `bulk_*` GET/POST capability/nonce/method probes |
 | 15 Publishing & Scheduling | Stage 6 class autoloading, schema v6 (`adab_publication_events` + `v5→v6` migration & idempotency), `FeatureManager` (`publishing_workflow` & `scheduling_automation` Premium-enabled, Free-locked), `PublishingSettings` (`auto_publish_enabled=false` default + clamping), `QualityGate` 12 technical/policy checks (incl. `web_research` source check & XSS rejection), `ScheduleCalculator` WP timezone conversion + impossible/past rejection + occupied slot collision avoidance, Single Article `schedule`/`reschedule`/`cancel_schedule`/`publish_now`, WP-Cron `future→publish` hook (`PublishingHooks`), Optional Auto-Publish OFF vs ON, Bulk Scheduled Publishing partial failure leaving Stage 5 `adab_jobs.status` intact & 0 deletions, ownership denial, `PublishingPage` render, & `publish_*` capability/editor/nonce probes |
 | 16 SEO Optimization & Content Intelligence | Stage 7 class autoloading (15 `SEO\*` classes/interfaces + `SEOPage`), schema v7 (`adab_seo_analyses` + `v6→v7` migration & idempotency), `FeatureManager` Free vs Premium gates + zero history deletion on downgrade, `SEOAnalyzer` 12 deterministic checks (missing meta fail, 0 images `not_applicable`, stuffing fail, no forced heading repetition), `ReadabilityAnalyzer` EN Flesch vs ID structural-only separation, `ContentScorer` normalized weights & unavailable category exclusion + critical failures independence, `RecommendationEngine` mock AI JSON schema validation/scrubbing/fallback, `InternalLinkAnalyzer` publish-only/relevance/self-link/max-20 rules, Yoast & Rank Math conflict refusal + overwrite confirmation, execution-token dedupe, `content_hash` staleness, 1 MiB limit, cross-user ownership denial, deleted-post history fallback, `SEOPage` render, & `seo_*` capability/editor/nonce probes |
+| 17 License Core & Entitlements | Stage 8A class/interface autoloading, Free vs Trial (`pending`/`active`/`expired`/unverified) vs Paid (`annual`/`lifetime`), fail-closed `expired`/`suspended`/`revoked`/`unknown` states, unknown & unimplemented feature rejection, `LicenseManager` provider unavailable/network/invalid response isolation, cross-provider plan mismatch & invalid entitlement map rejection, `ADAB_EDITION`/`adab_edition`/string `'premium'` override rejection, DI fixture compatibility, zero plaintext key/secret persistence & log scrubbing, & Stage 1–7 schema non-regression |
 
 ## Production WP-Cron / System Cron Configuration
 
@@ -61,24 +62,24 @@ Or via WP-CLI:
 - Activation created exactly 10 InnoDB tables; schema version option = 1;
   administrator holds all 4 capabilities.
 
-### Stage 2–7 verification
-- Suites `11-providers.php`, `12-generation.php`, `13-research.php`,
-  `14-bulk.php`, `15-publishing.php`, and `16-seo.php`, schema migrations
+### Stage 2–8A verification
+- Suites `11-providers.php` through `17-license-core.php`, schema migrations
   (`v1→v2→v3→v4→v5→v6→v7`), 2-connection MySQL `COMMIT` ambiguity probes, and
   subprocess capability/nonce/method probes require a CLI PHP 8.2+ runtime with
   WordPress and MySQL (`php tests/run.php`).
 - In this container environment (no `php` binary, no live WordPress/MySQL
-  instance), Stage 7 PHP syntax (`php -l`) and CLI suite execution
+  instance), Stage 8A PHP syntax (`php -l`) and CLI suite execution
   (`php tests/run.php`) are **NOT RUN** and must be verified locally on
-  Laragon/WordPress before Stage 7 acceptance.
-- Adapter, generation, and AI recommendation tests in Suites 11–16 use mock
-  senders/invokers. Live outbound generation, Tavily `/usage` + `/search`, live
-  AI SEO recommendations, and live Yoast SEO / Rank Math plugin runtimes
-  require a live WordPress environment and remain **NOT RUN**.
+  Laragon/WordPress before Stage 8A acceptance.
+- Adapter, generation, AI recommendation, and license provider tests in Suites
+  11–17 use mock senders/invokers/providers. Live outbound generation, Tavily
+  `/usage` + `/search`, live AI SEO recommendations, live Yoast SEO / Rank Math
+  plugins, and live Freemius / ArchonDigital License Server integrations remain
+  **NOT RUN**.
 
 ## Not run / limitations (honest gaps)
 
-- **Stage 7 PHP syntax (`php -l`) & runtime suite (`php tests/run.php`)**:
+- **Stage 8A PHP syntax (`php -l`) & runtime suite (`php tests/run.php`)**:
   **NOT RUN** in the container environment (`php` binary and WordPress/MySQL
   absent); required on Laragon before acceptance.
 - **MariaDB 10.6**: no MariaDB instance in the reference environment.

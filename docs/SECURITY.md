@@ -131,15 +131,24 @@ via `openssl_encrypt()`. Stage 2 should bind ciphertexts to their config
 row (e.g. provider + name) using Sodium AAD or an encrypt-then-MAC scheme
 for OpenSSL payloads, so a ciphertext cannot be transplanted between rows.
 
-## Feature entitlements
+## Feature entitlements & License Core (Stage 8A)
 
-`FeatureManager` is the single source of truth for Free/Premium. Edition
-sources (priority): constructor argument (tests) → `ADAB_EDITION` constant
-→ `adab_edition` filter → `free`. Entitlement (`entitled()`) is separate
-from implementation (`is_implemented()`): Stages 1–4 mark `basic_dashboard` and
-single-draft `article_generation` (`ai_only`) implemented for Free, and
-`keyword_research` + `source_research` (`web_research`) implemented for Premium.
-Premium capabilities such as AI images, bulk generation, queue/scheduling, and
-publishing workflow remain `implemented: false` in Stage 4, so deferred features
-are tracked centrally without pretending they exist. No license server or
-activation system exists in Stage 4.
+`FeatureManager` is the central feature registry and delegates all entitlement
+checks (`entitled()`) to `EntitlementResolver`, while keeping
+`is_implemented()` independent so `is_available() === entitled() && is_implemented()`.
+Legacy production overrides (`ADAB_EDITION` constant, `adab_edition` filter,
+and string `'premium'` constructor bypasses) are removed:
+
+- **Fail-closed resolution**: `free`, `trial_pending`, `trial_expired`,
+  `expired`, `suspended`, `revoked`, `pending`, `unknown`, invalid provider/plan
+  mappings, and malformed `entitlements` maps always deny Premium features.
+- **No self-issued client trials**: `trial_active` requires `server_issued = true`
+  and a valid future server-issued UTC `expires_at` timestamp.
+- **Zero plaintext license keys or secrets in local storage**: `LicenseRepository`
+  persists non-secret metadata only in `adab_license_state` (`autoload = false`),
+  stripping raw `license_key`, `api_key`, `secret`, `token`, `auth`, and
+  `signature` fields unconditionally and keeping only masked hints (`****-XXXX`)
+  or one-way SHA-256 fingerprints.
+- **Unimplemented features remain locked**: `image_retrieval`,
+  `ai_image_generation`, `advanced_queue`, and `adsense_optimization` stay
+  `implemented: false` regardless of trial or paid license status.

@@ -15,6 +15,9 @@ use ArchonDigital\AutoBlog\Database\Database;
 use ArchonDigital\AutoBlog\Database\Installer;
 use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Features\FeatureManager;
+use ArchonDigital\AutoBlog\License\EntitlementResolver;
+use ArchonDigital\AutoBlog\License\LicenseRepository;
+use ArchonDigital\AutoBlog\License\LicenseStatus;
 use ArchonDigital\AutoBlog\Generation\ArticleRepository;
 use ArchonDigital\AutoBlog\Generation\ArticleValidator;
 use ArchonDigital\AutoBlog\Generation\GenerationRequest;
@@ -565,7 +568,7 @@ try {
 		$llm_registry,
 		$llm_cfg_repo,
 		$articles,
-		new FeatureManager( FeatureManager::EDITION_FREE ),
+		new FeatureManager( EntitlementResolver::from_state( LicenseRepository::default_state() ) ),
 		$test_secrets,
 		$res_reg,
 		$res_cfg_repo,
@@ -622,7 +625,18 @@ try {
 		$llm_registry,
 		$llm_cfg_repo,
 		$articles,
-		new FeatureManager( FeatureManager::EDITION_PREMIUM ),
+		new FeatureManager(
+			EntitlementResolver::from_state(
+				array(
+					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+					'status'        => LicenseStatus::ACTIVE,
+					'license_type'  => LicenseStatus::TYPE_ANNUAL,
+					'plan'          => 'pro_annual',
+					'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
+					'server_issued' => true,
+				)
+			)
+		),
 		$test_secrets,
 		$res_reg,
 		$res_cfg_repo,
@@ -725,7 +739,18 @@ try {
 		$llm_registry,
 		$llm_cfg_repo,
 		$articles,
-		new FeatureManager( FeatureManager::EDITION_PREMIUM ),
+		new FeatureManager(
+			EntitlementResolver::from_state(
+				array(
+					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+					'status'        => LicenseStatus::ACTIVE,
+					'license_type'  => LicenseStatus::TYPE_ANNUAL,
+					'plan'          => 'pro_annual',
+					'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
+					'server_issued' => true,
+				)
+			)
+		),
 		$test_secrets,
 		$err_tavily_reg,
 		$res_cfg_repo,
@@ -775,7 +800,18 @@ try {
 		$llm_registry,
 		$llm_cfg_repo,
 		$articles,
-		new FeatureManager( FeatureManager::EDITION_PREMIUM ),
+		new FeatureManager(
+			EntitlementResolver::from_state(
+				array(
+					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+					'status'        => LicenseStatus::ACTIVE,
+					'license_type'  => LicenseStatus::TYPE_ANNUAL,
+					'plan'          => 'pro_annual',
+					'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
+					'server_issued' => true,
+				)
+			)
+		),
 		$test_secrets,
 		$zero_src_reg,
 		$res_cfg_repo,
@@ -853,7 +889,18 @@ try {
 		$t1_llm_reg,
 		$llm_cfg_repo,
 		$articles,
-		new FeatureManager( FeatureManager::EDITION_PREMIUM ),
+		new FeatureManager(
+			EntitlementResolver::from_state(
+				array(
+					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+					'status'        => LicenseStatus::ACTIVE,
+					'license_type'  => LicenseStatus::TYPE_ANNUAL,
+					'plan'          => 'pro_annual',
+					'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
+					'server_issued' => true,
+				)
+			)
+		),
 		$test_secrets,
 		$t1_res_reg,
 		$res_cfg_repo,
@@ -968,7 +1015,18 @@ try {
 		$t2_llm_reg,
 		$llm_cfg_repo,
 		$articles,
-		new FeatureManager( FeatureManager::EDITION_PREMIUM ),
+		new FeatureManager(
+			EntitlementResolver::from_state(
+				array(
+					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+					'status'        => LicenseStatus::ACTIVE,
+					'license_type'  => LicenseStatus::TYPE_ANNUAL,
+					'plan'          => 'pro_annual',
+					'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
+					'server_issued' => true,
+				)
+			)
+		),
 		$test_secrets,
 		$res_reg,
 		$res_cfg_repo,

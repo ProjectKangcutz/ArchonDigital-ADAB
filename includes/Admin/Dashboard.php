@@ -111,9 +111,12 @@ final class Dashboard {
 								<?php echo $schema_ok ? esc_html__( 'Up to date', 'archondigital-autoblog' ) : esc_html__( 'Migration pending', 'archondigital-autoblog' ); ?>
 							</span>
 						</dd>
-						<dt><?php echo esc_html__( 'Edition (internal test config)', 'archondigital-autoblog' ); ?></dt>
+						<dt><?php echo esc_html__( 'Edition & License', 'archondigital-autoblog' ); ?></dt>
 						<dd>
 							<span class="adab-badge adab-badge--edition"><?php echo esc_html( strtoupper( $edition ) ); ?></span>
+							<span class="adab-badge adab-badge--<?php echo $features->is_premium() ? 'ok' : 'edition'; ?>">
+								<?php echo esc_html( str_replace( '_', ' ', $features->license_status() ) ); ?>
+							</span>
 						</dd>
 					</dl>
 				</section>
