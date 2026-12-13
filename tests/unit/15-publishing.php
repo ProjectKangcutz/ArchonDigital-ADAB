@@ -246,7 +246,7 @@ try {
 			update_post_meta( $post_id, ArticleRepository::META_KEYWORD, $primary_kw );
 		}
 		update_post_meta( $post_id, ArticleRepository::META_RESEARCH_MODE, $mode );
-		update_post_meta( $post_id, ArticleRepository::META_GENERATION_TOKEN, $tok );
+		update_post_meta( $post_id, ArticleRepository::META_TOKEN, $tok );
 
 		$now = Database::now_utc();
 		$wpdb->insert(
