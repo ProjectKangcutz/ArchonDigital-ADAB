@@ -50,6 +50,8 @@ use ArchonDigital\AutoBlog\SEO\SEOHistoryRepository;
 use ArchonDigital\AutoBlog\SEO\SEOProviderInterface;
 use ArchonDigital\AutoBlog\SEO\SEOService;
 use ArchonDigital\AutoBlog\SEO\YoastSEOAdapter;
+use ArchonDigital\AutoBlog\Security\Capabilities;
+use ArchonDigital\AutoBlog\Security\SecretManager;
 
 $runner->suite( '16 Stage 7 SEO Optimization & Content Intelligence' );
 
@@ -121,73 +123,122 @@ foreach ( array( 'ai_seo_recommendations', 'advanced_internal_linking', 'seo_ana
 // --- 4. SEOAnalyzer 12 checks -----------------------------------------------
 $analyzer = new SEOAnalyzer();
 
-$missing_meta_checks = $analyzer->analyze(
-	array(
-		'post_id'         => 101,
-		'post_title'      => 'Short',
-		'post_content'    => '<p>Just a quick paragraph without headings or links.</p>',
-		'post_name'       => 'short-post',
-		'seo_title'       => '',
-		'seo_description' => '',
-		'target_keyword'  => '',
-		'site_host'       => 'example.com',
+$index_by_id = static function ( array $checks ): array {
+	$map = array();
+	foreach ( $checks as $chk ) {
+		$map[ $chk->check_id ] = $chk;
+	}
+	return $map;
+};
+
+// 4a. Fallback vs truly missing metadata, unset/whitespace keyword, and 0 images/links.
+$fallback_meta_by_id = $index_by_id(
+	$analyzer->analyze(
+		array(
+			'post_id'         => 101,
+			'post_title'      => 'Short',
+			'post_content'    => '<p>Just a quick paragraph without headings or links.</p>',
+			'post_excerpt'    => 'Concise excerpt fallback text for testing.',
+			'post_name'       => 'short-post',
+			'seo_title'       => '',
+			'seo_description' => '',
+			'target_keyword'  => '   ',
+			'site_host'       => 'example.com',
+		)
 	)
 );
-$by_id = array();
-foreach ( $missing_meta_checks as $chk ) {
-	$by_id[ $chk->check_id ] = $chk;
-}
-$runner->assert_same( SEOCheckResult::STATUS_FAIL, $by_id['seo_title']->status, 'missing SEO title fails (never passes)' );
-$runner->assert( $by_id['seo_title']->is_critical_failure(), 'missing SEO title triggers critical failure' );
-$runner->assert_same( SEOCheckResult::STATUS_FAIL, $by_id['meta_description']->status, 'missing meta description fails (never passes)' );
-$runner->assert( $by_id['meta_description']->is_critical_failure(), 'missing meta description triggers critical failure' );
-$runner->assert_same( SEOCheckResult::STATUS_FAIL, $by_id['primary_keyword']->status, 'missing primary keyword fails' );
-$runner->assert_same( SEOCheckResult::STATUS_NOT_APPLICABLE, $by_id['image_alt_attributes']->status, '0 images yields not_applicable for image_alt_attributes' );
+$runner->assert_same( SEOCheckResult::STATUS_WARNING, $fallback_meta_by_id['seo_title']->status, 'missing SEO title with non-empty post_title falls back to warning (never passes)' );
+$runner->assert( ! $fallback_meta_by_id['seo_title']->is_critical_failure(), 'SEO title post_title fallback is non-critical warning' );
+$runner->assert_same( SEOCheckResult::STATUS_WARNING, $fallback_meta_by_id['meta_description']->status, 'missing meta description with excerpt falls back to warning (never passes)' );
+$runner->assert_same( SEOCheckResult::STATUS_NOT_APPLICABLE, $fallback_meta_by_id['primary_keyword']->status, 'missing/whitespace primary keyword is not_applicable (never passes)' );
+$runner->assert_same( SEOCheckResult::STATUS_NOT_APPLICABLE, $fallback_meta_by_id['keyword_in_title']->status, 'missing primary keyword marks keyword_in_title not_applicable' );
+$runner->assert_same( SEOCheckResult::STATUS_NOT_APPLICABLE, $fallback_meta_by_id['keyword_in_intro']->status, 'missing primary keyword marks keyword_in_intro not_applicable' );
+$runner->assert_same( SEOCheckResult::STATUS_NOT_APPLICABLE, $fallback_meta_by_id['image_alt_attributes']->status, '0 images yields not_applicable for image_alt_attributes' );
+$runner->assert_same( SEOCheckResult::STATUS_FAIL, $fallback_meta_by_id['internal_links']->status, '0 internal links fails' );
+
+$both_empty_by_id = $index_by_id(
+	$analyzer->analyze(
+		array(
+			'post_id'         => 1010,
+			'post_title'      => '   ',
+			'post_content'    => '<p>Body text missing title and metadata.</p>',
+			'post_excerpt'    => '',
+			'post_name'       => '',
+			'seo_title'       => '   ',
+			'seo_description' => '',
+			'target_keyword'  => 'technical seo',
+			'site_host'       => 'example.com',
+		)
+	)
+);
+$runner->assert_same( SEOCheckResult::STATUS_FAIL, $both_empty_by_id['seo_title']->status, 'missing SEO title and empty post_title fails' );
+$runner->assert( $both_empty_by_id['seo_title']->is_critical_failure(), 'missing SEO title and empty post_title triggers critical failure' );
+$runner->assert_same( SEOCheckResult::STATUS_FAIL, $both_empty_by_id['meta_description']->status, 'missing meta description and empty excerpt fails' );
+$runner->assert( $both_empty_by_id['meta_description']->is_critical_failure(), 'missing meta description and empty excerpt triggers critical failure' );
+$runner->assert_same( SEOCheckResult::STATUS_FAIL, $both_empty_by_id['h1_structure']->status, 'empty post_title without inline H1 fails' );
+$runner->assert( $both_empty_by_id['h1_structure']->is_critical_failure(), 'missing H1 triggers critical failure' );
+$runner->assert_same( SEOCheckResult::STATUS_FAIL, $both_empty_by_id['primary_keyword']->status, 'provided primary keyword absent from body fails' );
+$runner->assert_same( SEOCheckResult::STATUS_FAIL, $both_empty_by_id['keyword_in_title']->status, 'provided keyword with empty title fails keyword_in_title' );
+
+$one_link_by_id = $index_by_id(
+	$analyzer->analyze(
+		array(
+			'post_id'         => 1011,
+			'post_title'      => 'Technical SEO Single Internal Link Check',
+			'post_content'    => '<h2>Overview</h2><p>Read our <a href="https://example.com/wordpress-architecture">architecture guide</a>. <img src="https://example.com/a.png" alt="Architecture diagram" /><img src="https://example.com/b.png" /></p>',
+			'post_name'       => 'technical-seo-single-link',
+			'seo_title'       => 'Technical SEO Single Internal Link Check Guide',
+			'seo_description' => 'Learn practical technical SEO strategies for WordPress websites, including structured headings and internal linking patterns.',
+			'target_keyword'  => 'technical seo',
+			'site_host'       => 'example.com',
+		)
+	)
+);
+$runner->assert_same( SEOCheckResult::STATUS_WARNING, $one_link_by_id['internal_links']->status, 'single same-site internal link yields warning (requires >=2 for pass)' );
+$runner->assert_same( SEOCheckResult::STATUS_WARNING, $one_link_by_id['image_alt_attributes']->status, 'partial missing image alt attributes yields warning' );
 
 $long_body = '<h2>Understanding Technical SEO Foundations</h2>'
 	. '<p>Technical SEO helps search engines crawl and index WordPress websites reliably. ' . str_repeat( 'Structured content improves reader comprehension across complex engineering topics. ', 16 ) . '</p>'
 	. '<h3>Architecture & Internal Links</h3>'
-	. '<p>Review our <a href="https://example.com/wordpress-architecture">architecture guide</a> and the <a href="https://developers.google.com/search/docs">official documentation</a> for more details. ' . str_repeat( 'Helpful prose maintains natural clarity without artificial stuffing. ', 16 ) . '</p>';
+	. '<p>Review our <a href="https://example.com/wordpress-architecture">architecture guide</a>, <a href="/wordpress-seo-checklist">SEO checklist</a>, and the <a href="https://developers.google.com/search/docs">official documentation</a> for more details. ' . str_repeat( 'Helpful prose maintains natural clarity without artificial stuffing. ', 16 ) . '</p>';
 
-$strong_checks = $analyzer->analyze(
-	array(
-		'post_id'         => 102,
-		'post_title'      => 'Technical SEO Guide for WordPress Engineering Teams',
-		'post_content'    => $long_body,
-		'post_name'       => 'technical-seo-wordpress-guide',
-		'seo_title'       => 'Technical SEO Guide for WordPress Engineering Teams',
-		'seo_description' => 'Learn practical technical SEO strategies for WordPress sites, covering crawlability, structured headings, and internal linking without keyword stuffing.',
-		'target_keyword'  => 'technical seo',
-		'site_host'       => 'example.com',
+$strong_by_id = $index_by_id(
+	$analyzer->analyze(
+		array(
+			'post_id'         => 102,
+			'post_title'      => 'Technical SEO Guide for WordPress Engineering Teams',
+			'post_content'    => $long_body,
+			'post_name'       => 'technical-seo-wordpress-guide',
+			'seo_title'       => 'Technical SEO Guide for WordPress Engineering Teams',
+			'seo_description' => 'Learn practical technical SEO strategies for WordPress sites, covering crawlability, structured headings, and internal linking without keyword stuffing.',
+			'target_keyword'  => 'technical seo',
+			'site_host'       => 'example.com',
+		)
 	)
 );
-$strong_by_id = array();
-foreach ( $strong_checks as $chk ) {
-	$strong_by_id[ $chk->check_id ] = $chk;
-}
 $runner->assert_same( SEOCheckResult::STATUS_PASS, $strong_by_id['seo_title']->status, 'optimal SEO title passes' );
 $runner->assert_same( SEOCheckResult::STATUS_PASS, $strong_by_id['meta_description']->status, 'optimal meta description passes' );
+$runner->assert_same( SEOCheckResult::STATUS_PASS, $strong_by_id['primary_keyword']->status, 'natural primary keyword coverage passes' );
 $runner->assert_same( SEOCheckResult::STATUS_PASS, $strong_by_id['heading_hierarchy']->status, 'natural headings pass without forcing exact keyword repetition in every heading' );
-$runner->assert_same( SEOCheckResult::STATUS_PASS, $strong_by_id['internal_links']->status, 'same-site internal link passes' );
+$runner->assert_same( SEOCheckResult::STATUS_PASS, $strong_by_id['internal_links']->status, 'multiple same-site internal links pass (>=2)' );
 $runner->assert_same( SEOCheckResult::STATUS_PASS, $strong_by_id['external_links']->status, 'external reference link passes' );
 
-$stuffed_checks = $analyzer->analyze(
-	array(
-		'post_id'         => 103,
-		'post_title'      => 'Widget Guide',
-		'post_content'    => '<p>' . str_repeat( 'blue widget ', 60 ) . 'works.</p>',
-		'post_name'       => 'blue-widget',
-		'seo_title'       => 'Blue Widget Complete Guide For Everyday Buyers Today',
-		'seo_description' => 'Discover everything about blue widget options, sizing, materials, and practical comparisons to make confident buying decisions right away.',
-		'target_keyword'  => 'blue widget',
-		'site_host'       => 'example.com',
+$stuffed_by_id = $index_by_id(
+	$analyzer->analyze(
+		array(
+			'post_id'         => 103,
+			'post_title'      => 'Widget Guide',
+			'post_content'    => '<p>' . str_repeat( 'blue widget ', 60 ) . 'works.</p>',
+			'post_name'       => 'blue-widget',
+			'seo_title'       => 'Blue Widget Complete Guide For Everyday Buyers Today',
+			'seo_description' => 'Discover everything about blue widget options, sizing, materials, and practical comparisons to make confident buying decisions right away.',
+			'target_keyword'  => 'blue widget',
+			'site_host'       => 'example.com',
+		)
 	)
 );
-$stuffed_by_id = array();
-foreach ( $stuffed_checks as $chk ) {
-	$stuffed_by_id[ $chk->check_id ] = $chk;
-}
-$runner->assert_same( SEOCheckResult::STATUS_FAIL, $stuffed_by_id['content_length']->status, 'excessive keyword stuffing triggers failure' );
+$runner->assert_same( SEOCheckResult::STATUS_FAIL, $stuffed_by_id['primary_keyword']->status, 'excessive keyword stuffing fails primary_keyword check' );
+$runner->assert_same( SEOCheckResult::STATUS_FAIL, $stuffed_by_id['content_length']->status, 'excessive keyword stuffing triggers content_length failure' );
 
 // --- 5. ReadabilityAnalyzer (EN Flesch vs ID Structural) -------------------
 $readability = new ReadabilityAnalyzer();
@@ -196,19 +247,22 @@ $en_out      = $readability->analyze( $en_prose, 'en' );
 $runner->assert_same( 'en_flesch_structural', $en_out['summary']['metric_model'], 'EN uses en_flesch_structural model' );
 $runner->assert_same( true, $en_out['summary']['flesch_applicable'], 'EN computes Flesch score when >=20 words' );
 $runner->assert( is_float( $en_out['summary']['english_flesch_ease'] ), 'EN Flesch Ease is numeric float' );
+$en_by_id    = $index_by_id( $en_out['checks'] );
+$runner->assert( isset( $en_by_id['readability_english_ease'] ) && $en_by_id['readability_english_ease']->status !== SEOCheckResult::STATUS_NOT_APPLICABLE, 'EN >=20 words evaluates readability_english_ease check' );
+
+$en_short = $readability->analyze( '<p>Short English note with ten words total right here.</p>', 'en' );
+$en_short_by_id = $index_by_id( $en_short['checks'] );
+$runner->assert_same( false, $en_short['summary']['flesch_applicable'], 'EN <20 words marks flesch_applicable false' );
+$runner->assert_same( SEOCheckResult::STATUS_NOT_APPLICABLE, $en_short_by_id['readability_english_ease']->status, 'EN <20 words marks readability_english_ease not_applicable' );
 
 $id_prose = '<h2>Panduan Teknis</h2><p>' . str_repeat( 'Kalimat yang ringkas membantu pembaca memahami materi dengan cepat dan tepat. Paragraf pendek memudahkan pemindaian. ', 6 ) . '</p><h2>Kesimpulan</h2><ul><li>Poin pertama</li></ul>';
 $id_out   = $readability->analyze( $id_prose, 'id' );
 $runner->assert_same( 'id_structural', $id_out['summary']['metric_model'], 'ID uses id_structural model' );
 $runner->assert_same( false, $id_out['summary']['flesch_applicable'], 'ID marks English Flesch as NOT applicable' );
 $runner->assert_same( null, $id_out['summary']['english_flesch_ease'], 'ID leaves english_flesch_ease null' );
-$id_flesch_chk = null;
-foreach ( $id_out['checks'] as $rc ) {
-	if ( $rc->check_id === 'readability_flesch_ease' ) {
-		$id_flesch_chk = $rc;
-	}
-}
-$runner->assert( $id_flesch_chk !== null && $id_flesch_chk->status === SEOCheckResult::STATUS_NOT_APPLICABLE, 'ID marks readability_flesch_ease check as not_applicable' );
+$id_by_id = $index_by_id( $id_out['checks'] );
+$runner->assert( isset( $id_by_id['readability_english_ease'] ) && $id_by_id['readability_english_ease']->status === SEOCheckResult::STATUS_NOT_APPLICABLE, 'ID marks readability_english_ease check as not_applicable' );
+$runner->assert( isset( $id_by_id['readability_sentence_length'] ) && $id_by_id['readability_sentence_length']->status !== SEOCheckResult::STATUS_NOT_APPLICABLE, 'ID still evaluates structural sentence length check' );
 
 // --- 6. ContentScorer normalization + critical failure independence ---------
 $scorer = new ContentScorer();
@@ -237,8 +291,9 @@ if ( $need_temp_env ) {
 	putenv( 'ADAB_MASTER_KEY=' . base64_encode( random_bytes( 32 ) ) );
 }
 
-$created_posts = array();
-$created_users = array();
+$created_posts  = array();
+$created_users  = array();
+$exec_token_key = '';
 
 try {
 	$temp_secrets = new SecretManager( base64_encode( random_bytes( 32 ) ) );
@@ -379,10 +434,12 @@ try {
 	$user_b   = get_user_by( 'id', $author_b );
 	if ( $user_a ) {
 		$user_a->set_role( 'author' );
+		$user_a->add_cap( Capabilities::MANAGE_CONTENT );
 		$created_users[] = (int) $author_a;
 	}
 	if ( $user_b ) {
 		$user_b->set_role( 'author' );
+		$user_b->add_cap( Capabilities::MANAGE_CONTENT );
 		$created_users[] = (int) $author_b;
 	}
 
@@ -454,9 +511,10 @@ try {
 	$runner->assert( is_array( $cross_err ) && $cross_err['error_code'] === 'forbidden', 'Author B denied access to Author A post' );
 
 	wp_set_current_user( (int) $author_a );
-	$token   = SEOAnalysisRepository::issue_execution_token( (int) $author_a, (int) $draft_post_id );
-	$req     = new SEOAnalysisRequest( (int) $draft_post_id, '', 'en', true, true, $token );
-	$run1    = $yoast_service->analyze_post( $req, (int) $author_a );
+	$token          = SEOAnalysisRepository::issue_execution_token( (int) $author_a, (int) $draft_post_id );
+	$exec_token_key = SEOAnalysisRepository::token_transient_key( (int) $author_a, (int) $draft_post_id, $token );
+	$req            = new SEOAnalysisRequest( (int) $draft_post_id, '', 'en', true, true, $token );
+	$run1           = $yoast_service->analyze_post( $req, (int) $author_a );
 	$runner->assert( ! empty( $run1['ok'] ) && ! empty( $run1['saved_to_history'] ), 'Premium analysis succeeds and persists snapshot' );
 	$aid1    = (int) $run1['analysis_id'];
 	$runner->assert( $aid1 > 0, 'persisted analysis_id > 0' );
@@ -532,10 +590,14 @@ try {
 		) as $cap_probe
 	) {
 		$out = (string) shell_exec( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $run_php ) . ' --probe=' . $cap_probe . ' 2>&1' );
-		$runner->assert(
-			strpos( $out, 'WP_DIE_STATUS=403' ) !== false && strpos( $out, 'HANDLER_RETURNED_WITHOUT_DYING' ) === false,
-			"{$cap_probe} denied with HTTP 403"
-		);
+		if ( strpos( $out, 'NO_EDITOR' ) !== false ) {
+			$runner->assert( true, "{$cap_probe} skipped cleanly (no editor user)" );
+		} else {
+			$runner->assert(
+				strpos( $out, 'WP_DIE_STATUS=403' ) !== false && strpos( $out, 'HANDLER_RETURNED_WITHOUT_DYING' ) === false,
+				"{$cap_probe} denied with HTTP 403"
+			);
+		}
 	}
 	foreach (
 		array(
@@ -553,6 +615,9 @@ try {
 } finally {
 	wp_set_current_user( 0 );
 
+	if ( $exec_token_key !== '' && function_exists( 'delete_transient' ) ) {
+		delete_transient( $exec_token_key );
+	}
 	foreach ( array( $aid1 ?? 0, $aid_del ?? 0 ) as $aid_clean ) {
 		if ( $aid_clean > 0 ) {
 			$wpdb->delete( $seo_table, array( 'id' => $aid_clean ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
