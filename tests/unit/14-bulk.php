@@ -448,10 +448,8 @@ try {
 		}
 	);
 
-	$mock_prov_reg = new ProviderRegistry();
-	$mock_prov_reg->register( new GeminiProvider( $mock_llm_transport ) );
-	$mock_res_reg = new ResearchProviderRegistry();
-	$mock_res_reg->register( new TavilyProvider( $mock_res_transport ) );
+	$mock_prov_reg = new ProviderRegistry( $mock_llm_transport );
+	$mock_res_reg  = new ResearchProviderRegistry( $mock_res_transport );
 
 	$prem_features = new FeatureManager(
 		EntitlementResolver::for_testing(
