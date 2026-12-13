@@ -13,7 +13,8 @@
  *   malformed/partial-invalid maps (rejected fail-closed to Free).
  * - Trial validation enforces strict boolean `server_issued === true`, valid
  *   required `trial_started_at` and `expires_at` UTC timestamps,
- *   `trial_started_at < expires_at`, duration <= 30 days, and future expiry.
+ *   `trial_started_at < expires_at`, exact duration === 30 days (2592000s),
+ *   and future expiry.
  *
  * @package ArchonDigital\AutoBlog
  */
@@ -27,9 +28,14 @@ defined( 'ABSPATH' ) || exit;
 final class EntitlementResolver {
 
 	/**
-	 * Maximum duration for the 30-day Full Access Trial policy (in seconds).
+	 * Exact duration for the 30-day Full Access Trial policy (in seconds).
 	 */
-	public const MAX_TRIAL_DURATION_SECONDS = 2592000; // 30 * 86400
+	public const EXACT_TRIAL_DURATION_SECONDS = 2592000; // 30 * 86400
+
+	/**
+	 * Backwards-compatible alias for the 30-day trial policy duration (in seconds).
+	 */
+	public const MAX_TRIAL_DURATION_SECONDS = self::EXACT_TRIAL_DURATION_SECONDS;
 
 	/**
 	 * Explicit per-provider plan/product policy mapping to tier, allowed
@@ -306,8 +312,8 @@ final class EntitlementResolver {
 			if ( $started_ts >= $expires_ts ) {
 				return $deny( LicenseStatus::FREE, 'trial_start_after_expiry' );
 			}
-			if ( ( $expires_ts - $started_ts ) > self::MAX_TRIAL_DURATION_SECONDS ) {
-				return $deny( LicenseStatus::FREE, 'trial_duration_exceeds_policy' );
+			if ( ( $expires_ts - $started_ts ) !== self::EXACT_TRIAL_DURATION_SECONDS ) {
+				return $deny( LicenseStatus::FREE, 'trial_duration_invalid' );
 			}
 			if ( $expires_ts <= $now_utc ) {
 				return $deny( LicenseStatus::TRIAL_EXPIRED, 'trial_expired' );

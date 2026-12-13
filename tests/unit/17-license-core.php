@@ -8,7 +8,7 @@
  *   malformed, unknown feature, & partial-valid + partial-invalid wholesale rejection
  * - Test fixture & DI context guards (CLI + ADAB_RUNNING_TESTS only)
  * - Strict trial validation: server_issued === true, mandatory trial_started_at & expires_at,
- *   start < expiry, <= 30 days policy, & valid UTC calendar dates
+ *   start < expiry, exact 30-day (2592000s) policy, & valid UTC calendar dates
  * - Rejection of production overrides (ADAB_EDITION, adab_edition, string 'premium' ctor)
  * - Secret/plaintext license key & key_fingerprint exclusion in LicenseRepository & Logger
  * - Unimplemented Premium features locked & Stage 1–7 schema compatibility checks
@@ -37,7 +37,7 @@ foreach ( array( LicenseStatus::class, LicenseRepository::class, EntitlementReso
 
 $fixed_now      = 1780000000; // 2026-05-27T19:06:40Z deterministic clock.
 $trial_start    = gmdate( 'Y-m-d H:i:s', $fixed_now - 3600 );
-$trial_expires  = gmdate( 'Y-m-d H:i:s', ( $fixed_now - 3600 ) + EntitlementResolver::MAX_TRIAL_DURATION_SECONDS ); // Exactly 30 days from start, still active at $fixed_now.
+$trial_expires  = gmdate( 'Y-m-d H:i:s', ( $fixed_now - 3600 ) + EntitlementResolver::EXACT_TRIAL_DURATION_SECONDS ); // Exactly 30 days (2592000s) from start, still active at $fixed_now.
 $future_utc     = gmdate( 'Y-m-d H:i:s', $fixed_now + 86400 * 30 );
 $past_utc       = gmdate( 'Y-m-d H:i:s', $fixed_now - 60 );
 $clock_fn       = static function () use ( $fixed_now ): int {
@@ -122,6 +122,11 @@ $trial_cases_fail = array(
 		'trial_started_at' => $trial_start,
 		'expires_at'       => $trial_expires,
 	),
+	'server_issued string "true"' => array(
+		'server_issued'    => 'true',
+		'trial_started_at' => $trial_start,
+		'expires_at'       => $trial_expires,
+	),
 	'server_issued string "false"' => array(
 		'server_issued'    => 'false',
 		'trial_started_at' => $trial_start,
@@ -165,6 +170,11 @@ $trial_cases_fail = array(
 		'trial_started_at' => $trial_start,
 		'expires_at'       => 'not-a-timestamp',
 	),
+	'non-UTC ISO timestamp format' => array(
+		'server_issued'    => true,
+		'trial_started_at' => gmdate( 'c', $fixed_now - 3600 ),
+		'expires_at'       => $trial_expires,
+	),
 	'trial_started_at equals expires_at' => array(
 		'server_issued'    => true,
 		'trial_started_at' => $future_utc,
@@ -175,10 +185,20 @@ $trial_cases_fail = array(
 		'trial_started_at' => $future_utc,
 		'expires_at'       => $trial_start,
 	),
+	'trial duration < 30 days (29d 23h)' => array(
+		'server_issued'    => true,
+		'trial_started_at' => $trial_start,
+		'expires_at'       => gmdate( 'Y-m-d H:i:s', ( $fixed_now - 3600 ) + ( 29 * 86400 ) + ( 23 * 3600 ) ),
+	),
+	'trial duration < 30 days (30d - 1s)' => array(
+		'server_issued'    => true,
+		'trial_started_at' => $trial_start,
+		'expires_at'       => gmdate( 'Y-m-d H:i:s', ( $fixed_now - 3600 ) + EntitlementResolver::EXACT_TRIAL_DURATION_SECONDS - 1 ),
+	),
 	'trial duration > 30 days (30d + 1s)' => array(
 		'server_issued'    => true,
 		'trial_started_at' => $trial_start,
-		'expires_at'       => gmdate( 'Y-m-d H:i:s', ( $fixed_now - 3600 ) + EntitlementResolver::MAX_TRIAL_DURATION_SECONDS + 1 ),
+		'expires_at'       => gmdate( 'Y-m-d H:i:s', ( $fixed_now - 3600 ) + EntitlementResolver::EXACT_TRIAL_DURATION_SECONDS + 1 ),
 	),
 	'trial duration > 30 days (31d)' => array(
 		'server_issued'    => true,
@@ -226,7 +246,7 @@ $trial_past_expiry_fm = new FeatureManager(
 			'license_type'     => LicenseStatus::TYPE_TRIAL,
 			'plan'             => 'trial_30d',
 			'server_issued'    => true,
-			'trial_started_at' => gmdate( 'Y-m-d H:i:s', $fixed_now - 86400 * 10 ),
+			'trial_started_at' => gmdate( 'Y-m-d H:i:s', ( $fixed_now - 60 ) - EntitlementResolver::EXACT_TRIAL_DURATION_SECONDS ),
 			'expires_at'       => $past_utc,
 		),
 		$fixed_now
@@ -557,7 +577,7 @@ try {
 	$runner->assert( ! $net_res['ok'] && $net_res['error_code'] === LicenseStatus::ERROR_NETWORK, 'Network failure preserves network_error category' );
 	$runner->assert( ! ( new FeatureManager() )->is_premium(), 'Network failure never grants Premium' );
 
-	// 8c. Provider returning trial with string server_issued='false' or >30d duration is rejected fail-closed!
+	// 8c. Provider returning trial with string server_issued='false' or non-30d duration (e.g. 29d 23h) is rejected fail-closed!
 	$forged_trial_provider = new class( $trial_start, gmdate( 'Y-m-d H:i:s', ( $fixed_now - 3600 ) + 86400 * 35 ) ) implements LicenseProviderInterface {
 		private $s;
 		private $e;
@@ -584,8 +604,37 @@ try {
 	};
 	$mgr_forged_trial = new LicenseManager( $repo, array( $forged_trial_provider ), null, $clock_fn );
 	$forged_res       = $mgr_forged_trial->activate( LicenseStatus::PROVIDER_ARCHONDIGITAL );
-	$runner->assert( ! $forged_res['ok'] && $forged_res['error_code'] === LicenseStatus::ERROR_INVALID_RESPONSE, 'LicenseManager rejects trial with non-boolean server_issued or >30d duration' );
+	$runner->assert( ! $forged_res['ok'] && $forged_res['error_code'] === LicenseStatus::ERROR_INVALID_RESPONSE, 'LicenseManager rejects trial with non-boolean server_issued or non-30d duration' );
 	$runner->assert( ! ( new FeatureManager() )->is_premium(), 'Rejected trial never grants Premium' );
+
+	$short_trial_provider = new class( $trial_start, gmdate( 'Y-m-d H:i:s', ( $fixed_now - 3600 ) + ( 29 * 86400 ) + ( 23 * 3600 ) ) ) implements LicenseProviderInterface {
+		private $s;
+		private $e;
+		public function __construct( string $s, string $e ) { $this->s = $s; $this->e = $e; }
+		public function id(): string { return LicenseStatus::PROVIDER_ARCHONDIGITAL; }
+		public function label(): string { return 'ArchonDigital Short Trial Mock'; }
+		public function activate( array $payload ): array {
+			return array(
+				'ok'               => true,
+				'status'           => LicenseStatus::TRIAL_ACTIVE,
+				'license_type'     => LicenseStatus::TYPE_TRIAL,
+				'provider'         => $this->id(),
+				'plan'             => 'trial_30d',
+				'server_issued'    => true,
+				'trial_started_at' => $this->s,
+				'expires_at'       => $this->e,
+				'error_code'       => '',
+				'message'          => 'Short trial',
+			);
+		}
+		public function validate( array $payload = array() ): array { return $this->activate( $payload ); }
+		public function deactivate( array $payload = array() ): array { return $this->activate( $payload ); }
+		public function get_status( array $payload = array() ): array { return $this->activate( $payload ); }
+	};
+	$mgr_short_trial = new LicenseManager( $repo, array( $short_trial_provider ), null, $clock_fn );
+	$short_res       = $mgr_short_trial->activate( LicenseStatus::PROVIDER_ARCHONDIGITAL );
+	$runner->assert( ! $short_res['ok'] && $short_res['error_code'] === LicenseStatus::ERROR_INVALID_RESPONSE, 'LicenseManager rejects 29d 23h trial that is not exact 30 days' );
+	$runner->assert( ! ( new FeatureManager() )->is_premium(), 'Short non-30d trial never grants Premium' );
 
 	// 8d. Valid activation via mock provider + zero secret & zero fingerprint storage + revocation + deactivation.
 	$raw_test_key   = 'ADAB-LIVE-SECRET-KEY-8F3C';

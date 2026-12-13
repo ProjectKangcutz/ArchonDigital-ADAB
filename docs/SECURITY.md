@@ -164,8 +164,8 @@ are removed:
 - **Strict server-issued trial validation**: `trial_active` grants Premium only
   when `server_issued === true` (strict boolean), both `trial_started_at` and
   `expires_at` are valid UTC `'Y-m-d H:i:s'` calendar timestamps,
-  `trial_started_at < expires_at`, duration `<= 30 days` (`2592000` seconds), and
-  `expires_at > now_utc`. Client clocks never issue trials.
+  `trial_started_at < expires_at`, exact duration `=== 30 days` (`2592000`
+  seconds), and `expires_at > now_utc`. Client clocks never issue trials.
 - **Zero plaintext license keys, secrets, or fingerprints in local storage**:
   `LicenseRepository` persists non-secret metadata only in
   `adab_license_state` (`autoload = false`), stripping `license_key`,
