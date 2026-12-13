@@ -626,6 +626,25 @@ try {
 			'Preflight rejects empty Tavily API key on Web Research mode with research_missing_key'
 		);
 
+		// Whitespace-only encrypted Tavily Research key rejected with research_missing_key.
+		$ws_res_payload = SecretManager::from_config()->encrypt( ' ' );
+		$wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$cfg_table} SET encrypted_key = %s, key_alg = %s, key_nonce = %s, key_tag = %s WHERE provider = %s AND name = %s",
+				$ws_res_payload['ciphertext'],
+				$ws_res_payload['alg'],
+				$ws_res_payload['nonce'],
+				$ws_res_payload['tag'],
+				'tavily',
+				ResearchConfigRepository::SCOPE_NAME
+			)
+		); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$ws_res_res = $prem_service->create_batch( $make_preflight_req( GenerationRequest::MODE_WEB_RESEARCH, 'pf whitespace tavily key' ), $admin_id );
+		$runner->assert(
+			( $ws_res_res['ok'] ?? null ) === false && ( $ws_res_res['error_code'] ?? '' ) === 'research_missing_key',
+			'Preflight rejects whitespace-only decrypted Tavily API key on Web Research mode with research_missing_key'
+		);
+
 		// Tavily SecretDecryptionException fails closed cleanly.
 		$wpdb->query(
 			$wpdb->prepare(
