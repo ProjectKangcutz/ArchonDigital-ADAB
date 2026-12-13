@@ -341,8 +341,65 @@ try {
 		array()
 	);
 	$runner->assert( $ai_good['ok'] === true && count( $ai_good['items'] ) === 1, 'valid AI recommendation JSON parsed cleanly' );
-	$runner->assert( strpos( $ai_good['items'][0]['issue'], '<script>' ) === false, 'AI recommendation HTML tags stripped' );
+	$runner->assert( strpos( $ai_good['items'][0]['issue'], '<script>' ) === false && strpos( $ai_good['items'][0]['issue'], 'alert(1)' ) === false, 'AI recommendation HTML tags stripped' );
 	$runner->assert( strpos( $ai_good['items'][0]['suggestion'], 'sk-1234567890abcdef12345678' ) === false, 'AI recommendation scrubs secret-like tokens' );
+	$runner->assert_same( 'Add clear descriptive subheadings; never include [redacted].', $ai_good['items'][0]['suggestion'], 'AI recommendation replaces token with [redacted] and preserves safe surrounding text' );
+	$runner->assert_same( 'Improves scannability for readers.', $ai_good['items'][0]['reason'], 'AI recommendation leaves safe text without tokens unchanged' );
+	$runner->assert_same( 'H2 sections', $ai_good['items'][0]['target'], 'AI recommendation preserves safe target text' );
+
+	// 7a2: All recommendation text fields (issue, suggestion, reason, target) and local recommendations redact tokens & strip HTML consistently.
+	$multi_field_engine = new RecommendationEngine(
+		$prov_reg,
+		$prov_repo,
+		$temp_secrets,
+		static function () {
+			return wp_json_encode(
+				array(
+					'recommendations' => array(
+						array(
+							'type'       => 'content',
+							'priority'   => 'high',
+							'issue'      => '<b>Avoid</b> embedding AIzaFakeGoogleApiKey1234567890 inside headings',
+							'suggestion' => 'Remove sk-proj-abcdef1234567890abcdef and keep task-management-guide readable.',
+							'reason'     => 'Protecting <img src=x onerror=alert(1)>tvly-1234567890abcdef12 prevents credential exposure.',
+							'target'     => 'Meta sk-1234567890abcdef12345678 section',
+						),
+					),
+				)
+			);
+		}
+	);
+	$ai_fields = $multi_field_engine->generate_ai_recommendations(
+		array(
+			'post_id'      => 102,
+			'post_title'   => 'Test Post',
+			'post_content' => '<p>Body</p>',
+		),
+		array()
+	);
+	$runner->assert( $ai_fields['ok'] === true && count( $ai_fields['items'] ) === 1, 'multi-field AI sanitization recommendation parsed cleanly' );
+	$runner->assert_same( 'Avoid embedding [redacted] inside headings', $ai_fields['items'][0]['issue'], 'issue field strips HTML and redacts Google API key token' );
+	$runner->assert_same( 'Remove [redacted] and keep task-management-guide readable.', $ai_fields['items'][0]['suggestion'], 'suggestion field redacts sk-proj token without altering normal hyphenated words' );
+	$runner->assert_same( 'Protecting [redacted] prevents credential exposure.', $ai_fields['items'][0]['reason'], 'reason field strips unsafe img/onerror HTML and redacts Tavily token' );
+	$runner->assert_same( 'Meta [redacted] section', $ai_fields['items'][0]['target'], 'target field redacts sk- token while preserving safe words' );
+
+	$local_redacted = $mock_engine->build_local_recommendations(
+		array(
+			new SEOCheckResult(
+				'seo_title',
+				'SEO Title',
+				SEOAnalyzer::CAT_ON_PAGE_SEO,
+				SEOCheckResult::STATUS_FAIL,
+				0.0,
+				15.0,
+				true,
+				'Title contains <em>sk-1234567890abcdef12345678</em> leak',
+				'Replace sk-1234567890abcdef12345678 with descriptive keywords.'
+			),
+		)
+	);
+	$runner->assert_same( 'Title contains [redacted] leak', $local_redacted[0]['issue'], 'local recommendation issue shares sanitize_text_field_bounded redaction path' );
+	$runner->assert_same( 'Replace [redacted] with descriptive keywords.', $local_redacted[0]['suggestion'], 'local recommendation suggestion shares sanitize_text_field_bounded redaction path' );
 
 	// 7b: Oversized AI response (> 32 KiB) rejected cleanly without fatal error.
 	$oversized_engine = new RecommendationEngine(
@@ -453,7 +510,7 @@ try {
 		)
 	);
 	$created_posts[] = (int) $draft_post_id;
-	update_post_meta( $draft_post_id, ArticleRepository::META_PRIMARY_KEYWORD, 'technical seo' );
+	update_post_meta( $draft_post_id, ArticleRepository::META_KEYWORD, 'technical seo' );
 	update_post_meta( $draft_post_id, YoastSEOAdapter::META_TITLE, 'Existing Yoast Title' );
 
 	SEOService::save_settings( array( 'target_plugin' => 'auto' ) );

@@ -475,7 +475,30 @@ final class RecommendationEngine {
 	}
 
 	private static function redact_secrets( string $text ): string {
-		$scrubbed = Logger::scrub( array( 'text' => $text ) );
-		return isset( $scrubbed['text'] ) ? (string) $scrubbed['text'] : $text;
+		if ( $text === '' ) {
+			return '';
+		}
+
+		$patterns = array(
+			// OpenAI / Anthropic style secret keys (e.g. sk-..., sk-proj-..., sk-ant-...).
+			'/(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/i' => '[redacted]',
+			// Google / Gemini API keys (AIza...).
+			'/(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{20,}(?![A-Za-z0-9_-])/' => '[redacted]',
+			// Tavily API keys (tvly-...).
+			'/(?<![A-Za-z0-9_-])tvly-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/' => '[redacted]',
+			// GitHub / Slack / AWS well-known key prefixes.
+			'/(?<![A-Za-z0-9_-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|AKIA[0-9A-Z]{16})(?![A-Za-z0-9_-])/' => '[redacted]',
+			// Compact JWT tokens.
+			'/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])/' => '[redacted]',
+		);
+
+		$clean = (string) preg_replace( array_keys( $patterns ), array_values( $patterns ), $text );
+		$clean = (string) preg_replace(
+			'/\b(Bearer)\s+[A-Za-z0-9._~+\/-]{16,}=*(?![A-Za-z0-9._~+\/-])/i',
+			'$1 [redacted]',
+			$clean
+		);
+
+		return $clean;
 	}
 }
