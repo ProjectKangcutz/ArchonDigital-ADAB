@@ -94,17 +94,26 @@ $runner->assert( MigrationManager::run_pending(), 'MigrationManager upgrades cle
 $runner->assert_same( MigrationManager::TARGET_VERSION, MigrationManager::current_version(), 'schema version advances to MigrationManager::TARGET_VERSION' );
 
 // --- 3. FeatureManager & PublishingSettings defaults ------------------------
-$free_fm    = new FeatureManager( EntitlementResolver::for_testing( LicenseRepository::default_state() ) );
-$premium_fm = new FeatureManager(
+require_once dirname( __DIR__ ) . '/lib/LicenseTestHelper.php';
+$pub_kp      = LicenseTestHelper::generate_keypair();
+$pub_lic_now = time();
+$free_fm     = new FeatureManager( EntitlementResolver::for_testing( LicenseRepository::default_state() ) );
+$premium_fm  = new FeatureManager(
 	EntitlementResolver::for_testing(
-		array(
-			'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-			'status'        => LicenseStatus::ACTIVE,
-			'license_type'  => LicenseStatus::TYPE_ANNUAL,
-			'plan'          => 'pro_annual',
-			'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
-			'server_issued' => true,
-		)
+		LicenseTestHelper::signed_archondigital_state(
+			array(
+				'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+				'status'        => LicenseStatus::ACTIVE,
+				'license_type'  => LicenseStatus::TYPE_ANNUAL,
+				'plan'          => 'pro_annual',
+				'expires_at'    => gmdate( 'Y-m-d H:i:s', $pub_lic_now + 86400 ),
+				'server_issued' => true,
+			),
+			$pub_kp['secret_bin'],
+			$pub_lic_now
+		),
+		$pub_lic_now,
+		$pub_kp['verifier']
 	)
 );
 $runner->assert( ! $free_fm->is_available( 'publishing_workflow' ), 'Free edition keeps publishing_workflow locked' );

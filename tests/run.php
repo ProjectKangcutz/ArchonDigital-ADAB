@@ -287,6 +287,55 @@ function run_probe( string $probe ): void {
 		return;
 	}
 
+	if ( $probe === 'license-config-public-key' ) {
+		$kp       = sodium_crypto_sign_keypair();
+		$pk_b64   = base64_encode( sodium_crypto_sign_publickey( $kp ) );
+		$sk_bin   = sodium_crypto_sign_secretkey( $kp );
+
+		if ( ! defined( 'ADAB_LICENSE_PUBLIC_KEY' ) ) {
+			define( 'ADAB_LICENSE_PUBLIC_KEY', $pk_b64 );
+		}
+		if ( ! defined( 'ADAB_LICENSE_API_BASE_URL' ) ) {
+			define( 'ADAB_LICENSE_API_BASE_URL', 'https://license.archondigital.id' );
+		}
+
+		$verifier = \ArchonDigital\AutoBlog\License\LicenseSignatureVerifier::from_config();
+		$provider = new \ArchonDigital\AutoBlog\License\Providers\ArchonDigitalLicenseProvider( null, $verifier );
+		$now_ts   = 1780000000;
+		$site_hash = \ArchonDigital\AutoBlog\License\LicenseRepository::current_site_hash();
+		$payload   = array(
+			'activation_id'       => 'act_probe_01',
+			'expires_at'          => gmdate( 'Y-m-d H:i:s', $now_ts + 86400 ),
+			'grace_until'         => null,
+			'issued_at'           => gmdate( 'Y-m-d H:i:s', $now_ts - 5 ),
+			'license_type'        => \ArchonDigital\AutoBlog\License\LicenseStatus::TYPE_ANNUAL,
+			'offline_ttl_seconds' => 604800,
+			'plan'                => \ArchonDigital\AutoBlog\License\LicenseStatus::PLAN_PRO_ANNUAL,
+			'provider'            => \ArchonDigital\AutoBlog\License\LicenseStatus::PROVIDER_ARCHONDIGITAL,
+			'site_hash'           => $site_hash,
+			'status'              => \ArchonDigital\AutoBlog\License\LicenseStatus::ACTIVE,
+		);
+		$msg = \ArchonDigital\AutoBlog\License\LicenseSignatureVerifier::build_canonical_message( $payload );
+		$sig = is_string( $msg ) ? base64_encode( sodium_crypto_sign_detached( $msg, $sk_bin ) ) : '';
+		$res = $verifier->verify_entitlement_payload(
+			$payload,
+			$sig,
+			\ArchonDigital\AutoBlog\License\LicenseStatus::PROVIDER_ARCHONDIGITAL,
+			$site_hash,
+			$now_ts,
+			'online'
+		);
+
+		$ok = $verifier->is_ready()
+			&& ! $verifier->is_test_override()
+			&& $provider->is_configured()
+			&& $provider->resolve_base_url() === 'https://license.archondigital.id'
+			&& ! empty( $res['ok'] );
+
+		echo $ok ? "LICENSE_CONFIG_PUBLIC_KEY_OK=1\n" : "LICENSE_CONFIG_PUBLIC_KEY_FAIL\n";
+		return;
+	}
+
 	echo "UNKNOWN_PROBE\n";
 }
 

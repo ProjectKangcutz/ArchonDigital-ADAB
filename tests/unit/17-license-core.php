@@ -27,6 +27,8 @@ use ArchonDigital\AutoBlog\License\LicenseRepository;
 use ArchonDigital\AutoBlog\License\LicenseStatus;
 use ArchonDigital\AutoBlog\Logging\Logger;
 
+require_once dirname( __DIR__ ) . '/lib/LicenseTestHelper.php';
+
 $runner->suite( '17 Stage 8A License Core & Entitlements' );
 
 // --- 1. Autoloading ---------------------------------------------------------
@@ -36,6 +38,7 @@ foreach ( array( LicenseStatus::class, LicenseRepository::class, EntitlementReso
 }
 
 $fixed_now      = 1780000000; // 2026-05-27T19:06:40Z deterministic clock.
+$kp17           = LicenseTestHelper::generate_keypair();
 $trial_start    = gmdate( 'Y-m-d H:i:s', $fixed_now - 3600 );
 $trial_expires  = gmdate( 'Y-m-d H:i:s', ( $fixed_now - 3600 ) + EntitlementResolver::EXACT_TRIAL_DURATION_SECONDS ); // Exactly 30 days (2592000s) from start, still active at $fixed_now.
 $future_utc     = gmdate( 'Y-m-d H:i:s', $fixed_now + 86400 * 30 );
@@ -90,16 +93,22 @@ foreach ( $unimplemented_premium_features as $unimpl_key ) {
 // Test 16: Valid 30-day trial enables implemented Premium features & preserves unimplemented locks.
 $trial_active_fm = new FeatureManager(
 	EntitlementResolver::for_testing(
-		array(
-			'provider'         => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-			'status'           => LicenseStatus::TRIAL_ACTIVE,
-			'license_type'     => LicenseStatus::TYPE_TRIAL,
-			'plan'             => 'trial_30d',
-			'server_issued'    => true,
-			'trial_started_at' => $trial_start,
-			'expires_at'       => $trial_expires,
+		LicenseTestHelper::signed_archondigital_state(
+			array(
+				'provider'         => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+				'status'           => LicenseStatus::TRIAL_ACTIVE,
+				'license_type'     => LicenseStatus::TYPE_TRIAL,
+				'plan'             => 'trial_30d',
+				'server_issued'    => true,
+				'trial_started_at' => $trial_start,
+				'issued_at'        => $trial_start,
+				'expires_at'       => $trial_expires,
+			),
+			$kp17['secret_bin'],
+			$fixed_now
 		),
-		$fixed_now
+		$fixed_now,
+		$kp17['verifier']
 	)
 );
 $runner->assert_same( 'premium', $trial_active_fm->edition(), 'Valid 30-day server-issued trial resolves to premium edition' );
@@ -238,18 +247,25 @@ $trial_pending_fm = new FeatureManager(
 );
 $runner->assert( ! $trial_pending_fm->is_premium(), 'Pending trial denies Premium access' );
 
+$trial_past_start = gmdate( 'Y-m-d H:i:s', ( $fixed_now - 60 ) - EntitlementResolver::EXACT_TRIAL_DURATION_SECONDS );
 $trial_past_expiry_fm = new FeatureManager(
 	EntitlementResolver::for_testing(
-		array(
-			'provider'         => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-			'status'           => LicenseStatus::TRIAL_ACTIVE,
-			'license_type'     => LicenseStatus::TYPE_TRIAL,
-			'plan'             => 'trial_30d',
-			'server_issued'    => true,
-			'trial_started_at' => gmdate( 'Y-m-d H:i:s', ( $fixed_now - 60 ) - EntitlementResolver::EXACT_TRIAL_DURATION_SECONDS ),
-			'expires_at'       => $past_utc,
+		LicenseTestHelper::signed_archondigital_state(
+			array(
+				'provider'         => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+				'status'           => LicenseStatus::TRIAL_ACTIVE,
+				'license_type'     => LicenseStatus::TYPE_TRIAL,
+				'plan'             => 'trial_30d',
+				'server_issued'    => true,
+				'trial_started_at' => $trial_past_start,
+				'issued_at'        => $trial_past_start,
+				'expires_at'       => $past_utc,
+			),
+			$kp17['secret_bin'],
+			$fixed_now
 		),
-		$fixed_now
+		$fixed_now,
+		$kp17['verifier']
 	)
 );
 $runner->assert( ! $trial_past_expiry_fm->is_premium(), 'trial_active with past expires_at fails closed to Free' );
@@ -264,6 +280,8 @@ $annual_fm = new FeatureManager(
 			'license_type'  => LicenseStatus::TYPE_ANNUAL,
 			'plan'          => 'pro_annual',
 			'expires_at'    => $future_utc,
+			'verified_at'   => gmdate( 'Y-m-d H:i:s', $fixed_now ),
+			'site_hash'     => LicenseRepository::current_site_hash(),
 			'server_issued' => true,
 		),
 		$fixed_now
@@ -280,15 +298,20 @@ foreach ( $unimplemented_premium_features as $unimpl_key ) {
 
 $lifetime_fm = new FeatureManager(
 	EntitlementResolver::for_testing(
-		array(
-			'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-			'status'        => LicenseStatus::ACTIVE,
-			'license_type'  => LicenseStatus::TYPE_LIFETIME,
-			'plan'          => 'pro_lifetime',
-			'expires_at'    => null,
-			'server_issued' => true,
+		LicenseTestHelper::signed_archondigital_state(
+			array(
+				'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+				'status'        => LicenseStatus::ACTIVE,
+				'license_type'  => LicenseStatus::TYPE_LIFETIME,
+				'plan'          => 'pro_lifetime',
+				'expires_at'    => null,
+				'server_issued' => true,
+			),
+			$kp17['secret_bin'],
+			$fixed_now
 		),
-		$fixed_now
+		$fixed_now,
+		$kp17['verifier']
 	)
 );
 $runner->assert( $lifetime_fm->is_premium(), 'Valid ArchonDigital lifetime license grants Premium without expiry' );
@@ -306,6 +329,8 @@ $paid_expired_fm = new FeatureManager(
 			'license_type' => LicenseStatus::TYPE_ANNUAL,
 			'plan'         => 'pro_annual',
 			'expires_at'   => $past_utc,
+			'verified_at'  => gmdate( 'Y-m-d H:i:s', $fixed_now ),
+			'site_hash'    => LicenseRepository::current_site_hash(),
 		),
 		$fixed_now
 	)
@@ -332,15 +357,20 @@ foreach ( array( LicenseStatus::EXPIRED, LicenseStatus::SUSPENDED, LicenseStatus
 // Test 1: Omitted / null entitlements uses explicit validated plan policy (`grant_all_premium = true`).
 $null_map_fm = new FeatureManager(
 	EntitlementResolver::for_testing(
-		array(
-			'provider'     => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-			'status'       => LicenseStatus::ACTIVE,
-			'license_type' => LicenseStatus::TYPE_ANNUAL,
-			'plan'         => 'pro_annual',
-			'expires_at'   => $future_utc,
-			'entitlements' => null,
+		LicenseTestHelper::signed_archondigital_state(
+			array(
+				'provider'     => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+				'status'       => LicenseStatus::ACTIVE,
+				'license_type' => LicenseStatus::TYPE_ANNUAL,
+				'plan'         => 'pro_annual',
+				'expires_at'   => $future_utc,
+				'entitlements' => null,
+			),
+			$kp17['secret_bin'],
+			$fixed_now
 		),
-		$fixed_now
+		$fixed_now,
+		$kp17['verifier']
 	)
 );
 $runner->assert( $null_map_fm->is_premium() && $null_map_fm->is_available( 'bulk_generation' ), 'Test 1: Explicit null entitlements uses validated plan grant_all_premium policy' );
@@ -348,15 +378,20 @@ $runner->assert( $null_map_fm->is_premium() && $null_map_fm->is_available( 'bulk
 // Test 2: Empty entitlement array [] MUST grant ZERO Premium features (never fail open).
 $empty_map_fm = new FeatureManager(
 	EntitlementResolver::for_testing(
-		array(
-			'provider'     => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-			'status'       => LicenseStatus::ACTIVE,
-			'license_type' => LicenseStatus::TYPE_ANNUAL,
-			'plan'         => 'pro_annual',
-			'expires_at'   => $future_utc,
-			'entitlements' => array(),
+		LicenseTestHelper::signed_archondigital_state(
+			array(
+				'provider'     => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+				'status'       => LicenseStatus::ACTIVE,
+				'license_type' => LicenseStatus::TYPE_ANNUAL,
+				'plan'         => 'pro_annual',
+				'expires_at'   => $future_utc,
+				'entitlements' => array(),
+			),
+			$kp17['secret_bin'],
+			$fixed_now
 		),
-		$fixed_now
+		$fixed_now,
+		$kp17['verifier']
 	)
 );
 $runner->assert( ! $empty_map_fm->is_premium(), 'Test 2: Empty entitlement array [] denies is_premium fail-closed' );
@@ -366,18 +401,23 @@ $runner->assert( $empty_map_fm->is_available( 'article_generation' ), 'Test 2: E
 // Test 3: Valid explicit entitlement map (associative & indexed list).
 $valid_assoc_fm = new FeatureManager(
 	EntitlementResolver::for_testing(
-		array(
-			'provider'     => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-			'status'       => LicenseStatus::ACTIVE,
-			'license_type' => LicenseStatus::TYPE_ANNUAL,
-			'plan'         => 'pro_annual',
-			'expires_at'   => $future_utc,
-			'entitlements' => array(
-				'bulk_generation'        => true,
-				'ai_seo_recommendations' => false,
+		LicenseTestHelper::signed_archondigital_state(
+			array(
+				'provider'     => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+				'status'       => LicenseStatus::ACTIVE,
+				'license_type' => LicenseStatus::TYPE_ANNUAL,
+				'plan'         => 'pro_annual',
+				'expires_at'   => $future_utc,
+				'entitlements' => array(
+					'bulk_generation'        => true,
+					'ai_seo_recommendations' => false,
+				),
 			),
+			$kp17['secret_bin'],
+			$fixed_now
 		),
-		$fixed_now
+		$fixed_now,
+		$kp17['verifier']
 	)
 );
 $runner->assert( $valid_assoc_fm->is_premium(), 'Test 3a: Valid explicit assoc entitlement map enables Premium scope' );
@@ -387,15 +427,20 @@ $runner->assert( ! $valid_assoc_fm->is_available( 'keyword_research' ), 'Test 3a
 
 $valid_list_fm = new FeatureManager(
 	EntitlementResolver::for_testing(
-		array(
-			'provider'     => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-			'status'       => LicenseStatus::ACTIVE,
-			'license_type' => LicenseStatus::TYPE_ANNUAL,
-			'plan'         => 'pro_annual',
-			'expires_at'   => $future_utc,
-			'entitlements' => array( 'keyword_research', 'source_research' ),
+		LicenseTestHelper::signed_archondigital_state(
+			array(
+				'provider'     => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+				'status'       => LicenseStatus::ACTIVE,
+				'license_type' => LicenseStatus::TYPE_ANNUAL,
+				'plan'         => 'pro_annual',
+				'expires_at'   => $future_utc,
+				'entitlements' => array( 'keyword_research', 'source_research' ),
+			),
+			$kp17['secret_bin'],
+			$fixed_now
 		),
-		$fixed_now
+		$fixed_now,
+		$kp17['verifier']
 	)
 );
 $runner->assert( $valid_list_fm->is_available( 'keyword_research' ) && ! $valid_list_fm->is_available( 'bulk_generation' ), 'Test 3b: Valid list entitlement map grants only listed features' );
@@ -416,15 +461,20 @@ $bad_entitlement_maps = array(
 foreach ( $bad_entitlement_maps as $label => $bad_map ) {
 	$fm = new FeatureManager(
 		EntitlementResolver::for_testing(
-			array(
-				'provider'     => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-				'status'       => LicenseStatus::ACTIVE,
-				'license_type' => LicenseStatus::TYPE_ANNUAL,
-				'plan'         => 'pro_annual',
-				'expires_at'   => $future_utc,
-				'entitlements' => $bad_map,
+			LicenseTestHelper::signed_archondigital_state(
+				array(
+					'provider'     => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+					'status'       => LicenseStatus::ACTIVE,
+					'license_type' => LicenseStatus::TYPE_ANNUAL,
+					'plan'         => 'pro_annual',
+					'expires_at'   => $future_utc,
+					'entitlements' => $bad_map,
+				),
+				$kp17['secret_bin'],
+				$fixed_now
 			),
-			$fixed_now
+			$fixed_now,
+			$kp17['verifier']
 		)
 	);
 	$runner->assert( ! $fm->is_premium(), "{$label}: rejects entire mapping fail-closed" );
@@ -437,16 +487,20 @@ $orig_repo_opt  = get_option( LicenseRepository::OPTION_KEY, null );
 try {
 	foreach ( array( 'string' => 'bad', 'partial' => array( 'bulk_generation' => true, 'unknown_key' => true ), 'empty' => array() ) as $case_name => $case_map ) {
 		$saved_case = $repo_test->save(
-			array(
-				'provider'     => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-				'status'       => LicenseStatus::ACTIVE,
-				'license_type' => LicenseStatus::TYPE_ANNUAL,
-				'plan'         => 'pro_annual',
-				'expires_at'   => $future_utc,
-				'entitlements' => $case_map,
+			LicenseTestHelper::signed_archondigital_state(
+				array(
+					'provider'     => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+					'status'       => LicenseStatus::ACTIVE,
+					'license_type' => LicenseStatus::TYPE_ANNUAL,
+					'plan'         => 'pro_annual',
+					'expires_at'   => $future_utc,
+					'entitlements' => $case_map,
+				),
+				$kp17['secret_bin'],
+				$fixed_now
 			)
 		);
-		$fm_saved = new FeatureManager( EntitlementResolver::for_testing_with_repository( $repo_test, $clock_fn ) );
+		$fm_saved = new FeatureManager( EntitlementResolver::for_testing_with_repository( $repo_test, $clock_fn, $kp17['verifier'] ) );
 		$runner->assert( ! $fm_saved->is_premium() && ! $fm_saved->is_available( 'bulk_generation' ), "Persisted entitlement case '{$case_name}' fails closed and never leaks Premium" );
 		if ( $case_name !== 'empty' ) {
 			$runner->assert_same( false, $saved_case['entitlements'], "Repository marks malformed/partial '{$case_name}' map as false instead of empty/null" );
@@ -638,25 +692,40 @@ try {
 
 	// 8d. Valid activation via mock provider + zero secret & zero fingerprint storage + revocation + deactivation.
 	$raw_test_key   = 'ADAB-LIVE-SECRET-KEY-8F3C';
-	$valid_provider = new class( $future_utc ) implements LicenseProviderInterface {
+	$valid_provider = new class( $future_utc, $kp17['secret_bin'], $fixed_now ) implements LicenseProviderInterface {
 		private $exp;
-		public function __construct( string $exp ) { $this->exp = $exp; }
+		private $sk;
+		private $now;
+		public function __construct( string $exp, string $sk, int $now ) {
+			$this->exp = $exp;
+			$this->sk  = $sk;
+			$this->now = $now;
+		}
 		public function id(): string { return LicenseStatus::PROVIDER_ARCHONDIGITAL; }
 		public function label(): string { return 'ArchonDigital Mock'; }
 		public function activate( array $payload ): array {
-			return array(
-				'ok'              => true,
-				'status'          => LicenseStatus::ACTIVE,
-				'license_type'    => LicenseStatus::TYPE_ANNUAL,
-				'provider'        => $this->id(),
-				'plan'            => 'pro_annual',
-				'expires_at'      => $this->exp,
-				'server_issued'   => true,
-				'license_key'     => $payload['license_key'] ?? '', // Repo MUST strip.
-				'key_fingerprint' => hash( 'sha256', (string) ( $payload['license_key'] ?? 'x' ) ), // Repo MUST strip.
-				'api_secret'      => 'super-secret-provider-token', // Repo MUST strip.
-				'error_code'      => '',
-				'message'         => 'Activated.',
+			$signed = LicenseTestHelper::signed_archondigital_state(
+				array(
+					'provider'      => $this->id(),
+					'status'        => LicenseStatus::ACTIVE,
+					'license_type'  => LicenseStatus::TYPE_ANNUAL,
+					'plan'          => 'pro_annual',
+					'expires_at'    => $this->exp,
+					'server_issued' => true,
+				),
+				$this->sk,
+				$this->now
+			);
+			return array_merge(
+				$signed,
+				array(
+					'ok'              => true,
+					'license_key'     => $payload['license_key'] ?? '', // Repo MUST strip.
+					'key_fingerprint' => hash( 'sha256', (string) ( $payload['license_key'] ?? 'x' ) ), // Repo MUST strip.
+					'api_secret'      => 'super-secret-provider-token', // Repo MUST strip.
+					'error_code'      => '',
+					'message'         => 'Activated.',
+				)
 			);
 		}
 		public function validate( array $payload = array() ): array {
@@ -674,7 +743,7 @@ try {
 		public function deactivate( array $payload = array() ): array {
 			return array(
 				'ok'           => true,
-				'status'       => LicenseStatus::FREE,
+				'status'       => LicenseStatus::DEACTIVATED,
 				'license_type' => LicenseStatus::TYPE_FREE,
 				'provider'     => $this->id(),
 				'plan'         => 'free',
@@ -686,8 +755,9 @@ try {
 		public function get_status( array $payload = array() ): array { return $this->activate( $payload ); }
 	};
 
-	$mgr_ok  = new LicenseManager( $repo, array( $valid_provider ), null, $clock_fn );
-	$act_res = $mgr_ok->activate( LicenseStatus::PROVIDER_ARCHONDIGITAL, array( 'license_key' => $raw_test_key ) );
+	$resolver17 = EntitlementResolver::for_testing_with_repository( $repo, $clock_fn, $kp17['verifier'] );
+	$mgr_ok     = new LicenseManager( $repo, array( $valid_provider ), $resolver17, $clock_fn );
+	$act_res    = $mgr_ok->activate( LicenseStatus::PROVIDER_ARCHONDIGITAL, array( 'license_key' => $raw_test_key ) );
 	$runner->assert( $act_res['ok'] === true, 'Valid provider activation succeeds' );
 
 	$stored_option = get_option( LicenseRepository::OPTION_KEY, array() );
@@ -709,18 +779,18 @@ try {
 	$runner->assert_same( '[redacted]', $scrubbed['key_fingerprint'], 'Temuan 4: Logger scrubs key_fingerprint' );
 	$runner->assert_same( 'ok', $scrubbed['safe'], 'Logger preserves safe context fields' );
 
-	$live_fm = new FeatureManager( EntitlementResolver::for_testing_with_repository( $repo, $clock_fn ) );
+	$live_fm = new FeatureManager( EntitlementResolver::for_testing_with_repository( $repo, $clock_fn, $kp17['verifier'] ) );
 	$runner->assert( $live_fm->is_premium() && $live_fm->is_available( 'bulk_generation' ), 'Persisted valid annual license unlocks implemented Premium features' );
 
 	// Validation returns revoked -> immediately revokes Premium.
 	$rev_res = $mgr_ok->validate( LicenseStatus::PROVIDER_ARCHONDIGITAL );
 	$runner->assert( ! $rev_res['ok'] && $rev_res['error_code'] === LicenseStatus::ERROR_REVOKED_LICENSE, 'Revoked validation maps to revoked_license' );
-	$after_rev_fm = new FeatureManager( EntitlementResolver::for_testing_with_repository( $repo, $clock_fn ) );
+	$after_rev_fm = new FeatureManager( EntitlementResolver::for_testing_with_repository( $repo, $clock_fn, $kp17['verifier'] ) );
 	$runner->assert( ! $after_rev_fm->is_premium() && ! $after_rev_fm->is_available( 'bulk_generation' ), 'Revoked validation immediately removes Premium access' );
 
-	// Deactivation cleanly reverts to Free.
+	// Deactivation cleanly reverts to Free (deactivated status).
 	$deact_res = $mgr_ok->deactivate( LicenseStatus::PROVIDER_ARCHONDIGITAL );
-	$runner->assert( $deact_res['ok'] === true && $deact_res['status'] === LicenseStatus::FREE, 'Deactivation reverts license state cleanly to free' );
+	$runner->assert( $deact_res['ok'] === true && $deact_res['status'] === LicenseStatus::DEACTIVATED, 'Deactivation reverts license state cleanly to deactivated' );
 
 	$logs_json = (string) wp_json_encode( $captured_logs );
 	$runner->assert(
@@ -729,6 +799,7 @@ try {
 	);
 } finally {
 	Logger::set_sink( null );
+	$repo->clear_instance_token();
 	if ( $orig_opt_before_mgr !== null ) {
 		update_option( LicenseRepository::OPTION_KEY, $orig_opt_before_mgr, false );
 	} else {

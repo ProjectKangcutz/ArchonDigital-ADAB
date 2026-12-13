@@ -16,16 +16,19 @@ defined( 'ABSPATH' ) || exit;
 
 final class LicenseStatus {
 
-	public const FREE          = 'free';
-	public const TRIAL_PENDING = 'trial_pending';
-	public const TRIAL_ACTIVE  = 'trial_active';
-	public const TRIAL_EXPIRED = 'trial_expired';
-	public const ACTIVE        = 'active';
-	public const EXPIRED       = 'expired';
-	public const SUSPENDED     = 'suspended';
-	public const REVOKED       = 'revoked';
-	public const PENDING       = 'pending';
-	public const UNKNOWN       = 'unknown';
+	public const FREE                 = 'free';
+	public const TRIAL_PENDING        = 'trial_pending';
+	public const TRIAL_ACTIVE         = 'trial_active';
+	public const TRIAL_EXPIRED        = 'trial_expired';
+	public const ACTIVE               = 'active';
+	public const GRACE                = 'grace';
+	public const EXPIRED              = 'expired';
+	public const SUSPENDED            = 'suspended';
+	public const REVOKED              = 'revoked';
+	public const PENDING              = 'pending';
+	public const DEACTIVATED          = 'deactivated';
+	public const DEACTIVATION_PENDING = 'deactivation_pending';
+	public const UNKNOWN              = 'unknown';
 
 	public const ALL_STATUSES = array(
 		self::FREE,
@@ -33,10 +36,13 @@ final class LicenseStatus {
 		self::TRIAL_ACTIVE,
 		self::TRIAL_EXPIRED,
 		self::ACTIVE,
+		self::GRACE,
 		self::EXPIRED,
 		self::SUSPENDED,
 		self::REVOKED,
 		self::PENDING,
+		self::DEACTIVATED,
+		self::DEACTIVATION_PENDING,
 		self::UNKNOWN,
 	);
 
@@ -56,20 +62,20 @@ final class LicenseStatus {
 
 	public const PROVIDER_NONE          = 'none';
 	public const PROVIDER_FREEMIUS      = 'freemius';
-	public const PROVIDER_WOOCOMMERCE   = 'woocommerce';
-	/** @deprecated Stage 8A legacy alias; migrated to PROVIDER_WOOCOMMERCE. */
 	public const PROVIDER_ARCHONDIGITAL = 'archondigital';
+	/** @deprecated Stage 8B legacy provider (LMFWC); preserved read-only, never auto-migrated. */
+	public const PROVIDER_WOOCOMMERCE   = 'woocommerce';
 
 	public const ACTIVE_PROVIDERS = array(
 		self::PROVIDER_FREEMIUS,
-		self::PROVIDER_WOOCOMMERCE,
+		self::PROVIDER_ARCHONDIGITAL,
 	);
 
 	public const KNOWN_PROVIDERS = array(
 		self::PROVIDER_NONE,
 		self::PROVIDER_FREEMIUS,
-		self::PROVIDER_WOOCOMMERCE,
 		self::PROVIDER_ARCHONDIGITAL,
+		self::PROVIDER_WOOCOMMERCE,
 	);
 
 	public const PLAN_FREE         = 'free';
@@ -84,16 +90,21 @@ final class LicenseStatus {
 		self::PLAN_PRO_LIFETIME,
 	);
 
-	public const ERROR_NONE                   = '';
-	public const ERROR_NETWORK                = 'network_error';
-	public const ERROR_INVALID_LICENSE        = 'invalid_license';
-	public const ERROR_EXPIRED_LICENSE        = 'expired_license';
-	public const ERROR_REVOKED_LICENSE        = 'revoked_license';
-	public const ERROR_SUSPENDED_LICENSE      = 'suspended_license';
-	public const ERROR_INVALID_RESPONSE       = 'invalid_response';
-	public const ERROR_PROVIDER_UNAVAILABLE   = 'provider_unavailable';
-	public const ERROR_TRIAL_NOT_ELIGIBLE     = 'trial_not_eligible';
-	public const ERROR_UNVERIFIED_ENTITLEMENT = 'unverified_entitlement';
+	public const ERROR_NONE                     = '';
+	public const ERROR_NETWORK                  = 'network_error';
+	public const ERROR_INVALID_LICENSE          = 'invalid_license';
+	public const ERROR_EXPIRED_LICENSE          = 'expired_license';
+	public const ERROR_REVOKED_LICENSE          = 'revoked_license';
+	public const ERROR_SUSPENDED_LICENSE        = 'suspended_license';
+	public const ERROR_INVALID_RESPONSE         = 'invalid_response';
+	public const ERROR_INVALID_SIGNATURE        = 'invalid_signature';
+	public const ERROR_PROVIDER_UNAVAILABLE     = 'provider_unavailable';
+	public const ERROR_TRIAL_NOT_ELIGIBLE       = 'trial_not_eligible';
+	public const ERROR_UNVERIFIED_ENTITLEMENT   = 'unverified_entitlement';
+	public const ERROR_ACTIVATION_LIMIT_REACHED = 'activation_limit_reached';
+	public const ERROR_DOMAIN_MISMATCH          = 'domain_mismatch';
+	public const ERROR_OFFLINE_EXPIRED          = 'offline_expired';
+	public const ERROR_MASTER_KEY_UNAVAILABLE   = 'master_key_unavailable';
 
 	public const ALL_ERRORS = array(
 		self::ERROR_NONE,
@@ -103,13 +114,19 @@ final class LicenseStatus {
 		self::ERROR_REVOKED_LICENSE,
 		self::ERROR_SUSPENDED_LICENSE,
 		self::ERROR_INVALID_RESPONSE,
+		self::ERROR_INVALID_SIGNATURE,
 		self::ERROR_PROVIDER_UNAVAILABLE,
 		self::ERROR_TRIAL_NOT_ELIGIBLE,
 		self::ERROR_UNVERIFIED_ENTITLEMENT,
+		self::ERROR_ACTIVATION_LIMIT_REACHED,
+		self::ERROR_DOMAIN_MISMATCH,
+		self::ERROR_OFFLINE_EXPIRED,
+		self::ERROR_MASTER_KEY_UNAVAILABLE,
 	);
 
 	/**
-	 * Migrate legacy Stage 8A provider IDs (`archondigital` -> `woocommerce`).
+	 * Normalize provider ID without auto-mapping legacy `woocommerce` to
+	 * `archondigital` or vice versa (Section 10 transition isolation).
 	 */
 	public static function migrate_legacy_provider( ?string $provider ): string {
 		if ( $provider === null ) {
@@ -118,9 +135,6 @@ final class LicenseStatus {
 		$clean = strtolower( trim( $provider ) );
 		if ( $clean === '' ) {
 			return self::PROVIDER_NONE;
-		}
-		if ( $clean === self::PROVIDER_ARCHONDIGITAL ) {
-			return self::PROVIDER_WOOCOMMERCE;
 		}
 		return $clean;
 	}
@@ -160,10 +174,10 @@ final class LicenseStatus {
 
 	/**
 	 * Whether a status is eligible for Premium entitlement evaluation
-	 * (still requires plan, type, timestamp, and mapping checks).
+	 * (still requires plan, type, timestamp, signature, site_hash, and mapping checks).
 	 */
 	public static function is_entitling_status( string $status ): bool {
-		return $status === self::ACTIVE || $status === self::TRIAL_ACTIVE;
+		return $status === self::ACTIVE || $status === self::TRIAL_ACTIVE || $status === self::GRACE;
 	}
 
 	public static function is_trial_status( string $status ): bool {

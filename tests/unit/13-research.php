@@ -620,6 +620,21 @@ try {
 	}
 
 	// Re-save Tavily key and run Premium Web Research E2E.
+	require_once dirname( __DIR__ ) . '/lib/LicenseTestHelper.php';
+	$res_kp         = LicenseTestHelper::generate_keypair();
+	$res_lic_now    = time();
+	$res_prem_state = LicenseTestHelper::signed_archondigital_state(
+		array(
+			'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+			'status'        => LicenseStatus::ACTIVE,
+			'license_type'  => LicenseStatus::TYPE_ANNUAL,
+			'plan'          => 'pro_annual',
+			'expires_at'    => gmdate( 'Y-m-d H:i:s', $res_lic_now + 86400 ),
+			'server_issued' => true,
+		),
+		$res_kp['secret_bin'],
+		$res_lic_now
+	);
 	$res_cfg_repo->save( 'tavily', array( 'api_key' => $fake_tavily_key, 'is_active' => true ), $test_secrets );
 	$prem_svc = new GenerationService(
 		$llm_registry,
@@ -627,14 +642,9 @@ try {
 		$articles,
 		new FeatureManager(
 			EntitlementResolver::for_testing(
-				array(
-					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-					'status'        => LicenseStatus::ACTIVE,
-					'license_type'  => LicenseStatus::TYPE_ANNUAL,
-					'plan'          => 'pro_annual',
-					'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
-					'server_issued' => true,
-				)
+				$res_prem_state,
+				$res_lic_now,
+				$res_kp['verifier']
 			)
 		),
 		$test_secrets,
@@ -741,14 +751,9 @@ try {
 		$articles,
 		new FeatureManager(
 			EntitlementResolver::for_testing(
-				array(
-					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-					'status'        => LicenseStatus::ACTIVE,
-					'license_type'  => LicenseStatus::TYPE_ANNUAL,
-					'plan'          => 'pro_annual',
-					'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
-					'server_issued' => true,
-				)
+				$res_prem_state,
+				$res_lic_now,
+				$res_kp['verifier']
 			)
 		),
 		$test_secrets,
@@ -802,14 +807,9 @@ try {
 		$articles,
 		new FeatureManager(
 			EntitlementResolver::for_testing(
-				array(
-					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-					'status'        => LicenseStatus::ACTIVE,
-					'license_type'  => LicenseStatus::TYPE_ANNUAL,
-					'plan'          => 'pro_annual',
-					'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
-					'server_issued' => true,
-				)
+				$res_prem_state,
+				$res_lic_now,
+				$res_kp['verifier']
 			)
 		),
 		$test_secrets,
@@ -891,14 +891,9 @@ try {
 		$articles,
 		new FeatureManager(
 			EntitlementResolver::for_testing(
-				array(
-					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-					'status'        => LicenseStatus::ACTIVE,
-					'license_type'  => LicenseStatus::TYPE_ANNUAL,
-					'plan'          => 'pro_annual',
-					'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
-					'server_issued' => true,
-				)
+				$res_prem_state,
+				$res_lic_now,
+				$res_kp['verifier']
 			)
 		),
 		$test_secrets,
@@ -1017,14 +1012,9 @@ try {
 		$articles,
 		new FeatureManager(
 			EntitlementResolver::for_testing(
-				array(
-					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-					'status'        => LicenseStatus::ACTIVE,
-					'license_type'  => LicenseStatus::TYPE_ANNUAL,
-					'plan'          => 'pro_annual',
-					'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
-					'server_issued' => true,
-				)
+				$res_prem_state,
+				$res_lic_now,
+				$res_kp['verifier']
 			)
 		),
 		$test_secrets,

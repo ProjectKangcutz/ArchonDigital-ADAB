@@ -21,6 +21,7 @@ use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Generation\ArticleRepository;
 use ArchonDigital\AutoBlog\Generation\GenerationRequest;
 use ArchonDigital\AutoBlog\Generation\GenerationService;
+use ArchonDigital\AutoBlog\License\LicenseCronScheduler;
 use ArchonDigital\AutoBlog\License\LicenseManager;
 use ArchonDigital\AutoBlog\License\LicenseStatus;
 use ArchonDigital\AutoBlog\Logging\Logger;
@@ -1342,10 +1343,10 @@ final class Admin {
 				exit;
 			}
 
-			if ( $provider === LicenseStatus::PROVIDER_WOOCOMMERCE && $raw_key === '' ) {
+			if ( $provider === LicenseStatus::PROVIDER_ARCHONDIGITAL && $raw_key === '' ) {
 				self::store_license_notice(
 					'error',
-					__( 'Please enter a WooCommerce license key.', 'archondigital-autoblog' )
+					__( 'Please enter an ArchonDigital license key.', 'archondigital-autoblog' )
 				);
 				wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
 				exit;
@@ -1359,8 +1360,17 @@ final class Admin {
 				)
 			);
 
+			if ( ! empty( $result['ok'] ) && ! empty( $result['background_validation_active'] ) ) {
+				LicenseCronScheduler::ensure_scheduled();
+			}
+
+			$notice_type = 'error';
+			if ( ! empty( $result['ok'] ) ) {
+				$notice_type = ! empty( $result['token_storage_warning'] ) ? 'warning' : 'success';
+			}
+
 			self::store_license_notice(
-				! empty( $result['ok'] ) ? 'success' : 'error',
+				$notice_type,
 				(string) ( $result['message'] ?? __( 'License check completed.', 'archondigital-autoblog' ) )
 			);
 		} finally {
@@ -1381,8 +1391,20 @@ final class Admin {
 		check_admin_referer( self::LICENSE_DEACTIVATE_NONCE );
 
 		$result = LicenseManager::create_default()->deactivate();
+		$status = (string) ( $result['status'] ?? '' );
+
+		if ( ! empty( $result['ok'] ) ) {
+			LicenseCronScheduler::clear_all();
+			$notice_type = 'success';
+		} elseif ( $status === LicenseStatus::DEACTIVATION_PENDING ) {
+			LicenseCronScheduler::ensure_scheduled();
+			$notice_type = 'warning';
+		} else {
+			$notice_type = 'error';
+		}
+
 		self::store_license_notice(
-			! empty( $result['ok'] ) ? 'success' : 'error',
+			$notice_type,
 			(string) ( $result['message'] ?? __( 'License deactivation finished.', 'archondigital-autoblog' ) )
 		);
 
@@ -1397,9 +1419,13 @@ final class Admin {
 		self::require_settings_capability();
 		check_admin_referer( self::LICENSE_REFRESH_NONCE );
 
-		$result = LicenseManager::create_default()->refresh_status();
+		$result      = LicenseManager::create_default()->refresh_status();
+		$notice_type = ! empty( $result['ok'] )
+			? ( ! empty( $result['token_storage_warning'] ) ? 'warning' : 'success' )
+			: ( (string) ( $result['status'] ?? '' ) === LicenseStatus::DEACTIVATION_PENDING ? 'warning' : 'error' );
+
 		self::store_license_notice(
-			! empty( $result['ok'] ) ? 'success' : 'error',
+			$notice_type,
 			(string) ( $result['message'] ?? __( 'License status refreshed.', 'archondigital-autoblog' ) )
 		);
 

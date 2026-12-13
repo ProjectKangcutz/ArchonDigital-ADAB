@@ -63,7 +63,7 @@ final class Logger {
 		$entry = array(
 			'level'        => $level,
 			'context'      => substr( $context, 0, 64 ),
-			'message'      => $message,
+			'message'      => self::scrub_string( $message ),
 			'context_data' => self::scrub( $data ),
 			'user_id'      => function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0,
 			'created_at'   => function_exists( 'current_time' ) ? Database::now_utc() : gmdate( 'Y-m-d H:i:s' ),
@@ -82,7 +82,8 @@ final class Logger {
 	}
 
 	/**
-	 * Recursively redact secret-looking keys. Exposed for unit tests.
+	 * Recursively redact secret-looking keys and secret-like inline tokens.
+	 * Exposed for unit tests.
 	 *
 	 * @param array $data
 	 * @return array
@@ -94,11 +95,37 @@ final class Logger {
 				$clean[ $key ] = '[redacted]';
 			} elseif ( is_array( $value ) ) {
 				$clean[ $key ] = self::scrub( $value );
+			} elseif ( is_string( $value ) ) {
+				$clean[ $key ] = self::scrub_string( $value );
 			} else {
 				$clean[ $key ] = $value;
 			}
 		}
 		return $clean;
+	}
+
+	/**
+	 * Redact secret/credential/license-key patterns appearing inside free-text strings.
+	 */
+	public static function scrub_string( string $text ): string {
+		if ( $text === '' ) {
+			return '';
+		}
+
+		$patterns = array(
+			// Bearer tokens in Authorization headers or error text.
+			'/\b(Bearer)\s+[A-Za-z0-9._~+\/-]{12,}=*(?![A-Za-z0-9._~+\/-])/i' => '$1 [redacted]',
+			// Inline key=value / token: value assignments inside messages.
+			'/\b(license[_-]?key|instance[_-]?token|api[_-]?key|consumer[_-]?key|consumer[_-]?secret|secret[_-]?key|public[_-]?key|master[_-]?key|password|token|secret)\s*([:=])\s*["\']?([^\s,;\]}"\']{6,})["\']?/i' => '$1$2[redacted]',
+			// Well-known prefixed secrets/keys/tokens (OpenAI, Freemius, WooCommerce, Google, Tavily, ArchonDigital).
+			'/(?<![A-Za-z0-9_-])(?:sk-(?:live_[A-Za-z0-9_-]{8,}|[A-Za-z0-9_-]{12,})|sk_live_[A-Za-z0-9_-]{8,}|pk_(?:live|test)?_[A-Za-z0-9_-]{8,}|(?:ck|cs)_[A-Za-z0-9]{12,}|inst_(?:live|test)_[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{20,}|tvly-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|AKIA[0-9A-Z]{16})(?![A-Za-z0-9_-])/i' => '[redacted]',
+			// License keys formatted like ADAB-XXXX-XXXX-XXXX or IDWC-XXXX-XXXX-XXXX.
+			'/(?<![A-Za-z0-9-])(?:ADAB|IDWC|WC)-[A-Z0-9]{4}(?:-[A-Z0-9]{4}){2,}(?![A-Za-z0-9-])/i' => '[redacted]',
+			// Compact JWT tokens.
+			'/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])/' => '[redacted]',
+		);
+
+		return (string) preg_replace( array_keys( $patterns ), array_values( $patterns ), $text );
 	}
 
 	private static function persist( array $entry ): void {

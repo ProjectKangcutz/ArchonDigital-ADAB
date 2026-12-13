@@ -1,17 +1,17 @@
 <?php
 /**
- * Channel Update Isolation Guard (Stage 8B).
+ * Channel Update Isolation Guard (Stage 8 Tahap 1).
  *
  * Prevents WordPress.org auto-updates (`api.wordpress.org` / `downloads.wordpress.org`)
  * from overwriting or downgrading a Pro channel installation (`global_pro`,
- * `indonesia_pro`, or a verified active `woocommerce` license on `wp_org_free`).
+ * `indonesia_pro`, or a verified active `archondigital` license on `wp_org_free`).
  *
  * Security invariants:
  * - Uses the explicit build marker `ADAB_DISTRIBUTION_CHANNEL` (`wp_org_free`,
  *   `global_pro`, `indonesia_pro`) as authoritative channel identity so deleting or
  *   tampering local options cannot convert an isolated Pro build to wp.org updates.
  * - On `wp_org_free`, checks verified `EntitlementResolver` output rather than
- *   trusting an unverified/tampered raw `'provider' => 'woocommerce'` option.
+ *   trusting an unverified/tampered raw `'provider' => 'archondigital'` option.
  * - Does NOT fabricate a custom updater server; strictly blocks cross-channel
  *   wordpress.org package replacement.
  *
@@ -59,13 +59,15 @@ final class UpdateGuard {
 
 	/**
 	 * Filter `site_transient_update_plugins` to strip WordPress.org plugin update
-	 * entries whenever this site runs an isolated Pro channel or verified WooCommerce license.
+	 * entries whenever this site runs an isolated Pro channel or verified ArchonDigital license.
 	 *
 	 * @param mixed                    $transient        Update plugins transient object.
 	 * @param array<string,mixed>|null $license_state    Optional state fixture (CLI test context only).
 	 * @param string|null              $plugin_file      Optional plugin file path override.
 	 * @param string|null              $channel_override Optional build marker override (CLI test context only).
 	 * @param int|null                 $now_utc          Optional clock (CLI test context only).
+	 * @param LicenseSignatureVerifier|null $verifier    Optional signature verifier (CLI test context only).
+	 * @param string|null              $site_url_override Optional site URL override (CLI test context only).
 	 * @return mixed
 	 */
 	public static function filter_update_transient(
@@ -73,13 +75,15 @@ final class UpdateGuard {
 		?array $license_state = null,
 		?string $plugin_file = null,
 		?string $channel_override = null,
-		?int $now_utc = null
+		?int $now_utc = null,
+		?LicenseSignatureVerifier $verifier = null,
+		?string $site_url_override = null
 	) {
 		if ( ! is_object( $transient ) || empty( $transient->response ) || ! is_array( $transient->response ) ) {
 			return $transient;
 		}
 
-		if ( ! self::should_block_wp_org_updates( $license_state, $channel_override, $now_utc ) ) {
+		if ( ! self::should_block_wp_org_updates( $license_state, $channel_override, $now_utc, $verifier, $site_url_override ) ) {
 			return $transient;
 		}
 
@@ -112,7 +116,9 @@ final class UpdateGuard {
 	public static function should_block_wp_org_updates(
 		?array $license_state = null,
 		?string $channel_override = null,
-		?int $now_utc = null
+		?int $now_utc = null,
+		?LicenseSignatureVerifier $verifier = null,
+		?string $site_url_override = null
 	): bool {
 		$channel = self::distribution_channel( $channel_override );
 		if ( $channel === self::CHANNEL_INDONESIA_PRO || $channel === self::CHANNEL_GLOBAL_PRO ) {
@@ -121,14 +127,14 @@ final class UpdateGuard {
 
 		if ( $license_state !== null && EntitlementResolver::can_create_test_fixture() ) {
 			$eval_now = $now_utc ?? time();
-			$resolved = EntitlementResolver::from_repository()->evaluate_state( $license_state, $eval_now );
+			$resolved = EntitlementResolver::for_testing( $license_state, $eval_now, $verifier, $site_url_override )->resolve();
 		} else {
 			$resolved = EntitlementResolver::from_repository()->resolve();
 		}
 
 		return ! empty( $resolved['is_premium'] )
 			&& isset( $resolved['provider'] )
-			&& $resolved['provider'] === LicenseStatus::PROVIDER_WOOCOMMERCE;
+			&& $resolved['provider'] === LicenseStatus::PROVIDER_ARCHONDIGITAL;
 	}
 
 	/**

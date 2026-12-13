@@ -216,7 +216,7 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 
 		return array(
 			'ok'            => true,
-			'status'        => LicenseStatus::FREE,
+			'status'        => LicenseStatus::DEACTIVATED,
 			'license_type'  => LicenseStatus::TYPE_FREE,
 			'provider'      => $this->id(),
 			'plan'          => LicenseStatus::PLAN_FREE,
@@ -428,20 +428,24 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 			}
 
 			return array(
-				'ok'               => true,
-				'status'           => LicenseStatus::TRIAL_ACTIVE,
-				'license_type'     => LicenseStatus::TYPE_TRIAL,
-				'provider'         => $this->id(),
-				'plan'             => LicenseStatus::PLAN_TRIAL_30D,
-				'product_id'       => $raw_plan_id,
-				'entitlements'     => null,
-				'server_issued'    => true,
-				'trial_started_at' => $start_str,
-				'expires_at'       => $end_str,
-				'verified_at'      => $now_str,
-				'key_hint'         => $key_hint,
-				'error_code'       => LicenseStatus::ERROR_NONE,
-				'message'          => __( 'Freemius 30-day trial is active.', 'archondigital-autoblog' ),
+				'ok'                  => true,
+				'status'              => LicenseStatus::TRIAL_ACTIVE,
+				'license_type'        => LicenseStatus::TYPE_TRIAL,
+				'provider'            => $this->id(),
+				'checkout_channel'    => 'freemius',
+				'plan'                => LicenseStatus::PLAN_TRIAL_30D,
+				'product_id'          => $raw_plan_id,
+				'entitlements'        => null,
+				'server_issued'       => true,
+				'trial_started_at'    => $start_str,
+				'issued_at'           => $start_str,
+				'expires_at'          => $end_str,
+				'offline_ttl_seconds' => EntitlementResolver::DEFAULT_FREEMIUS_OFFLINE_TTL_SECONDS,
+				'verified_at'         => $now_str,
+				'site_hash'           => LicenseRepository::current_site_hash(),
+				'key_hint'            => $key_hint,
+				'error_code'          => LicenseStatus::ERROR_NONE,
+				'message'             => __( 'Freemius 30-day trial is active.', 'archondigital-autoblog' ),
 			);
 		}
 
@@ -479,19 +483,22 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 				}
 
 				return array(
-					'ok'            => true,
-					'status'        => LicenseStatus::ACTIVE,
-					'license_type'  => LicenseStatus::TYPE_LIFETIME,
-					'provider'      => $this->id(),
-					'plan'          => LicenseStatus::PLAN_PRO_LIFETIME,
-					'product_id'    => $raw_plan_id,
-					'entitlements'  => null,
-					'server_issued' => true,
-					'expires_at'    => $is_lifetime ? null : $expires_str,
-					'verified_at'   => $now_str,
-					'key_hint'      => $key_hint,
-					'error_code'    => LicenseStatus::ERROR_NONE,
-					'message'       => __( 'Freemius Pro Lifetime license is active.', 'archondigital-autoblog' ),
+					'ok'                  => true,
+					'status'              => LicenseStatus::ACTIVE,
+					'license_type'        => LicenseStatus::TYPE_LIFETIME,
+					'provider'            => $this->id(),
+					'checkout_channel'    => 'freemius',
+					'plan'                => LicenseStatus::PLAN_PRO_LIFETIME,
+					'product_id'          => $raw_plan_id,
+					'entitlements'        => null,
+					'server_issued'       => true,
+					'expires_at'          => $is_lifetime ? null : $expires_str,
+					'offline_ttl_seconds' => EntitlementResolver::DEFAULT_FREEMIUS_OFFLINE_TTL_SECONDS,
+					'verified_at'         => $now_str,
+					'site_hash'           => LicenseRepository::current_site_hash(),
+					'key_hint'            => $key_hint,
+					'error_code'          => LicenseStatus::ERROR_NONE,
+					'message'             => __( 'Freemius Pro Lifetime license is active.', 'archondigital-autoblog' ),
 				);
 			}
 
@@ -522,19 +529,22 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 			}
 
 			return array(
-				'ok'            => true,
-				'status'        => LicenseStatus::ACTIVE,
-				'license_type'  => LicenseStatus::TYPE_ANNUAL,
-				'provider'      => $this->id(),
-				'plan'          => LicenseStatus::PLAN_PRO_ANNUAL,
-				'product_id'    => $raw_plan_id,
-				'entitlements'  => null,
-				'server_issued' => true,
-				'expires_at'    => $expires_str,
-				'verified_at'   => $now_str,
-				'key_hint'      => $key_hint,
-				'error_code'    => LicenseStatus::ERROR_NONE,
-				'message'       => __( 'Freemius Pro Annual license is active.', 'archondigital-autoblog' ),
+				'ok'                  => true,
+				'status'              => LicenseStatus::ACTIVE,
+				'license_type'        => LicenseStatus::TYPE_ANNUAL,
+				'provider'            => $this->id(),
+				'checkout_channel'    => 'freemius',
+				'plan'                => LicenseStatus::PLAN_PRO_ANNUAL,
+				'product_id'          => $raw_plan_id,
+				'entitlements'        => null,
+				'server_issued'       => true,
+				'expires_at'          => $expires_str,
+				'offline_ttl_seconds' => EntitlementResolver::DEFAULT_FREEMIUS_OFFLINE_TTL_SECONDS,
+				'verified_at'         => $now_str,
+				'site_hash'           => LicenseRepository::current_site_hash(),
+				'key_hint'            => $key_hint,
+				'error_code'          => LicenseStatus::ERROR_NONE,
+				'message'             => __( 'Freemius Pro Annual license is active.', 'archondigital-autoblog' ),
 			);
 		}
 

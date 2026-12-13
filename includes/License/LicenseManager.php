@@ -1,16 +1,14 @@
 <?php
 /**
- * Central License Manager (Stage 8A).
+ * Central License Manager (Stage 8 Tahap 1).
  *
- * Coordinates registered LicenseProviderInterface adapters, validates and
- * normalizes provider responses, separates transport/network failures from
- * license state rejections, prevents client-clock trial issuance, and persists
- * non-secret license metadata through LicenseRepository.
- *
- * Out of scope for Stage 8A (deferred to later stages):
- * - Full Freemius SDK & webhooks
- * - ArchonDigital License Server HTTP API & key issuance
- * - Payment checkout / WooCommerce / FluentCart / Midtrans
+ * Coordinates registered LicenseProviderInterface adapters (`freemius` and
+ * `archondigital`), validates and normalizes provider responses, separates
+ * transport/network failures from license state rejections, encrypts
+ * instance tokens strictly via SecretManager (`ADAB_MASTER_KEY`), verifies
+ * Ed25519 attestations via EntitlementResolver, enforces legacy WooCommerce
+ * transition isolation, and handles atomic provider switching and
+ * `deactivated` / `deactivation_pending` states cleanly.
  *
  * @package ArchonDigital\AutoBlog
  */
@@ -18,9 +16,10 @@
 namespace ArchonDigital\AutoBlog\License;
 
 use ArchonDigital\AutoBlog\License\Contracts\LicenseProviderInterface;
+use ArchonDigital\AutoBlog\License\Providers\ArchonDigitalLicenseProvider;
 use ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider;
-use ArchonDigital\AutoBlog\License\Providers\WooCommerceLicenseProvider;
 use ArchonDigital\AutoBlog\Logging\Logger;
+use ArchonDigital\AutoBlog\Security\SecretManager;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -38,6 +37,12 @@ final class LicenseManager {
 	/** @var callable */
 	private $clock;
 
+	/** @var SecretManager */
+	private $secrets;
+
+	/** @var string|null */
+	private $site_url_override;
+
 	/**
 	 * @param LicenseProviderInterface[] $providers
 	 */
@@ -45,18 +50,24 @@ final class LicenseManager {
 		?LicenseRepository $repository = null,
 		array $providers = array(),
 		?EntitlementResolver $resolver = null,
-		?callable $clock = null
+		?callable $clock = null,
+		?SecretManager $secrets = null,
+		?string $site_url_override = null
 	) {
-		if ( $clock !== null && ! EntitlementResolver::can_create_test_fixture() ) {
-			throw new \LogicException( 'Custom license clocks are restricted to CLI test execution.' );
+		$is_test_ctx = EntitlementResolver::can_create_test_fixture();
+		if ( ( $clock !== null || $site_url_override !== null ) && ! $is_test_ctx ) {
+			throw new \LogicException( 'Custom license clocks and site URL overrides are restricted to CLI test execution.' );
 		}
-		$this->repository = $repository ?? new LicenseRepository();
-		$this->clock      = $clock ?? static function (): int {
+
+		$this->repository        = $repository ?? new LicenseRepository();
+		$this->secrets           = $secrets ?? SecretManager::from_config();
+		$this->site_url_override = $is_test_ctx ? $site_url_override : null;
+		$this->clock             = $clock ?? static function (): int {
 			return time();
 		};
-		$this->resolver   = $resolver ?? (
-			$clock !== null
-				? EntitlementResolver::for_testing_with_repository( $this->repository, $this->clock )
+		$this->resolver          = $resolver ?? (
+			( $clock !== null || $this->site_url_override !== null )
+				? EntitlementResolver::for_testing_with_repository( $this->repository, $this->clock, null, $this->site_url_override )
 				: EntitlementResolver::from_repository( $this->repository )
 		);
 
@@ -68,16 +79,23 @@ final class LicenseManager {
 	}
 
 	/**
-	 * Build production LicenseManager with Dual-Channel provider adapters registered.
+	 * Build production LicenseManager with active global (`freemius`) and
+	 * Indonesia (`archondigital`) provider adapters registered.
 	 */
-	public static function create_default( ?LicenseRepository $repository = null ): self {
+	public static function create_default(
+		?LicenseRepository $repository = null,
+		?SecretManager $secrets = null
+	): self {
 		$repo = $repository ?? new LicenseRepository();
 		return new self(
 			$repo,
 			array(
 				new FreemiusLicenseProvider(),
-				new WooCommerceLicenseProvider(),
-			)
+				new ArchonDigitalLicenseProvider(),
+			),
+			null,
+			null,
+			$secrets
 		);
 	}
 
@@ -116,6 +134,34 @@ final class LicenseManager {
 	 */
 	public function resolve_entitlements(): array {
 		return $this->resolver->resolve();
+	}
+
+	/**
+	 * Whether ADAB_MASTER_KEY encryption is currently available.
+	 */
+	public function secrets_available(): bool {
+		return $this->secrets->is_available();
+	}
+
+	/**
+	 * Honest runtime check whether scheduled background validation can actually execute
+	 * with stored encrypted instance credentials (or active Freemius SDK).
+	 */
+	public function is_background_validation_active(): bool {
+		$state    = $this->repository->get();
+		$provider = (string) ( $state['provider'] ?? LicenseStatus::PROVIDER_NONE );
+
+		if ( $provider === LicenseStatus::PROVIDER_ARCHONDIGITAL ) {
+			return $this->secrets->is_available()
+				&& $this->repository->has_encrypted_instance_token( $this->current_site_hash() );
+		}
+
+		if ( $provider === LicenseStatus::PROVIDER_FREEMIUS ) {
+			$adapter = $this->get_provider( LicenseStatus::PROVIDER_FREEMIUS );
+			return $adapter instanceof FreemiusLicenseProvider && $adapter->is_ready();
+		}
+
+		return false;
 	}
 
 	/**
@@ -158,13 +204,15 @@ final class LicenseManager {
 	}
 
 	/**
-	 * Atomically switch active license provider following Stage 8B safety order:
+	 * Atomically switch active license provider following safety order:
 	 * 1. Verify target provider activation response + EntitlementResolver validation.
-	 * 2. Deactivate previously active provider (if different & currently entitling).
-	 * 3. Persist normalized new provider state (single active source).
-	 * 4. Resolve entitlements via EntitlementResolver (refreshed by FeatureManager).
+	 * 2. Deactivate previously active registered provider (if different & currently entitling).
+	 * 3. Persist normalized new provider state (+ encrypted instance_token) and preserve
+	 *    non-secret legacy WooCommerce summary if transitioning off legacy WooCommerce.
+	 * 4. Resolve entitlements via EntitlementResolver (single source of truth).
 	 *
-	 * Failures never grant unverified Premium or leave two providers active.
+	 * Failures never grant unverified Premium, never leave two providers active,
+	 * and never delete legacy WooCommerce state before a verified target succeeds.
 	 *
 	 * @param array<string,mixed> $payload
 	 * @return array<string,mixed>
@@ -183,8 +231,15 @@ final class LicenseManager {
 			? $payload['license_key']
 			: '';
 
-		// Same provider or no active different provider -> standard activation path.
-		if ( $prev_provider === LicenseStatus::PROVIDER_NONE || $prev_provider === $target_id || ! LicenseStatus::is_entitling_status( $prev_status ) ) {
+		// Same provider, no active previous provider, or legacy WooCommerce (unregistered)
+		// -> standard activation path, which preserves legacy WooCommerce on failure and records
+		// non-secret legacy summary only after verified target activation succeeds.
+		if (
+			$prev_provider === LicenseStatus::PROVIDER_NONE
+			|| $prev_provider === LicenseStatus::PROVIDER_WOOCOMMERCE
+			|| $prev_provider === $target_id
+			|| ! LicenseStatus::is_entitling_status( $prev_status )
+		) {
 			return $this->activate( $target_id, $payload );
 		}
 
@@ -238,7 +293,7 @@ final class LicenseManager {
 			);
 		}
 
-		$candidate_state = $this->build_candidate_state( $target, $response, $raw_key, $now_str );
+		$candidate_state = $this->build_candidate_state( $target, $response, $raw_key, $now_str, $prev_state );
 		$evaluated       = $this->resolver->evaluate_state( $candidate_state, $now_ts );
 		if ( ! $evaluated['is_premium'] ) {
 			Logger::warning(
@@ -256,11 +311,24 @@ final class LicenseManager {
 			);
 		}
 
-		// Step 2: Deactivate previous provider using its official contract.
+		// Step 2: Deactivate previous registered provider cleanly.
 		$prev_obj = $this->get_provider( $prev_provider );
 		if ( $prev_obj !== null ) {
+			$deact_payload = array(
+				'reason'        => 'provider_switch',
+				'activation_id' => (string) ( $prev_state['activation_id'] ?? '' ),
+				'site_hash'     => $this->current_site_hash(),
+			);
+			$prev_token    = null;
+			if ( $prev_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL ) {
+				$prev_token = $this->repository->get_instance_token( $this->current_site_hash(), $this->secrets );
+				if ( is_string( $prev_token ) && $prev_token !== '' ) {
+					$deact_payload['instance_token'] = $prev_token;
+				}
+			}
+
 			try {
-				$prev_deact = $prev_obj->deactivate();
+				$prev_deact = $prev_obj->deactivate( $deact_payload );
 			} catch ( \Throwable $e ) {
 				Logger::warning(
 					'license',
@@ -276,6 +344,13 @@ final class LicenseManager {
 					LicenseStatus::ERROR_PROVIDER_UNAVAILABLE,
 					__( 'Could not deactivate the previous license provider. Provider switch aborted to prevent dual active licenses.', 'archondigital-autoblog' )
 				);
+			} finally {
+				if ( is_string( $prev_token ) && $prev_token !== '' && function_exists( 'sodium_memzero' ) ) {
+					sodium_memzero( $prev_token );
+				}
+				if ( isset( $deact_payload['instance_token'] ) && is_string( $deact_payload['instance_token'] ) && function_exists( 'sodium_memzero' ) ) {
+					sodium_memzero( $deact_payload['instance_token'] );
+				}
 			}
 
 			if ( ! is_array( $prev_deact ) || empty( $prev_deact['ok'] ) ) {
@@ -291,11 +366,14 @@ final class LicenseManager {
 					__( 'Failed to deactivate the previous license provider cleanly. Provider switch aborted.', 'archondigital-autoblog' )
 				);
 			}
+
+			$this->repository->clear_instance_token();
 		}
 
-		// Step 3 & 4: Persist normalized new provider state (overwriting previous) & resolve entitlements.
-		$saved       = $this->repository->save( $candidate_state );
-		$entitlement = $this->resolver->resolve();
+		// Step 3 & 4: Persist encrypted instance token (if applicable), normalized state & resolve entitlements.
+		$token_warning = $this->persist_instance_token_from_response( $target->id(), $candidate_state, $response );
+		$saved         = $this->repository->save( $candidate_state );
+		$entitlement   = $this->resolver->resolve();
 
 		Logger::info(
 			'license',
@@ -309,40 +387,63 @@ final class LicenseManager {
 			)
 		);
 
+		$msg = isset( $response['message'] ) && is_string( $response['message'] ) && $response['message'] !== ''
+			? $response['message']
+			: __( 'License provider switched and verified.', 'archondigital-autoblog' );
+		if ( $token_warning ) {
+			$msg .= ' ' . __( 'Warning: ADAB_MASTER_KEY is unavailable, so encrypted instance credentials were not stored and background validation is inactive.', 'archondigital-autoblog' );
+		}
+
 		return array(
-			'ok'          => true,
-			'status'      => $saved['status'],
-			'error_code'  => LicenseStatus::ERROR_NONE,
-			'message'     => isset( $response['message'] ) && is_string( $response['message'] ) && $response['message'] !== ''
-				? $response['message']
-				: __( 'License provider switched and verified.', 'archondigital-autoblog' ),
-			'state'       => $saved,
-			'entitlement' => $entitlement,
+			'ok'                           => true,
+			'status'                       => $saved['status'],
+			'error_code'                   => LicenseStatus::ERROR_NONE,
+			'warning_code'                 => $token_warning ? LicenseStatus::ERROR_MASTER_KEY_UNAVAILABLE : LicenseStatus::ERROR_NONE,
+			'token_storage_warning'        => $token_warning,
+			'background_validation_active' => $this->is_background_validation_active(),
+			'message'                      => $msg,
+			'state'                        => $saved,
+			'entitlement'                  => $entitlement,
 		);
 	}
 
 	/**
 	 * Validate existing stored license against its provider (or specified provider).
+	 * Automatically retries pending deactivation if state is `deactivation_pending`.
 	 *
 	 * @param array<string,mixed> $payload
 	 * @return array<string,mixed>
 	 */
 	public function validate( ?string $provider_id = null, array $payload = array() ): array {
-		$current     = $this->repository->get();
-		$target_id   = $provider_id !== null && trim( $provider_id ) !== ''
+		$current   = $this->repository->get();
+		$target_id = $provider_id !== null && trim( $provider_id ) !== ''
 			? strtolower( trim( $provider_id ) )
 			: (string) ( $current['provider'] ?? LicenseStatus::PROVIDER_NONE );
-		$provider    = $this->get_provider( $target_id );
+
+		if (
+			$provider_id === null
+			&& LicenseStatus::normalize_status( (string) ( $current['status'] ?? '' ) ) === LicenseStatus::DEACTIVATION_PENDING
+		) {
+			return $this->deactivate( $target_id, $payload );
+		}
+
+		$provider = $this->get_provider( $target_id );
 		if ( $provider === null ) {
 			return $this->provider_unavailable_result( $target_id );
 		}
 
-		$raw_key = isset( $payload['license_key'] ) && is_string( $payload['license_key'] )
-			? $payload['license_key']
+		$prep = $this->hydrate_archondigital_credentials( $provider, $current, $payload );
+		if ( $prep['blocked'] ) {
+			return $prep['result'];
+		}
+		$hydrated = $prep['payload'];
+
+		$raw_key = isset( $hydrated['license_key'] ) && is_string( $hydrated['license_key'] )
+			? $hydrated['license_key']
 			: '';
 
 		try {
-			$response = $provider->validate( $payload );
+			$response = $provider->validate( $hydrated );
 		} catch ( \Throwable $e ) {
 			Logger::warning(
 				'license',
@@ -357,13 +458,15 @@ final class LicenseManager {
 				LicenseStatus::ERROR_PROVIDER_UNAVAILABLE,
 				__( 'License provider validation is unavailable.', 'archondigital-autoblog' )
 			);
+		} finally {
+			$this->zero_sensitive_payload( $hydrated );
 		}
 
 		return $this->process_provider_outcome( $provider, 'validate', $response, $raw_key );
 	}
 
 	/**
-	 * Deactivate the active license cleanly and fall back to Free.
+	 * Deactivate the active license cleanly and fall back to `deactivated` (or `deactivation_pending` on outage).
 	 *
 	 * @param array<string,mixed> $payload
 	 * @return array<string,mixed>
@@ -373,13 +476,53 @@ final class LicenseManager {
 		$target_id = $provider_id !== null && trim( $provider_id ) !== ''
 			? strtolower( trim( $provider_id ) )
 			: (string) ( $current['provider'] ?? LicenseStatus::PROVIDER_NONE );
-		$provider  = $this->get_provider( $target_id );
+
+		if ( $target_id === LicenseStatus::PROVIDER_WOOCOMMERCE ) {
+			return array(
+				'ok'          => false,
+				'status'      => $current['status'],
+				'error_code'  => LicenseStatus::ERROR_PROVIDER_UNAVAILABLE,
+				'message'     => __( 'Legacy WooCommerce license state is preserved read-only. Activate a new ArchonDigital or Freemius license instead.', 'archondigital-autoblog' ),
+				'state'       => $current,
+				'entitlement' => $this->resolver->resolve(),
+			);
+		}
+
+		$provider = $this->get_provider( $target_id );
 		if ( $provider === null ) {
 			return $this->provider_unavailable_result( $target_id );
 		}
 
+		$hydrated = $payload;
+		$now_str  = gmdate( 'Y-m-d H:i:s', (int) call_user_func( $this->clock ) );
+
+		if ( $provider->id() === LicenseStatus::PROVIDER_ARCHONDIGITAL ) {
+			$site_hash = $this->current_site_hash();
+			if ( empty( $hydrated['activation_id'] ) && ! empty( $current['activation_id'] ) ) {
+				$hydrated['activation_id'] = (string) $current['activation_id'];
+			}
+			if ( empty( $hydrated['instance_token'] ) && empty( $hydrated['license_key'] ) ) {
+				$has_enc = $this->repository->has_encrypted_instance_token( $site_hash );
+				if ( $has_enc && ! $this->secrets->is_available() ) {
+					$pending = $this->mark_deactivation_pending( $current, LicenseStatus::ERROR_MASTER_KEY_UNAVAILABLE, $now_str );
+					return array(
+						'ok'          => false,
+						'status'      => LicenseStatus::DEACTIVATION_PENDING,
+						'error_code'  => LicenseStatus::ERROR_MASTER_KEY_UNAVAILABLE,
+						'message'     => __( 'Local license disabled, but ADAB_MASTER_KEY is unavailable to decrypt instance token for server deactivation.', 'archondigital-autoblog' ),
+						'state'       => $pending,
+						'entitlement' => $this->resolver->resolve(),
+					);
+				}
+				$tok = $this->repository->get_instance_token( $site_hash, $this->secrets );
+				if ( is_string( $tok ) && $tok !== '' ) {
+					$hydrated['instance_token'] = $tok;
+				}
+			}
+		}
+
 		try {
-			$response = $provider->deactivate( $payload );
+			$response = $provider->deactivate( $hydrated );
 		} catch ( \Throwable $e ) {
 			Logger::warning(
 				'license',
@@ -389,11 +532,17 @@ final class LicenseManager {
 					'error_code' => $e->getCode(),
 				)
 			);
-			return $this->network_or_unavailable_failure(
-				$provider->id(),
-				LicenseStatus::ERROR_PROVIDER_UNAVAILABLE,
-				__( 'License provider deactivation is unavailable.', 'archondigital-autoblog' )
+			$pending = $this->mark_deactivation_pending( $current, LicenseStatus::ERROR_PROVIDER_UNAVAILABLE, $now_str );
+			return array(
+				'ok'          => false,
+				'status'      => $pending['status'],
+				'error_code'  => LicenseStatus::ERROR_PROVIDER_UNAVAILABLE,
+				'message'     => __( 'License deactivated locally, pending server confirmation.', 'archondigital-autoblog' ),
+				'state'       => $pending,
+				'entitlement' => $this->resolver->resolve(),
 			);
+		} finally {
+			$this->zero_sensitive_payload( $hydrated );
 		}
 
 		if ( ! is_array( $response ) || ! array_key_exists( 'ok', $response ) || ! is_bool( $response['ok'] ) ) {
@@ -405,6 +554,28 @@ final class LicenseManager {
 			if ( $err_code === LicenseStatus::ERROR_NONE ) {
 				$err_code = LicenseStatus::ERROR_INVALID_RESPONSE;
 			}
+
+			$resp_status = isset( $response['status'] ) && is_string( $response['status'] )
+				? LicenseStatus::normalize_status( $response['status'] )
+				: LicenseStatus::UNKNOWN;
+
+			if (
+				in_array( $err_code, array( LicenseStatus::ERROR_NETWORK, LicenseStatus::ERROR_PROVIDER_UNAVAILABLE ), true )
+				|| $resp_status === LicenseStatus::DEACTIVATION_PENDING
+			) {
+				$pending = $this->mark_deactivation_pending( $current, $err_code, $now_str );
+				return array(
+					'ok'          => false,
+					'status'      => $pending['status'],
+					'error_code'  => $err_code,
+					'message'     => isset( $response['message'] ) && is_string( $response['message'] ) && $response['message'] !== ''
+						? $response['message']
+						: __( 'License disabled locally; server slot release pending retry.', 'archondigital-autoblog' ),
+					'state'       => $pending,
+					'entitlement' => $this->resolver->resolve(),
+				);
+			}
+
 			return $this->network_or_unavailable_failure(
 				$provider->id(),
 				$err_code,
@@ -414,9 +585,20 @@ final class LicenseManager {
 			);
 		}
 
-		$free_state = LicenseRepository::default_state();
-		$free_state['last_check_at'] = gmdate( 'Y-m-d H:i:s', (int) call_user_func( $this->clock ) );
-		$saved = $this->repository->save( $free_state );
+		$this->repository->clear_instance_token();
+
+		$deactivated_state                       = LicenseRepository::default_state();
+		$deactivated_state['status']             = LicenseStatus::DEACTIVATED;
+		$deactivated_state['last_check_at']      = $now_str;
+		$deactivated_state['site_hash']          = $this->current_site_hash();
+		$deactivated_state['legacy_woocommerce'] = $current['legacy_woocommerce'] ?? null;
+		$saved                                   = $this->repository->save( $deactivated_state );
+
+		Logger::info(
+			'license',
+			'License deactivated cleanly.',
+			array( 'previous_provider' => $provider->id() )
+		);
 
 		return array(
 			'ok'          => true,
@@ -439,13 +621,27 @@ final class LicenseManager {
 		$target_id = $provider_id !== null && trim( $provider_id ) !== ''
 			? strtolower( trim( $provider_id ) )
 			: (string) ( $current['provider'] ?? LicenseStatus::PROVIDER_NONE );
-		$provider  = $this->get_provider( $target_id );
+
+		if (
+			$provider_id === null
+			&& LicenseStatus::normalize_status( (string) ( $current['status'] ?? '' ) ) === LicenseStatus::DEACTIVATION_PENDING
+		) {
+			return $this->deactivate( $target_id, $payload );
+		}
+
+		$provider = $this->get_provider( $target_id );
 		if ( $provider === null ) {
 			return $this->provider_unavailable_result( $target_id );
 		}
 
+		$prep = $this->hydrate_archondigital_credentials( $provider, $current, $payload );
+		if ( $prep['blocked'] ) {
+			return $prep['result'];
+		}
+		$hydrated = $prep['payload'];
+
 		try {
-			$response = $provider->get_status( $payload );
+			$response = $provider->get_status( $hydrated );
 		} catch ( \Throwable $e ) {
 			Logger::warning(
 				'license',
@@ -460,6 +656,8 @@ final class LicenseManager {
 				LicenseStatus::ERROR_PROVIDER_UNAVAILABLE,
 				__( 'License status check is currently unavailable.', 'archondigital-autoblog' )
 			);
+		} finally {
+			$this->zero_sensitive_payload( $hydrated );
 		}
 
 		return $this->process_provider_outcome( $provider, 'get_status', $response, '' );
@@ -492,17 +690,33 @@ final class LicenseManager {
 		$license_type = LicenseStatus::normalize_type( isset( $response['license_type'] ) && is_string( $response['license_type'] ) ? $response['license_type'] : LicenseStatus::TYPE_UNKNOWN );
 		$error_code   = LicenseStatus::normalize_error_code( isset( $response['error_code'] ) && is_string( $response['error_code'] ) ? $response['error_code'] : '' );
 		$message      = isset( $response['message'] ) && is_string( $response['message'] ) ? $response['message'] : '';
+		$prev         = $this->repository->get();
 
-		// Transport / provider outage failures: NEVER fabricate or promote entitlements.
-		if ( ! $response['ok'] && in_array( $error_code, array( LicenseStatus::ERROR_NETWORK, LicenseStatus::ERROR_PROVIDER_UNAVAILABLE, LicenseStatus::ERROR_INVALID_RESPONSE ), true ) ) {
-			$current                  = $this->repository->get();
-			$current['last_check_at'] = $now_str;
-			$current['last_error_code'] = $error_code;
-			$this->repository->save( $current );
+		// Transport / outage / invalid signature / malformed response failures:
+		// NEVER fabricate entitlements and NEVER overwrite valid offline/legacy state with forged/unsigned status.
+		if (
+			! $response['ok']
+			&& in_array(
+				$error_code,
+				array(
+					LicenseStatus::ERROR_NETWORK,
+					LicenseStatus::ERROR_PROVIDER_UNAVAILABLE,
+					LicenseStatus::ERROR_INVALID_RESPONSE,
+					LicenseStatus::ERROR_INVALID_SIGNATURE,
+					LicenseStatus::ERROR_MASTER_KEY_UNAVAILABLE,
+				),
+				true
+			)
+		) {
+			if ( ! ( $operation === 'activate' && ( $prev['provider'] ?? '' ) === LicenseStatus::PROVIDER_WOOCOMMERCE ) ) {
+				$prev['last_check_at']   = $now_str;
+				$prev['last_error_code'] = $error_code;
+				$this->repository->save( $prev );
+			}
 
 			Logger::warning(
 				'license',
-				'License check failed due to transport or provider error.',
+				'License check did not complete cleanly; preserving existing verified state.',
 				array(
 					'provider'   => $provider->id(),
 					'operation'  => $operation,
@@ -512,16 +726,35 @@ final class LicenseManager {
 
 			return array(
 				'ok'          => false,
-				'status'      => $current['status'],
+				'status'      => $prev['status'],
 				'error_code'  => $error_code,
 				'message'     => $message !== '' ? $message : __( 'Unable to reach license authority.', 'archondigital-autoblog' ),
-				'state'       => $current,
+				'state'       => $prev,
 				'entitlement' => $this->resolver->resolve(),
 			);
 		}
 
-		// Explicit license rejections (invalid, expired, revoked, suspended, trial ineligible).
+		// Explicit license rejections (invalid, expired, revoked, suspended, activation limit, domain mismatch, trial ineligible).
 		if ( ! $response['ok'] ) {
+			// When attempting a fresh activation over legacy WooCommerce or an already active entitlement,
+			// preserve existing state instead of erasing legacy records or downgrading on a typo key.
+			if (
+				$operation === 'activate'
+				&& (
+					( $prev['provider'] ?? '' ) === LicenseStatus::PROVIDER_WOOCOMMERCE
+					|| LicenseStatus::is_entitling_status( (string) ( $prev['status'] ?? '' ) )
+				)
+			) {
+				return array(
+					'ok'          => false,
+					'status'      => $prev['status'],
+					'error_code'  => $error_code !== LicenseStatus::ERROR_NONE ? $error_code : LicenseStatus::ERROR_INVALID_LICENSE,
+					'message'     => $message !== '' ? $message : __( 'License activation was rejected.', 'archondigital-autoblog' ),
+					'state'       => $prev,
+					'entitlement' => $this->resolver->resolve(),
+				);
+			}
+
 			$rejected_status = $status !== LicenseStatus::UNKNOWN
 				? $status
 				: $this->status_from_error_code( $error_code );
@@ -529,21 +762,34 @@ final class LicenseManager {
 				$error_code = $this->error_code_from_status( $rejected_status );
 			}
 
-			$prev    = $this->repository->get();
+			if ( $operation !== 'activate' ) {
+				$this->repository->clear_instance_token();
+			}
+
 			$updated = array(
-				'provider'         => $provider->id(),
-				'status'           => $rejected_status,
-				'license_type'     => $license_type !== LicenseStatus::TYPE_UNKNOWN ? $license_type : (string) ( $prev['license_type'] ?? LicenseStatus::TYPE_FREE ),
-				'plan'             => isset( $response['plan'] ) && is_string( $response['plan'] ) ? $response['plan'] : 'free',
-				'product_id'       => isset( $response['product_id'] ) && is_string( $response['product_id'] ) ? $response['product_id'] : '',
-				'entitlements'     => array(),
-				'server_issued'    => false,
-				'trial_started_at' => $prev['trial_started_at'] ?? null,
-				'expires_at'       => LicenseRepository::normalize_utc_string( $response['expires_at'] ?? ( $prev['expires_at'] ?? null ) ),
-				'verified_at'      => $prev['verified_at'] ?? null,
-				'last_check_at'    => $now_str,
-				'last_error_code'  => $error_code,
-				'key_hint'         => isset( $response['key_hint'] ) && is_string( $response['key_hint'] ) ? $response['key_hint'] : ( $raw_key !== '' ? LicenseRepository::mask_key_hint( $raw_key ) : (string) ( $prev['key_hint'] ?? '' ) ),
+				'provider'            => $provider->id(),
+				'checkout_channel'    => isset( $response['checkout_channel'] ) && is_string( $response['checkout_channel'] ) ? $response['checkout_channel'] : (string) ( $prev['checkout_channel'] ?? '' ),
+				'status'              => $rejected_status,
+				'license_type'        => $license_type !== LicenseStatus::TYPE_UNKNOWN ? $license_type : (string) ( $prev['license_type'] ?? LicenseStatus::TYPE_FREE ),
+				'plan'                => isset( $response['plan'] ) && is_string( $response['plan'] ) ? $response['plan'] : 'free',
+				'product_id'          => isset( $response['product_id'] ) && is_string( $response['product_id'] ) ? $response['product_id'] : '',
+				'activation_id'       => '',
+				'entitlements'        => array(),
+				'server_issued'       => false,
+				'trial_started_at'    => $prev['trial_started_at'] ?? null,
+				'issued_at'           => $prev['issued_at'] ?? null,
+				'expires_at'          => LicenseRepository::normalize_utc_string( $response['expires_at'] ?? ( $prev['expires_at'] ?? null ) ),
+				'grace_until'         => LicenseRepository::normalize_utc_string( $response['grace_until'] ?? ( $prev['grace_until'] ?? null ) ),
+				'offline_ttl_seconds' => 0,
+				'verified_at'         => $prev['verified_at'] ?? null,
+				'last_check_at'       => $now_str,
+				'last_error_code'     => $error_code,
+				'activation_used'     => isset( $response['activation_used'] ) && is_numeric( $response['activation_used'] ) ? (int) $response['activation_used'] : (int) ( $prev['activation_used'] ?? 0 ),
+				'activation_limit'    => isset( $response['activation_limit'] ) && is_numeric( $response['activation_limit'] ) ? (int) $response['activation_limit'] : (int) ( $prev['activation_limit'] ?? 0 ),
+				'key_hint'            => isset( $response['key_hint'] ) && is_string( $response['key_hint'] ) && $response['key_hint'] !== '' ? $response['key_hint'] : ( $raw_key !== '' ? LicenseRepository::mask_key_hint( $raw_key ) : (string) ( $prev['key_hint'] ?? '' ) ),
+				'site_hash'           => $this->current_site_hash(),
+				'attestation'         => null,
+				'legacy_woocommerce'  => $prev['legacy_woocommerce'] ?? null,
 			);
 			$saved = $this->repository->save( $updated );
 
@@ -573,7 +819,7 @@ final class LicenseManager {
 			return $this->invalid_response_failure( $provider->id() );
 		}
 
-		$candidate_state = $this->build_candidate_state( $provider, $response, $raw_key, $now_str );
+		$candidate_state = $this->build_candidate_state( $provider, $response, $raw_key, $now_str, $prev );
 
 		// Validate candidate against EntitlementResolver BEFORE persisting if status claims Premium!
 		if ( LicenseStatus::is_entitling_status( $status ) ) {
@@ -591,8 +837,9 @@ final class LicenseManager {
 			}
 		}
 
-		$saved       = $this->repository->save( $candidate_state );
-		$entitlement = $this->resolver->resolve();
+		$token_warning = $this->persist_instance_token_from_response( $provider->id(), $candidate_state, $response );
+		$saved         = $this->repository->save( $candidate_state );
+		$entitlement   = $this->resolver->resolve();
 
 		Logger::info(
 			'license',
@@ -606,14 +853,258 @@ final class LicenseManager {
 			)
 		);
 
+		$final_message = $message !== '' ? $message : __( 'License verified.', 'archondigital-autoblog' );
+		if ( $token_warning ) {
+			$final_message .= ' ' . __( 'Warning: ADAB_MASTER_KEY is unavailable, so encrypted instance credentials could not be stored and background validation is inactive.', 'archondigital-autoblog' );
+		}
+
 		return array(
-			'ok'          => true,
-			'status'      => $saved['status'],
-			'error_code'  => LicenseStatus::ERROR_NONE,
-			'message'     => $message !== '' ? $message : __( 'License verified.', 'archondigital-autoblog' ),
-			'state'       => $saved,
-			'entitlement' => $entitlement,
+			'ok'                           => true,
+			'status'                       => $saved['status'],
+			'error_code'                   => LicenseStatus::ERROR_NONE,
+			'warning_code'                 => $token_warning ? LicenseStatus::ERROR_MASTER_KEY_UNAVAILABLE : LicenseStatus::ERROR_NONE,
+			'token_storage_warning'        => $token_warning,
+			'background_validation_active' => $this->is_background_validation_active(),
+			'message'                      => $final_message,
+			'state'                        => $saved,
+			'entitlement'                  => $entitlement,
 		);
+	}
+
+	/**
+	 * @param array<string,mixed> $prev_state
+	 * @param array<string,mixed> $response
+	 * @return array<string,mixed>
+	 */
+	private function build_candidate_state(
+		LicenseProviderInterface $provider,
+		array $response,
+		string $raw_key,
+		string $now_str,
+		array $prev_state = array()
+	): array {
+		$status       = LicenseStatus::normalize_status( isset( $response['status'] ) && is_string( $response['status'] ) ? $response['status'] : LicenseStatus::FREE );
+		$license_type = LicenseStatus::normalize_type( isset( $response['license_type'] ) && is_string( $response['license_type'] ) ? $response['license_type'] : LicenseStatus::TYPE_UNKNOWN );
+
+		$legacy_wc = $prev_state['legacy_woocommerce'] ?? null;
+		if ( ( $prev_state['provider'] ?? '' ) === LicenseStatus::PROVIDER_WOOCOMMERCE ) {
+			$legacy_wc = LicenseRepository::build_legacy_woocommerce_summary( $prev_state, $now_str );
+		}
+
+		$resolved_hint = '';
+		if ( isset( $response['key_hint'] ) && is_string( $response['key_hint'] ) && $response['key_hint'] !== '' ) {
+			$resolved_hint = $response['key_hint'];
+		} elseif ( $raw_key !== '' ) {
+			$resolved_hint = LicenseRepository::mask_key_hint( $raw_key );
+		} elseif ( isset( $prev_state['key_hint'] ) && is_string( $prev_state['key_hint'] ) ) {
+			$resolved_hint = $prev_state['key_hint'];
+		}
+
+		$site_hash = isset( $response['site_hash'] ) && is_string( $response['site_hash'] ) && preg_match( '/^[a-f0-9]{64}$/', $response['site_hash'] )
+			? $response['site_hash']
+			: $this->current_site_hash();
+
+		$offline_ttl = isset( $response['offline_ttl_seconds'] ) && is_numeric( $response['offline_ttl_seconds'] )
+			? max( 0, (int) $response['offline_ttl_seconds'] )
+			: ( $provider->id() === LicenseStatus::PROVIDER_FREEMIUS ? EntitlementResolver::DEFAULT_FREEMIUS_OFFLINE_TTL_SECONDS : 0 );
+
+		return array(
+			'provider'            => $provider->id(),
+			'checkout_channel'    => isset( $response['checkout_channel'] ) && is_string( $response['checkout_channel'] ) ? $response['checkout_channel'] : '',
+			'status'              => $status,
+			'license_type'        => $license_type,
+			'plan'                => isset( $response['plan'] ) && is_string( $response['plan'] ) ? $response['plan'] : LicenseStatus::PLAN_FREE,
+			'product_id'          => isset( $response['product_id'] ) && is_string( $response['product_id'] ) ? $response['product_id'] : (string) ( $prev_state['product_id'] ?? '' ),
+			'activation_id'       => isset( $response['activation_id'] ) && is_string( $response['activation_id'] ) && $response['activation_id'] !== '' ? $response['activation_id'] : (string) ( $prev_state['activation_id'] ?? '' ),
+			'entitlements'        => array_key_exists( 'entitlements', $response ) ? $response['entitlements'] : null,
+			'server_issued'       => isset( $response['server_issued'] ) && $response['server_issued'] === true,
+			'trial_started_at'    => $response['trial_started_at'] ?? ( $response['issued_at'] ?? null ),
+			'issued_at'           => $response['issued_at'] ?? null,
+			'expires_at'          => $response['expires_at'] ?? null,
+			'grace_until'         => $response['grace_until'] ?? null,
+			'offline_ttl_seconds' => $offline_ttl,
+			'verified_at'         => $response['verified_at'] ?? $now_str,
+			'last_check_at'       => $now_str,
+			'last_error_code'     => LicenseStatus::ERROR_NONE,
+			'activation_used'     => isset( $response['activation_used'] ) && is_numeric( $response['activation_used'] ) ? (int) $response['activation_used'] : (int) ( $prev_state['activation_used'] ?? 0 ),
+			'activation_limit'    => isset( $response['activation_limit'] ) && is_numeric( $response['activation_limit'] ) ? (int) $response['activation_limit'] : (int) ( $prev_state['activation_limit'] ?? 0 ),
+			'key_hint'            => $resolved_hint,
+			'site_hash'           => $site_hash,
+			'attestation'         => $response['attestation'] ?? null,
+			'legacy_woocommerce'  => $legacy_wc,
+		);
+	}
+
+	/**
+	 * Persist encrypted instance_token if provided. Returns true when master-key unavailability
+	 * prevented storage (warning required; NEVER stores plaintext).
+	 *
+	 * @param array<string,mixed> $candidate_state
+	 * @param array<string,mixed> $response
+	 */
+	private function persist_instance_token_from_response(
+		string $provider_id,
+		array $candidate_state,
+		array $response
+	): bool {
+		if ( $provider_id !== LicenseStatus::PROVIDER_ARCHONDIGITAL ) {
+			return false;
+		}
+
+		$raw_token = isset( $response['instance_token'] ) && is_string( $response['instance_token'] )
+			? trim( $response['instance_token'] )
+			: '';
+
+		if ( $raw_token === '' ) {
+			return ! $this->secrets->is_available() && ! $this->repository->has_encrypted_instance_token( (string) $candidate_state['site_hash'] );
+		}
+
+		$stored = $this->repository->save_instance_token(
+			$raw_token,
+			(string) ( $candidate_state['activation_id'] ?? '' ),
+			(string) ( $candidate_state['site_hash'] ?? $this->current_site_hash() ),
+			$this->secrets
+		);
+
+		if ( function_exists( 'sodium_memzero' ) ) {
+			sodium_memzero( $raw_token );
+		}
+
+		if ( ! $stored ) {
+			$this->repository->clear_instance_token();
+			Logger::warning(
+				'license',
+				'Unable to encrypt instance token because ADAB_MASTER_KEY is unavailable; plaintext was not stored.',
+				array(
+					'provider' => $provider_id,
+					'reason'   => $this->secrets->unavailable_reason(),
+				)
+			);
+			return true;
+		}
+
+		return false;
+	}
+
+	/**
+	 * Hydrate `activation_id` and decrypted `instance_token` for `archondigital` validate/status calls.
+	 *
+	 * @param array<string,mixed> $current
+	 * @param array<string,mixed> $payload
+	 * @return array{blocked:bool,payload:array<string,mixed>,result:array<string,mixed>}
+	 */
+	private function hydrate_archondigital_credentials(
+		LicenseProviderInterface $provider,
+		array $current,
+		array $payload
+	): array {
+		if ( $provider->id() !== LicenseStatus::PROVIDER_ARCHONDIGITAL ) {
+			return array( 'blocked' => false, 'payload' => $payload, 'result' => array() );
+		}
+
+		$site_hash = $this->current_site_hash();
+		$hydrated  = $payload;
+
+		if ( empty( $hydrated['activation_id'] ) && ! empty( $current['activation_id'] ) ) {
+			$hydrated['activation_id'] = (string) $current['activation_id'];
+		}
+		if ( empty( $hydrated['key_hint'] ) && ! empty( $current['key_hint'] ) ) {
+			$hydrated['key_hint'] = (string) $current['key_hint'];
+		}
+
+		$has_explicit_token = ! empty( $hydrated['instance_token'] ) && is_string( $hydrated['instance_token'] );
+		$has_encrypted      = $this->repository->has_encrypted_instance_token( $site_hash );
+
+		if ( ! $has_explicit_token ) {
+			if ( ! $this->secrets->is_available() && ( $has_encrypted || ! empty( $current['activation_id'] ) ) ) {
+				$now_str                    = gmdate( 'Y-m-d H:i:s', (int) call_user_func( $this->clock ) );
+				$current['last_check_at']   = $now_str;
+				$current['last_error_code'] = LicenseStatus::ERROR_MASTER_KEY_UNAVAILABLE;
+				$this->repository->save( $current );
+
+				Logger::warning(
+					'license',
+					'License background validation skipped: ADAB_MASTER_KEY is unavailable to decrypt instance credentials.',
+					array( 'provider' => $provider->id() )
+				);
+
+				return array(
+					'blocked' => true,
+					'payload' => $hydrated,
+					'result'  => array(
+						'ok'                           => false,
+						'status'                       => $current['status'],
+						'error_code'                   => LicenseStatus::ERROR_MASTER_KEY_UNAVAILABLE,
+						'background_validation_active' => false,
+						'message'                      => __( 'Master key (ADAB_MASTER_KEY) is unavailable; cannot decrypt stored instance credentials.', 'archondigital-autoblog' ),
+						'state'                        => $current,
+						'entitlement'                  => $this->resolver->resolve(),
+					),
+				);
+			}
+
+			if ( $has_encrypted ) {
+				$decrypted = $this->repository->get_instance_token( $site_hash, $this->secrets );
+				if ( is_string( $decrypted ) && $decrypted !== '' ) {
+					$hydrated['instance_token'] = $decrypted;
+				}
+			} elseif ( $this->repository->has_encrypted_instance_token( '' ) === false && isset( $current['site_hash'] ) && is_string( $current['site_hash'] ) && ! hash_equals( $site_hash, $current['site_hash'] ) ) {
+				// Stored site_hash mismatch (cloned/migrated site): fail closed without sending old site's token.
+				$now_str                    = gmdate( 'Y-m-d H:i:s', (int) call_user_func( $this->clock ) );
+				$current['last_check_at']   = $now_str;
+				$current['last_error_code'] = LicenseStatus::ERROR_DOMAIN_MISMATCH;
+				$this->repository->save( $current );
+
+				return array(
+					'blocked' => true,
+					'payload' => $hydrated,
+					'result'  => array(
+						'ok'          => false,
+						'status'      => LicenseStatus::FREE,
+						'error_code'  => LicenseStatus::ERROR_DOMAIN_MISMATCH,
+						'message'     => __( 'Site identity changed; please re-activate this license on the current domain.', 'archondigital-autoblog' ),
+						'state'       => $current,
+						'entitlement' => $this->resolver->resolve(),
+					),
+				);
+			}
+		}
+
+		return array( 'blocked' => false, 'payload' => $hydrated, 'result' => array() );
+	}
+
+	/**
+	 * @param array<string,mixed> $current
+	 * @return array<string,mixed>
+	 */
+	private function mark_deactivation_pending( array $current, string $error_code, string $now_str ): array {
+		$pending = $current;
+		$pending['status']          = LicenseStatus::DEACTIVATION_PENDING;
+		$pending['entitlements']    = array();
+		$pending['server_issued']   = false;
+		$pending['attestation']     = null;
+		$pending['last_check_at']   = $now_str;
+		$pending['last_error_code'] = $error_code;
+
+		return $this->repository->save( $pending );
+	}
+
+	/**
+	 * @param array<string,mixed> $payload
+	 */
+	private function zero_sensitive_payload( array &$payload ): void {
+		if ( ! function_exists( 'sodium_memzero' ) ) {
+			return;
+		}
+		foreach ( array( 'instance_token', 'license_key' ) as $k ) {
+			if ( isset( $payload[ $k ] ) && is_string( $payload[ $k ] ) && $payload[ $k ] !== '' ) {
+				sodium_memzero( $payload[ $k ] );
+			}
+		}
+	}
+
+	private function current_site_hash(): string {
+		return LicenseRepository::current_site_hash( $this->site_url_override );
 	}
 
 	/**
@@ -639,36 +1130,6 @@ final class LicenseManager {
 			'message'     => $message,
 			'state'       => $current,
 			'entitlement' => $this->resolver->resolve(),
-		);
-	}
-
-	/**
-	 * @param array<string,mixed> $response
-	 * @return array<string,mixed>
-	 */
-	private function build_candidate_state(
-		LicenseProviderInterface $provider,
-		array $response,
-		string $raw_key,
-		string $now_str
-	): array {
-		$status       = LicenseStatus::normalize_status( isset( $response['status'] ) && is_string( $response['status'] ) ? $response['status'] : LicenseStatus::FREE );
-		$license_type = LicenseStatus::normalize_type( isset( $response['license_type'] ) && is_string( $response['license_type'] ) ? $response['license_type'] : LicenseStatus::TYPE_UNKNOWN );
-
-		return array(
-			'provider'         => $provider->id(),
-			'status'           => $status,
-			'license_type'     => $license_type,
-			'plan'             => isset( $response['plan'] ) && is_string( $response['plan'] ) ? $response['plan'] : LicenseStatus::PLAN_FREE,
-			'product_id'       => isset( $response['product_id'] ) && is_string( $response['product_id'] ) ? $response['product_id'] : '',
-			'entitlements'     => array_key_exists( 'entitlements', $response ) ? $response['entitlements'] : null,
-			'server_issued'    => isset( $response['server_issued'] ) && $response['server_issued'] === true,
-			'trial_started_at' => $response['trial_started_at'] ?? ( $response['issued_at'] ?? null ),
-			'expires_at'       => $response['expires_at'] ?? null,
-			'verified_at'      => $response['verified_at'] ?? $now_str,
-			'last_check_at'    => $now_str,
-			'last_error_code'  => LicenseStatus::ERROR_NONE,
-			'key_hint'         => isset( $response['key_hint'] ) && is_string( $response['key_hint'] ) ? $response['key_hint'] : ( $raw_key !== '' ? LicenseRepository::mask_key_hint( $raw_key ) : '' ),
 		);
 	}
 
@@ -716,8 +1177,8 @@ final class LicenseManager {
 			case LicenseStatus::ERROR_SUSPENDED_LICENSE:
 				return LicenseStatus::SUSPENDED;
 			case LicenseStatus::ERROR_TRIAL_NOT_ELIGIBLE:
-				return LicenseStatus::FREE;
 			case LicenseStatus::ERROR_INVALID_LICENSE:
+			case LicenseStatus::ERROR_DOMAIN_MISMATCH:
 				return LicenseStatus::FREE;
 			default:
 				return LicenseStatus::UNKNOWN;

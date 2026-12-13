@@ -29,16 +29,26 @@ $runner->assert( $free->is_implemented( 'publishing_workflow' ), 'publishing_wor
 $runner->assert( $free->is_implemented( 'scheduling_automation' ), 'scheduling_automation implemented in stage 6' );
 $runner->assert( ! $free->is_premium(), 'free is not premium' );
 
+require_once dirname( __DIR__ ) . '/lib/LicenseTestHelper.php';
+
+$fm_now = time();
+$fm_kp  = LicenseTestHelper::generate_keypair();
 $premium = new FeatureManager(
 	EntitlementResolver::for_testing(
-		array(
-			'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-			'status'        => LicenseStatus::ACTIVE,
-			'license_type'  => LicenseStatus::TYPE_ANNUAL,
-			'plan'          => 'pro_annual',
-			'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
-			'server_issued' => true,
-		)
+		LicenseTestHelper::signed_archondigital_state(
+			array(
+				'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+				'status'        => LicenseStatus::ACTIVE,
+				'license_type'  => LicenseStatus::TYPE_ANNUAL,
+				'plan'          => 'pro_annual',
+				'expires_at'    => gmdate( 'Y-m-d H:i:s', $fm_now + 86400 ),
+				'server_issued' => true,
+			),
+			$fm_kp['secret_bin'],
+			$fm_now
+		),
+		$fm_now,
+		$fm_kp['verifier']
 	)
 );
 $runner->assert_same( 'premium', $premium->edition(), 'premium edition resolves via valid EntitlementResolver state' );

@@ -448,16 +448,25 @@ try {
 		)
 	);
 
+	require_once dirname( __DIR__ ) . '/lib/LicenseTestHelper.php';
+	$bulk_kp      = LicenseTestHelper::generate_keypair();
+	$bulk_lic_now = time();
 	$prem_features = new FeatureManager(
 		EntitlementResolver::for_testing(
-			array(
-				'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-				'status'        => LicenseStatus::ACTIVE,
-				'license_type'  => LicenseStatus::TYPE_ANNUAL,
-				'plan'          => 'pro_annual',
-				'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
-				'server_issued' => true,
-			)
+			LicenseTestHelper::signed_archondigital_state(
+				array(
+					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+					'status'        => LicenseStatus::ACTIVE,
+					'license_type'  => LicenseStatus::TYPE_ANNUAL,
+					'plan'          => 'pro_annual',
+					'expires_at'    => gmdate( 'Y-m-d H:i:s', $bulk_lic_now + 86400 ),
+					'server_issued' => true,
+				),
+				$bulk_kp['secret_bin'],
+				$bulk_lic_now
+			),
+			$bulk_lic_now,
+			$bulk_kp['verifier']
 		)
 	);
 	$free_features = new FeatureManager( EntitlementResolver::for_testing( LicenseRepository::default_state() ) );

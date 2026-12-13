@@ -98,17 +98,26 @@ $runner->assert( MigrationManager::run_pending(), 'MigrationManager upgrades cle
 $runner->assert_same( 7, MigrationManager::current_version(), 'schema version reaches TARGET_VERSION 7' );
 
 // --- 3. FeatureManager Free vs Premium Stage 7 boundaries -------------------
-$free_fm    = new FeatureManager( EntitlementResolver::for_testing( LicenseRepository::default_state() ) );
-$premium_fm = new FeatureManager(
+require_once dirname( __DIR__ ) . '/lib/LicenseTestHelper.php';
+$seo_kp      = LicenseTestHelper::generate_keypair();
+$seo_lic_now = time();
+$free_fm     = new FeatureManager( EntitlementResolver::for_testing( LicenseRepository::default_state() ) );
+$premium_fm  = new FeatureManager(
 	EntitlementResolver::for_testing(
-		array(
-			'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
-			'status'        => LicenseStatus::ACTIVE,
-			'license_type'  => LicenseStatus::TYPE_ANNUAL,
-			'plan'          => 'pro_annual',
-			'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
-			'server_issued' => true,
-		)
+		LicenseTestHelper::signed_archondigital_state(
+			array(
+				'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
+				'status'        => LicenseStatus::ACTIVE,
+				'license_type'  => LicenseStatus::TYPE_ANNUAL,
+				'plan'          => 'pro_annual',
+				'expires_at'    => gmdate( 'Y-m-d H:i:s', $seo_lic_now + 86400 ),
+				'server_issued' => true,
+			),
+			$seo_kp['secret_bin'],
+			$seo_lic_now
+		),
+		$seo_lic_now,
+		$seo_kp['verifier']
 	)
 );
 foreach ( array( 'basic_seo_analysis', 'readability_analysis', 'content_quality_score', 'seo_metadata_integration' ) as $fk ) {

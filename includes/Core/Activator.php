@@ -10,6 +10,7 @@ namespace ArchonDigital\AutoBlog\Core;
 
 use ArchonDigital\AutoBlog\Bulk\BatchCronDispatcher;
 use ArchonDigital\AutoBlog\Database\MigrationManager;
+use ArchonDigital\AutoBlog\License\LicenseCronScheduler;
 use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Security\Capabilities;
 
@@ -25,6 +26,9 @@ final class Activator {
 		if ( $ok ) {
 			if ( ! BatchCronDispatcher::is_wp_cron_disabled() ) {
 				BatchCronDispatcher::rearm_active_batches();
+			}
+			if ( ! LicenseCronScheduler::is_wp_cron_disabled() ) {
+				LicenseCronScheduler::ensure_scheduled();
 			}
 			Logger::info( 'core', 'Plugin activated; schema at current version.' );
 		} else {
