@@ -581,12 +581,42 @@ try {
 	$runner->assert( $err_caught, 'assert_sql_ok() throws on non-empty last_error' );
 
 	// 5–8. Proxy connection tests for single rollback, START/ROLLBACK failure, and 2-connection COMMIT ambiguity.
+	$assert_wpdb_props = static function ( object $db_conn, string $label ): void {
+		foreach ( array( 'posts', 'postmeta', 'prefix' ) as $prop ) {
+			if ( ! isset( $db_conn->$prop ) || ! is_string( $db_conn->$prop ) || $db_conn->$prop === '' ) {
+				throw new \RuntimeException( "{$label} missing initialized non-empty string property '{$prop}'." );
+			}
+		}
+	};
+
 	$second_wpdb = new \wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
-	$second_wpdb->set_prefix( $wpdb->prefix );
+	if ( property_exists( $wpdb, 'field_types' ) && is_array( $wpdb->field_types ) ) {
+		$second_wpdb->field_types = $wpdb->field_types;
+	}
+	$is_ms       = function_exists( 'is_multisite' ) && is_multisite();
+	$base_prefix = ( $is_ms && isset( $wpdb->base_prefix ) && is_string( $wpdb->base_prefix ) && $wpdb->base_prefix !== '' )
+		? $wpdb->base_prefix
+		: ( ( isset( $wpdb->prefix ) && is_string( $wpdb->prefix ) ) ? $wpdb->prefix : '' );
+	if ( $base_prefix === '' ) {
+		throw new \RuntimeException( 'Primary $wpdb connection has no valid table prefix.' );
+	}
+	$prefix_result = $second_wpdb->set_prefix( $base_prefix );
+	if ( function_exists( 'is_wp_error' ) && is_wp_error( $prefix_result ) ) {
+		throw new \RuntimeException( 'Failed to initialize secondary wpdb prefix: ' . $prefix_result->get_error_message() );
+	}
+	$target_blog_id = ( isset( $wpdb->blogid ) && (int) $wpdb->blogid > 0 )
+		? (int) $wpdb->blogid
+		: ( ( function_exists( 'is_multisite' ) && is_multisite() ) ? 1 : 0 );
+	$target_site_id = isset( $wpdb->siteid ) ? (int) $wpdb->siteid : 0;
+	if ( method_exists( $second_wpdb, 'set_blog_id' ) ) {
+		$second_wpdb->set_blog_id( $target_blog_id, $target_site_id );
+	}
+	$assert_wpdb_props( $second_wpdb, 'Secondary $second_wpdb' );
 
 	// Lightweight delegating proxy wrapping $second_wpdb to intercept START TRANSACTION / ROLLBACK / COMMIT deterministically.
-	$proxy_factory = static function ( object $inner, array $behavior ) {
-		return new class( $inner, $behavior ) {
+	$proxy_factory = static function ( object $inner, array $behavior ) use ( $assert_wpdb_props ) {
+		$assert_wpdb_props( $inner, 'Proxy 1 inner wpdb' );
+		return new class( $inner, $behavior, $assert_wpdb_props ) {
 			public string $last_error = '';
 			public int $insert_id     = 0;
 			public int $rows_affected = 0;
@@ -597,7 +627,8 @@ try {
 			private object $inner;
 			private array $behavior;
 
-			public function __construct( object $inner, array $behavior ) {
+			public function __construct( object $inner, array $behavior, callable $assert_wpdb_props ) {
+				$assert_wpdb_props( $inner, 'Proxy 1 inner wpdb' );
 				$this->inner    = $inner;
 				$this->behavior = $behavior;
 				$this->posts    = $inner->posts;
@@ -760,7 +791,8 @@ try {
 	$c1_proxy  = $proxy_factory( $second_wpdb, array( 'commit_mode' => 'commit_then_fail' ) );
 	$c1_worker = new BatchWorker( $batch_repo, $job_repo, $articles_repo, $gen_service, $prov_cfg, $res_cfg, $prem_features, $c1_proxy );
 	// Gate A commits on $c1_proxy -> Gate A itself hits commit_then_fail! Let's allow Gate A & B cleanly and fail ONLY on Gate C commit using a stateful proxy!
-	$c1_gate_proxy = new class( $second_wpdb ) {
+	$assert_wpdb_props( $second_wpdb, 'Proxy 2 inner wpdb' );
+	$c1_gate_proxy = new class( $second_wpdb, $assert_wpdb_props ) {
 		public string $last_error = '';
 		public int $insert_id     = 0;
 		public int $rows_affected = 0;
@@ -770,7 +802,8 @@ try {
 		public int $commit_num    = 0;
 		private object $inner;
 
-		public function __construct( object $inner ) {
+		public function __construct( object $inner, callable $assert_wpdb_props ) {
+			$assert_wpdb_props( $inner, 'Proxy 2 inner wpdb' );
 			$this->inner    = $inner;
 			$this->posts    = $inner->posts;
 			$this->postmeta = $inner->postmeta;
@@ -820,7 +853,8 @@ try {
 	$c2_bid   = (int) $c2_batch['batch_id'];
 	BatchCronDispatcher::clear_batch_cron_events( $c2_bid );
 	$c2_job_id    = (int) $job_repo->list_for_batch( $c2_bid, 1, 10 )['items'][0]['id'];
-	$c2_gate_proxy = new class( $second_wpdb ) {
+	$assert_wpdb_props( $second_wpdb, 'Proxy 3 inner wpdb' );
+	$c2_gate_proxy = new class( $second_wpdb, $assert_wpdb_props ) {
 		public string $last_error = '';
 		public int $insert_id     = 0;
 		public int $rows_affected = 0;
@@ -830,7 +864,8 @@ try {
 		public int $commit_num    = 0;
 		private object $inner;
 
-		public function __construct( object $inner ) {
+		public function __construct( object $inner, callable $assert_wpdb_props ) {
+			$assert_wpdb_props( $inner, 'Proxy 3 inner wpdb' );
 			$this->inner    = $inner;
 			$this->posts    = $inner->posts;
 			$this->postmeta = $inner->postmeta;
