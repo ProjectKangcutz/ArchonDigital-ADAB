@@ -593,25 +593,50 @@ try {
 	if ( property_exists( $wpdb, 'field_types' ) && is_array( $wpdb->field_types ) ) {
 		$second_wpdb->field_types = $wpdb->field_types;
 	}
-	$is_ms       = function_exists( 'is_multisite' ) && is_multisite();
-	$base_prefix = ( $is_ms && isset( $wpdb->base_prefix ) && is_string( $wpdb->base_prefix ) && $wpdb->base_prefix !== '' )
-		? $wpdb->base_prefix
-		: ( ( isset( $wpdb->prefix ) && is_string( $wpdb->prefix ) ) ? $wpdb->prefix : '' );
-	if ( $base_prefix === '' ) {
-		throw new \RuntimeException( 'Primary $wpdb connection has no valid table prefix.' );
+	$is_ms           = function_exists( 'is_multisite' ) && is_multisite();
+	$primary_blog_id = isset( $wpdb->blogid ) ? (int) $wpdb->blogid : 0;
+	$primary_site_id = isset( $wpdb->siteid ) ? (int) $wpdb->siteid : 0;
+	if ( $is_ms && $primary_blog_id <= 0 ) {
+		throw new \RuntimeException( 'Multisite is active but primary $wpdb->blogid is missing or invalid.' );
 	}
-	$prefix_result = $second_wpdb->set_prefix( $base_prefix );
-	if ( function_exists( 'is_wp_error' ) && is_wp_error( $prefix_result ) ) {
-		throw new \RuntimeException( 'Failed to initialize secondary wpdb prefix: ' . $prefix_result->get_error_message() );
+	if ( $is_ms ) {
+		if ( ! isset( $wpdb->base_prefix ) || ! is_string( $wpdb->base_prefix ) || $wpdb->base_prefix === '' ) {
+			throw new \RuntimeException( 'Multisite is active but primary $wpdb->base_prefix is missing or invalid.' );
+		}
+		$base_prefix = $wpdb->base_prefix;
+	} else {
+		$base_prefix = ( isset( $wpdb->prefix ) && is_string( $wpdb->prefix ) && $wpdb->prefix !== '' )
+			? $wpdb->prefix
+			: ( ( isset( $wpdb->base_prefix ) && is_string( $wpdb->base_prefix ) ) ? $wpdb->base_prefix : '' );
+		if ( $base_prefix === '' ) {
+			throw new \RuntimeException( 'Primary $wpdb connection has no valid table prefix.' );
+		}
 	}
-	$target_blog_id = ( isset( $wpdb->blogid ) && (int) $wpdb->blogid > 0 )
-		? (int) $wpdb->blogid
-		: ( ( function_exists( 'is_multisite' ) && is_multisite() ) ? 1 : 0 );
-	$target_site_id = isset( $wpdb->siteid ) ? (int) $wpdb->siteid : 0;
+
+	// 1. Establish & validate base_prefix first without relying on set_prefix() while blogid is 0.
+	$base_res = $second_wpdb->set_prefix( $base_prefix, false );
+	if ( function_exists( 'is_wp_error' ) && is_wp_error( $base_res ) ) {
+		throw new \RuntimeException( 'Failed to set secondary wpdb base_prefix: ' . $base_res->get_error_message() );
+	}
+
+	// 2. Assign primary connection's actual blog ID and site ID so multisite blog prefix & tables resolve accurately.
 	if ( method_exists( $second_wpdb, 'set_blog_id' ) ) {
-		$second_wpdb->set_blog_id( $target_blog_id, $target_site_id );
+		$second_wpdb->set_blog_id( $primary_blog_id, $primary_site_id );
+	} else {
+		$second_wpdb->blogid = $primary_blog_id;
+		$second_wpdb->siteid = $primary_site_id;
 	}
+
+	// 3. Populate all global, ms_global, blog, and old table properties now that base_prefix and blogid are initialized.
+	$table_res = $second_wpdb->set_prefix( $base_prefix, true );
+	if ( function_exists( 'is_wp_error' ) && is_wp_error( $table_res ) ) {
+		throw new \RuntimeException( 'Failed to initialize secondary wpdb tables: ' . $table_res->get_error_message() );
+	}
+
 	$assert_wpdb_props( $second_wpdb, 'Secondary $second_wpdb' );
+	if ( $second_wpdb->prefix !== $wpdb->prefix || $second_wpdb->posts !== $wpdb->posts || $second_wpdb->postmeta !== $wpdb->postmeta ) {
+		throw new \RuntimeException( 'Secondary $second_wpdb table resolution diverges from primary $wpdb.' );
+	}
 
 	// Lightweight delegating proxy wrapping $second_wpdb to intercept START TRANSACTION / ROLLBACK / COMMIT deterministically.
 	$proxy_factory = static function ( object $inner, array $behavior ) use ( $assert_wpdb_props ) {
