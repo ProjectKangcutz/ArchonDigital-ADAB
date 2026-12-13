@@ -27,6 +27,7 @@ final class Database {
 		'templates',
 		'batches',
 		'publication_events',
+		'seo_analyses',
 	);
 
 	/**

@@ -17,6 +17,8 @@ use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
 use ArchonDigital\AutoBlog\Publishing\PublishingSettings;
 use ArchonDigital\AutoBlog\Research\ResearchConfigRepository;
 use ArchonDigital\AutoBlog\Research\ResearchProviderRegistry;
+use ArchonDigital\AutoBlog\SEO\SEOAnalysisRepository;
+use ArchonDigital\AutoBlog\SEO\SEOService;
 use ArchonDigital\AutoBlog\Security\Capabilities;
 use ArchonDigital\AutoBlog\Security\SecretManager;
 
@@ -62,6 +64,10 @@ final class Dashboard {
 		$bulk_entitled   = $features->is_available( 'bulk_generation' ) && $features->is_available( 'batch_processing' );
 		$pub_entitled    = $features->is_available( 'publishing_workflow' ) && $features->is_available( 'scheduling_automation' );
 		$auto_publish_on = PublishingSettings::is_auto_publish_enabled();
+		$seo_service     = new SEOService( $features );
+		$seo_integration = $seo_service->get_plugin_integration_status();
+		$seo_ai_entitled = $features->is_available( 'ai_seo_recommendations' );
+		$seo_hist_count  = ( new SEOAnalysisRepository() )->count_all();
 
 		?>
 		<div class="wrap adab-wrap">
@@ -71,7 +77,7 @@ final class Dashboard {
 					<?php
 					printf(
 						/* translators: %s: plugin version */
-						esc_html__( 'AI, Web Research, Bulk & Publishing Engine (Stage 6) · Version %s', 'archondigital-autoblog' ),
+						esc_html__( 'AI, Web Research, Bulk, Publishing & SEO Intelligence Engine (Stage 7) · Version %s', 'archondigital-autoblog' ),
 						esc_html( ADAB_VERSION )
 					);
 					?>
@@ -80,8 +86,8 @@ final class Dashboard {
 
 			<div class="notice adab-notice">
 				<p>
-					<strong><?php echo esc_html__( 'Stage 6 active:', 'archondigital-autoblog' ); ?></strong>
-					<?php echo esc_html__( 'Single-article WordPress draft generation is available on the Generate Article screen (AI-only Free; Web Research Premium). Premium Bulk Generation and Quality Gate Publishing & Scheduling are active; Manual Draft remains the default.', 'archondigital-autoblog' ); ?>
+					<strong><?php echo esc_html__( 'Stage 7 active:', 'archondigital-autoblog' ); ?></strong>
+					<?php echo esc_html__( 'Single-article draft generation, deterministic SEO & readability intelligence, and safe Yoast/Rank Math metadata integration work across editions. Web Research, Bulk Generation, Quality Gate Publishing & Scheduling, AI SEO recommendations, internal linking discovery, and persistent SEO history are enabled on Premium.', 'archondigital-autoblog' ); ?>
 				</p>
 			</div>
 
@@ -260,6 +266,27 @@ final class Dashboard {
 					<p>
 						<a href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::PUBLISHING_SLUG ) ); ?>" class="button button-secondary">
 							<?php echo esc_html__( 'Open Publishing & Scheduling', 'archondigital-autoblog' ); ?>
+						</a>
+					</p>
+				</section>
+
+				<section class="adab-card">
+					<h2><?php echo esc_html__( 'SEO Intelligence (Stage 7)', 'archondigital-autoblog' ); ?></h2>
+					<p>
+						<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Core Checks Active', 'archondigital-autoblog' ); ?></span>
+						<span class="adab-badge adab-badge--edition">
+							<?php echo $seo_ai_entitled ? esc_html__( 'AI + History Active', 'archondigital-autoblog' ) : esc_html__( 'Free Core Active', 'archondigital-autoblog' ); ?>
+						</span>
+					</p>
+					<dl>
+						<dt><?php echo esc_html__( 'Detected SEO Plugin Target', 'archondigital-autoblog' ); ?></dt>
+						<dd><code><?php echo esc_html( (string) $seo_integration['resolved_target'] ); ?></code></dd>
+						<dt><?php echo esc_html__( 'Stored Analysis Snapshots', 'archondigital-autoblog' ); ?></dt>
+						<dd><?php echo esc_html( (string) $seo_hist_count ); ?></dd>
+					</dl>
+					<p>
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::SEO_SLUG ) ); ?>" class="button button-secondary">
+							<?php echo esc_html__( 'Open SEO Intelligence', 'archondigital-autoblog' ); ?>
 						</a>
 					</p>
 				</section>

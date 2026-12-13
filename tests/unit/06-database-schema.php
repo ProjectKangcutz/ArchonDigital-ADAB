@@ -52,7 +52,7 @@ foreach ( $it as $file ) {
 }
 $runner->assert_same( array(), $source_hits, 'no hardcoded prefixed table names in includes/' );
 
-// FND-004: exactly the 11 expected tables exist with the active prefix.
+// FND-004: exactly the 12 expected tables exist with the active prefix.
 $expected = array();
 foreach ( Database::TABLES as $short ) {
 	$expected[] = $wpdb->prefix . 'adab_' . $short;
@@ -65,8 +65,8 @@ $found_rows = $wpdb->get_col(
 	)
 );
 sort( $found_rows );
-$runner->assert_same( $expected, $found_rows, 'exactly the 11 plugin tables exist' );
-$runner->assert_same( 11, count( Database::TABLES ), 'schema declares 11 tables' );
+$runner->assert_same( $expected, $found_rows, 'exactly the 12 plugin tables exist' );
+$runner->assert_same( 12, count( Database::TABLES ), 'schema declares 12 tables' );
 
 // FND-006: every plugin table is InnoDB.
 $engines = $wpdb->get_col(
@@ -90,6 +90,7 @@ $expected_indexes = array(
 	'batches'            => array( 'idx_batches_status', 'idx_batches_user' ),
 	'articles'           => array( 'idx_articles_status' ),
 	'publication_events' => array( 'idx_pub_events_article', 'idx_pub_events_batch', 'idx_pub_events_type_created', 'idx_pub_events_result_created' ),
+	'seo_analyses'       => array( 'idx_seo_post_created', 'idx_seo_user_created', 'idx_seo_content_hash' ),
 );
 foreach ( $expected_indexes as $short => $names ) {
 	$table   = Database::table_name( $short );
@@ -178,6 +179,8 @@ $v5_messages = Installer::install_schema_v5();
 $runner->assert_same( array(), $v5_messages, 'install_schema_v5() re-run reports no changes (idempotent DDL)' );
 $v6_messages = Installer::install_schema_v6();
 $runner->assert_same( array(), $v6_messages, 'install_schema_v6() re-run reports no changes (idempotent DDL)' );
+$v7_messages = Installer::install_schema_v7();
+$runner->assert_same( array(), $v7_messages, 'install_schema_v7() re-run reports no changes (idempotent DDL)' );
 $still = $wpdb->get_var(
 	$wpdb->prepare( 'SELECT keyword_hash FROM %i WHERE id = %d', Database::table_name( 'keywords' ), $keyword_id ) // phpcs:ignore
 );

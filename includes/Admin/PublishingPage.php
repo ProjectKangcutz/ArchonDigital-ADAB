@@ -27,6 +27,7 @@ use ArchonDigital\AutoBlog\Publishing\PublishingService;
 use ArchonDigital\AutoBlog\Publishing\PublishingSettings;
 use ArchonDigital\AutoBlog\Publishing\QualityGate;
 use ArchonDigital\AutoBlog\Publishing\ScheduleCalculator;
+use ArchonDigital\AutoBlog\SEO\SEOService;
 use ArchonDigital\AutoBlog\Security\Capabilities;
 
 defined( 'ABSPATH' ) || exit;
@@ -269,6 +270,49 @@ final class PublishingPage {
 										echo esc_html__( 'Warnings: ', 'archondigital-autoblog' ) . esc_html( implode( ' ', $warn_texts ) );
 										?>
 									</p>
+								<?php endif; ?>
+							</dd>
+
+							<dt><?php echo esc_html__( 'SEO Intelligence (Non-Blocking)', 'archondigital-autoblog' ); ?></dt>
+							<dd>
+								<?php
+								$seo_summary = $features->is_available( 'basic_seo_analysis' )
+									? ( new SEOService( $features ) )->get_latest_summary_for_post( $post_id )
+									: null;
+								$seo_url = add_query_arg(
+									array(
+										'page'    => Admin::SEO_SLUG,
+										'post_id' => $post_id,
+									),
+									admin_url( 'admin.php' )
+								);
+								?>
+								<?php if ( is_array( $seo_summary ) ) : ?>
+									<span class="adab-badge adab-badge--edition">
+										<?php
+										echo esc_html(
+											$seo_summary['overall_score'] !== null
+												? number_format( (float) $seo_summary['overall_score'], 1 ) . ' / 100 · ' . (string) $seo_summary['classification']
+												: (string) $seo_summary['classification']
+										);
+										?>
+									</span>
+									<?php if ( ! empty( $seo_summary['critical_count'] ) ) : ?>
+										<span class="adab-badge adab-badge--quarantined">
+											<?php echo esc_html( sprintf( __( '%d Critical', 'archondigital-autoblog' ), (int) $seo_summary['critical_count'] ) ); ?>
+										</span>
+									<?php endif; ?>
+									<?php if ( ! empty( $seo_summary['is_stale'] ) ) : ?>
+										<span class="adab-badge adab-badge--warn"><?php echo esc_html__( 'Stale', 'archondigital-autoblog' ); ?></span>
+									<?php endif; ?>
+									<a class="button button-small" href="<?php echo esc_url( $seo_url ); ?>">
+										<?php echo esc_html__( 'View / Re-run SEO', 'archondigital-autoblog' ); ?>
+									</a>
+								<?php else : ?>
+									<span class="description"><?php echo esc_html__( 'Not analyzed yet.', 'archondigital-autoblog' ); ?></span>
+									<a class="button button-small" href="<?php echo esc_url( $seo_url ); ?>">
+										<?php echo esc_html__( 'Run SEO Analysis', 'archondigital-autoblog' ); ?>
+									</a>
 								<?php endif; ?>
 							</dd>
 						</dl>

@@ -87,8 +87,8 @@ $v6_msgs = Installer::install_schema_v6();
 $runner->assert_same( array(), $v6_msgs, 'install_schema_v6() is idempotent on re-run' );
 
 update_option( 'adab_schema_version', 5 );
-$runner->assert( MigrationManager::run_pending(), 'MigrationManager upgrades cleanly from v5 to v6' );
-$runner->assert_same( 6, MigrationManager::current_version(), 'schema version reaches TARGET_VERSION 6' );
+$runner->assert( MigrationManager::run_pending(), 'MigrationManager upgrades cleanly from v5 through TARGET_VERSION' );
+$runner->assert_same( MigrationManager::TARGET_VERSION, MigrationManager::current_version(), 'schema version advances to MigrationManager::TARGET_VERSION' );
 
 // --- 3. FeatureManager & PublishingSettings defaults ------------------------
 $free_fm    = new FeatureManager( FeatureManager::EDITION_FREE );

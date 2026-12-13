@@ -30,6 +30,9 @@ use ArchonDigital\AutoBlog\Publishing\PublishingSettings;
 use ArchonDigital\AutoBlog\Research\ResearchConfigRepository;
 use ArchonDigital\AutoBlog\Research\ResearchProviderRegistry;
 use ArchonDigital\AutoBlog\Research\ResearchSourceRepository;
+use ArchonDigital\AutoBlog\SEO\SEOAnalysisRequest;
+use ArchonDigital\AutoBlog\SEO\SEOAnalysisResult;
+use ArchonDigital\AutoBlog\SEO\SEOService;
 use ArchonDigital\AutoBlog\Security\Capabilities;
 use ArchonDigital\AutoBlog\Security\SecretDecryptionException;
 use ArchonDigital\AutoBlog\Security\SecretManager;
@@ -45,6 +48,7 @@ final class Admin {
 	public const GENERATE_SLUG         = 'archondigital-autoblog-generate';
 	public const BULK_SLUG             = 'archondigital-autoblog-bulk';
 	public const PUBLISHING_SLUG       = 'archondigital-autoblog-publishing';
+	public const SEO_SLUG              = 'archondigital-autoblog-seo';
 	public const NONCE_ACTION          = 'adab_diagnostics';
 	public const PROVIDERS_SAVE_NONCE  = 'adab_save_providers';
 	public const PROVIDERS_TEST_NONCE  = 'adab_test_provider';
@@ -59,6 +63,9 @@ final class Admin {
 	public const PUBLISHING_SINGLE_NONCE   = 'adab_publish_single';
 	public const PUBLISHING_BULK_NONCE     = 'adab_publish_bulk';
 	public const PUBLISHING_SETTINGS_NONCE = 'adab_save_publishing_settings';
+	public const SEO_ANALYZE_NONCE         = 'adab_seo_analyze';
+	public const SEO_APPLY_META_NONCE      = 'adab_seo_apply_meta';
+	public const SEO_SETTINGS_NONCE        = 'adab_save_seo_settings';
 
 	public static function register(): void {
 		add_action( 'admin_menu', array( self::class, 'register_menu' ) );
@@ -76,6 +83,9 @@ final class Admin {
 		add_action( 'admin_post_adab_publish_single', array( self::class, 'handle_publish_single' ) );
 		add_action( 'admin_post_adab_publish_bulk', array( self::class, 'handle_publish_bulk' ) );
 		add_action( 'admin_post_adab_save_publishing_settings', array( self::class, 'handle_save_publishing_settings' ) );
+		add_action( 'admin_post_adab_seo_analyze', array( self::class, 'handle_seo_analyze' ) );
+		add_action( 'admin_post_adab_seo_apply_meta', array( self::class, 'handle_seo_apply_metadata' ) );
+		add_action( 'admin_post_adab_save_seo_settings', array( self::class, 'handle_save_seo_settings' ) );
 		add_action( 'wp_ajax_adab_bulk_batch_status', array( self::class, 'ajax_bulk_batch_status' ) );
 		add_action( 'wp_ajax_adab_bulk_process_step', array( self::class, 'ajax_bulk_process_step' ) );
 		add_action( 'add_meta_boxes_post', array( self::class, 'register_draft_meta_box' ) );
@@ -137,6 +147,15 @@ final class Admin {
 			self::PUBLISHING_SLUG,
 			array( PublishingPage::class, 'render' )
 		);
+
+		add_submenu_page(
+			self::MENU_SLUG,
+			__( 'SEO Intelligence — ArchonDigital AutoBlog', 'archondigital-autoblog' ),
+			__( 'SEO Intelligence', 'archondigital-autoblog' ),
+			Capabilities::MANAGE_CONTENT,
+			self::SEO_SLUG,
+			array( SEOPage::class, 'render' )
+		);
 	}
 
 	/**
@@ -151,6 +170,7 @@ final class Admin {
 			&& strpos( $hook_suffix, self::GENERATE_SLUG ) === false
 			&& strpos( $hook_suffix, self::BULK_SLUG ) === false
 			&& strpos( $hook_suffix, self::PUBLISHING_SLUG ) === false
+			&& strpos( $hook_suffix, self::SEO_SLUG ) === false
 		) {
 			return;
 		}
@@ -1140,6 +1160,146 @@ final class Admin {
 	}
 
 	/**
+	 * Execute Stage 7 SEO & Readability analysis on a selected WordPress post/page.
+	 */
+	public static function handle_seo_analyze(): void {
+		self::require_content_capability();
+		check_admin_referer( self::SEO_ANALYZE_NONCE );
+
+		$raw_post = wp_unslash( $_POST ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+
+		try {
+			$request = SEOAnalysisRequest::from_array( is_array( $raw_post ) ? $raw_post : array() );
+		} catch ( \InvalidArgumentException $e ) {
+			self::store_seo_notice( 'error', $e->getMessage() );
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::SEO_SLUG ) );
+			exit;
+		}
+
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		$result  = ( new SEOService() )->analyze_post( $request, $user_id );
+
+		if ( empty( $result['ok'] ) ) {
+			self::store_seo_notice( 'error', (string) ( $result['message'] ?? __( 'SEO analysis failed.', 'archondigital-autoblog' ) ) );
+			wp_safe_redirect(
+				add_query_arg(
+					array(
+						'page'    => self::SEO_SLUG,
+						'post_id' => $request->post_id,
+					),
+					admin_url( 'admin.php' )
+				)
+			);
+			exit;
+		}
+
+		if ( isset( $result['result'] ) && $result['result'] instanceof SEOAnalysisResult && function_exists( 'set_transient' ) ) {
+			set_transient( self::seo_last_result_key(), $result['result']->to_array(), 600 );
+		} elseif ( ! empty( $result['record'] ) && function_exists( 'delete_transient' ) ) {
+			delete_transient( self::seo_last_result_key() );
+		}
+
+		self::store_seo_notice(
+			'success',
+			(string) ( $result['message'] ?? __( 'SEO & Readability analysis completed.', 'archondigital-autoblog' ) )
+		);
+
+		$redirect_args = array(
+			'page'    => self::SEO_SLUG,
+			'post_id' => $request->post_id,
+		);
+		if ( ! empty( $result['analysis_id'] ) ) {
+			$redirect_args['analysis_id'] = (int) $result['analysis_id'];
+		}
+
+		wp_safe_redirect( add_query_arg( $redirect_args, admin_url( 'admin.php' ) ) );
+		exit;
+	}
+
+	/**
+	 * Explicitly apply SEO metadata suggestions to the resolved external SEO plugin.
+	 */
+	public static function handle_seo_apply_metadata(): void {
+		self::require_content_capability();
+		check_admin_referer( self::SEO_APPLY_META_NONCE );
+
+		$post_id        = isset( $_POST['post_id'] ) ? absint( $_POST['post_id'] ) : 0;
+		$expected_hash  = isset( $_POST['expected_content_hash'] ) ? sanitize_text_field( (string) wp_unslash( $_POST['expected_content_hash'] ) ) : '';
+		$language       = isset( $_POST['language'] ) ? sanitize_key( wp_unslash( $_POST['language'] ) ) : 'en';
+		$target_kw      = isset( $_POST['target_keyword'] ) ? sanitize_text_field( (string) wp_unslash( $_POST['target_keyword'] ) ) : '';
+		$seo_title      = isset( $_POST['seo_title'] ) ? sanitize_text_field( (string) wp_unslash( $_POST['seo_title'] ) ) : '';
+		$seo_desc       = isset( $_POST['seo_description'] ) ? sanitize_textarea_field( (string) wp_unslash( $_POST['seo_description'] ) ) : '';
+		$focus_keyword  = isset( $_POST['focus_keyword'] ) ? sanitize_text_field( (string) wp_unslash( $_POST['focus_keyword'] ) ) : '';
+		$confirm        = ! empty( $_POST['confirm_overwrite'] );
+		$user_id        = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+
+		if ( $post_id <= 0 ) {
+			self::store_seo_notice( 'error', __( 'Invalid post selected for metadata integration.', 'archondigital-autoblog' ) );
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::SEO_SLUG ) );
+			exit;
+		}
+
+		$result = ( new SEOService() )->apply_recommended_metadata(
+			$post_id,
+			array(
+				'seo_title'       => $seo_title,
+				'seo_description' => $seo_desc,
+				'focus_keyword'   => $focus_keyword,
+			),
+			$expected_hash,
+			$confirm,
+			$user_id,
+			in_array( $language, SEOAnalysisRequest::LANGUAGES, true ) ? $language : 'en',
+			$target_kw
+		);
+
+		self::store_seo_notice(
+			! empty( $result['ok'] ) ? 'success' : 'error',
+			(string) ( $result['message'] ?? __( 'SEO metadata update finished.', 'archondigital-autoblog' ) )
+		);
+
+		if ( ! empty( $result['ok'] ) && function_exists( 'delete_transient' ) ) {
+			delete_transient( self::seo_last_result_key() );
+		}
+
+		wp_safe_redirect(
+			add_query_arg(
+				array(
+					'page'    => self::SEO_SLUG,
+					'post_id' => $post_id,
+				),
+				admin_url( 'admin.php' )
+			)
+		);
+		exit;
+	}
+
+	/**
+	 * Persist global Stage 7 SEO Plugin Integration settings (`manage_adab_settings` required).
+	 */
+	public static function handle_save_seo_settings(): void {
+		self::require_settings_capability();
+		check_admin_referer( self::SEO_SETTINGS_NONCE );
+
+		$target = isset( $_POST['target_plugin'] ) ? sanitize_key( wp_unslash( $_POST['target_plugin'] ) ) : 'auto';
+		$saved  = SEOService::save_settings( array( 'target_plugin' => $target ) );
+
+		Logger::info(
+			'seo',
+			'SEO integration settings updated.',
+			array( 'target_plugin' => $saved['target_plugin'] )
+		);
+
+		self::store_seo_notice(
+			'success',
+			__( 'SEO plugin integration settings saved.', 'archondigital-autoblog' )
+		);
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::SEO_SLUG ) );
+		exit;
+	}
+
+	/**
 	 * Display stored Primary Keyword & Web Research metadata in WordPress Edit Draft screen.
 	 *
 	 * @param \WP_Post|mixed $post Current post object.
@@ -1280,6 +1440,22 @@ final class Admin {
 		return 'adab_pub_bulk_res_' . $user_id;
 	}
 
+	/**
+	 * Per-user one-shot transient key for Stage 7 SEO Intelligence feedback.
+	 */
+	public static function seo_notice_key(): string {
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		return 'adab_seo_notice_' . $user_id;
+	}
+
+	/**
+	 * Per-user transient key holding the latest live Stage 7 SEO analysis result (supports Free live view).
+	 */
+	public static function seo_last_result_key(): string {
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		return 'adab_seo_last_' . $user_id;
+	}
+
 	private static function store_providers_notice( string $type, string $message ): void {
 		if ( function_exists( 'set_transient' ) ) {
 			set_transient(
@@ -1332,6 +1508,19 @@ final class Admin {
 		}
 	}
 
+	private static function store_seo_notice( string $type, string $message ): void {
+		if ( function_exists( 'set_transient' ) ) {
+			set_transient(
+				self::seo_notice_key(),
+				array(
+					'type'    => $type,
+					'message' => $message,
+				),
+				60
+			);
+		}
+	}
+
 	private static function require_settings_capability(): void {
 		if ( ! Capabilities::can( Capabilities::MANAGE_SETTINGS ) ) {
 			wp_die(
@@ -1364,7 +1553,8 @@ final class Admin {
 					|| strpos( (string) $screen->id, self::PROVIDERS_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::GENERATE_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::BULK_SLUG ) !== false
-					|| strpos( (string) $screen->id, self::PUBLISHING_SLUG ) !== false;
+					|| strpos( (string) $screen->id, self::PUBLISHING_SLUG ) !== false
+					|| strpos( (string) $screen->id, self::SEO_SLUG ) !== false;
 			}
 		}
 
@@ -1374,7 +1564,8 @@ final class Admin {
 				|| $page === self::PROVIDERS_SLUG
 				|| $page === self::GENERATE_SLUG
 				|| $page === self::BULK_SLUG
-				|| $page === self::PUBLISHING_SLUG;
+				|| $page === self::PUBLISHING_SLUG
+				|| $page === self::SEO_SLUG;
 		}
 
 		return false;

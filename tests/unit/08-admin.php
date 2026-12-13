@@ -35,6 +35,9 @@ wp_deregister_script( 'adab-admin' );
 Admin::enqueue_assets( 'dashboard' );
 $runner->assert( ! wp_style_is( 'adab-admin', 'enqueued' ), 'assets NOT enqueued on unrelated screens' );
 
+Admin::enqueue_assets( 'autoblog_page_' . Admin::SEO_SLUG );
+$runner->assert( wp_style_is( 'adab-admin', 'enqueued' ), 'admin.css enqueued on SEO Intelligence screen' );
+
 // FND-011: anonymous user is denied by Dashboard itself (defense in depth).
 wp_set_current_user( 0 );
 ob_start();
@@ -65,16 +68,17 @@ if ( $admins ) {
 		Dashboard::render();
 		$html = ob_get_clean();
 		$runner->assert( strpos( $html, 'ArchonDigital AutoBlog' ) !== false, 'dashboard shows plugin name' );
-		$runner->assert( strpos( $html, '11 of 11 present' ) !== false, 'dashboard shows 11 of 11 tables' );
+		$runner->assert( strpos( $html, '12 of 12 present' ) !== false, 'dashboard shows 12 of 12 tables' );
 		$runner->assert( strpos( $html, 'Not configured' ) !== false, 'dashboard states providers not configured (Stage 2)' );
 		$runner->assert( strpos( $html, 'Web Research (Stage 4)' ) !== false, 'dashboard renders Web Research (Stage 4) card' );
 		$runner->assert( strpos( $html, 'Bulk Generation (Stage 5)' ) !== false, 'dashboard renders Bulk Generation (Stage 5) card' );
 		$runner->assert( strpos( $html, 'Publishing &amp; Scheduling (Stage 6)' ) !== false, 'dashboard renders Publishing & Scheduling (Stage 6) card' );
+		$runner->assert( strpos( $html, 'SEO Intelligence (Stage 7)' ) !== false, 'dashboard renders SEO Intelligence (Stage 7) card' );
 		$runner->assert(
-			strpos( $html, 'Single-article WordPress draft generation is available' ) !== false
-				&& strpos( $html, 'Quality Gate Publishing &amp; Scheduling are active' ) !== false
-				&& strpos( $html, 'Manual Draft remains the default' ) !== false,
-			'dashboard reflects Stage 6 Publishing & Scheduling and Manual Draft default'
+			strpos( $html, 'Stage 7 active:' ) !== false
+				&& strpos( $html, 'deterministic SEO &amp; readability intelligence' ) !== false
+				&& strpos( $html, 'Quality Gate Publishing &amp; Scheduling' ) !== false,
+			'dashboard reflects Stage 7 active notice banner'
 		);
 		$runner->assert( strpos( $html, Admin::NONCE_ACTION ) !== false || strpos( $html, '_wpnonce' ) !== false, 'diagnostics form carries a nonce field' );
 
@@ -109,8 +113,8 @@ if ( $admins ) {
 			'dashboard shows Active provider and model once API key is configured'
 		);
 		$runner->assert(
-			strpos( $html_active, 'Single-article WordPress draft generation is available' ) !== false,
-			'dashboard keeps Stage 3 single-draft banner when provider is active'
+			strpos( $html_active, 'Stage 7 active:' ) !== false,
+			'dashboard keeps Stage 7 banner when provider is active'
 		);
 	} finally {
 		$wpdb->query(

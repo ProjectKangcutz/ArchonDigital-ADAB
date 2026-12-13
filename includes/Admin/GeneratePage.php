@@ -455,6 +455,11 @@ final class GeneratePage {
 									<?php echo esc_html__( 'Schedule / Publish', 'archondigital-autoblog' ); ?>
 								</a>
 							<?php endif; ?>
+							<?php if ( $preview_post_id > 0 && $features->is_available( 'basic_seo_analysis' ) ) : ?>
+								<a class="button button-secondary" href="<?php echo esc_url( add_query_arg( array( 'page' => Admin::SEO_SLUG, 'post_id' => $preview_post_id ), admin_url( 'admin.php' ) ) ); ?>">
+									<?php echo esc_html__( 'Analyze SEO', 'archondigital-autoblog' ); ?>
+								</a>
+							<?php endif; ?>
 						</p>
 					<?php endif; ?>
 				</section>
@@ -512,6 +517,11 @@ final class GeneratePage {
 										<?php if ( is_string( $edit_url ) && $edit_url !== '' ) : ?>
 											<a class="button button-small" href="<?php echo esc_url( $edit_url ); ?>">
 												<?php echo esc_html__( 'Edit Draft', 'archondigital-autoblog' ); ?>
+											</a>
+										<?php endif; ?>
+										<?php if ( $row_post_id > 0 && $features->is_available( 'basic_seo_analysis' ) ) : ?>
+											<a class="button button-small" href="<?php echo esc_url( add_query_arg( array( 'page' => Admin::SEO_SLUG, 'post_id' => $row_post_id ), admin_url( 'admin.php' ) ) ); ?>">
+												<?php echo esc_html__( 'Analyze SEO', 'archondigital-autoblog' ); ?>
 											</a>
 										<?php endif; ?>
 									</td>

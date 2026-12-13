@@ -1,6 +1,6 @@
 <?php
 /**
- * Standalone test runner for ArchonDigital AutoBlog (Stages 1–6).
+ * Standalone test runner for ArchonDigital AutoBlog (Stages 1–7).
  *
  * Usage:
  *   php tests/run.php                  Run all suites.
@@ -89,6 +89,9 @@ function run_probe( string $probe ): void {
 		'publish-single-cap-denied'   => array( Admin::class, 'handle_publish_single' ),
 		'publish-bulk-cap-denied'     => array( Admin::class, 'handle_publish_bulk' ),
 		'publish-settings-cap-denied' => array( Admin::class, 'handle_save_publishing_settings' ),
+		'seo-analyze-cap-denied'      => array( Admin::class, 'handle_seo_analyze' ),
+		'seo-apply-meta-cap-denied'   => array( Admin::class, 'handle_seo_apply_metadata' ),
+		'seo-settings-cap-denied'     => array( Admin::class, 'handle_save_seo_settings' ),
 	);
 
 	if ( isset( $cap_denied_probes[ $probe ] ) ) {
@@ -128,7 +131,7 @@ function run_probe( string $probe ): void {
 		return;
 	}
 
-	if ( $probe === 'publish-settings-editor-denied' ) {
+	if ( $probe === 'publish-settings-editor-denied' || $probe === 'seo-settings-editor-denied' ) {
 		$editors = get_users( array( 'role' => 'editor', 'number' => 1 ) );
 		if ( ! $editors ) {
 			echo "NO_EDITOR\n";
@@ -147,7 +150,11 @@ function run_probe( string $probe ): void {
 				};
 			}
 		);
-		Admin::handle_save_publishing_settings();
+		if ( $probe === 'seo-settings-editor-denied' ) {
+			Admin::handle_save_seo_settings();
+		} else {
+			Admin::handle_save_publishing_settings();
+		}
 		echo "HANDLER_RETURNED_WITHOUT_DYING\n";
 		return;
 	}
@@ -216,6 +223,9 @@ function run_probe( string $probe ): void {
 		'publish-single-nonce-invalid'  => array( 'adab_publish_single', array( Admin::class, 'handle_publish_single' ) ),
 		'publish-bulk-nonce-invalid'    => array( 'adab_publish_bulk', array( Admin::class, 'handle_publish_bulk' ) ),
 		'publish-settings-nonce-invalid'=> array( 'adab_save_publishing_settings', array( Admin::class, 'handle_save_publishing_settings' ) ),
+		'seo-analyze-nonce-invalid'     => array( 'adab_seo_analyze', array( Admin::class, 'handle_seo_analyze' ) ),
+		'seo-apply-meta-nonce-invalid'  => array( 'adab_seo_apply_meta', array( Admin::class, 'handle_seo_apply_metadata' ) ),
+		'seo-settings-nonce-invalid'    => array( 'adab_save_seo_settings', array( Admin::class, 'handle_save_seo_settings' ) ),
 	);
 
 	if ( isset( $nonce_invalid_probes[ $probe ] ) ) {
@@ -230,7 +240,7 @@ function run_probe( string $probe ): void {
 	echo "UNKNOWN_PROBE\n";
 }
 
-echo "ArchonDigital AutoBlog — Stage 1–6 test suite\n";
+echo "ArchonDigital AutoBlog — Stage 1–7 test suite\n";
 echo 'PHP ' . PHP_VERSION . ' | WordPress ' . get_bloginfo( 'version' ) . "\n";
 
 $runner = new TestRunner();

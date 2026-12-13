@@ -1,4 +1,4 @@
-# ArchonDigital AutoBlog — Database Schema v6
+# ArchonDigital AutoBlog — Database Schema v7
 
 All tables: InnoDB, WordPress charset/collation (`$wpdb->get_charset_collate()`),
 physical names built from the active prefix (`{$prefix}adab_<name>` — never
@@ -134,7 +134,9 @@ Stage 3–5 `article_generation` rows store actual provider `tokens_in` /
 `cost_usd = NULL`, and populate `job_id` for Stage 5 bulk jobs. Stage 4–5
 `web_research` rows record at most one row per run with `provider = 'tavily'`,
 `model = NULL`, `units = usage.credits` when reported by Tavily (otherwise `NULL`),
-`cost_usd = NULL`, and `job_id` when executed inside a bulk job.
+`cost_usd = NULL`, and `job_id` when executed inside a bulk job. Stage 7
+`seo_recommendation` rows store provider/model/token telemetry when AI SEO
+recommendations run (`cost_usd = NULL`, `job_id = NULL`).
 
 ### adab_logs
 level VARCHAR(16) (debug|info|warning|error); context VARCHAR(64);
@@ -166,6 +168,23 @@ Indexes: `KEY idx_pub_events_article (article_id, created_at)`,
 `KEY idx_pub_events_batch (batch_id, created_at)`,
 `KEY idx_pub_events_type_created (event_type, created_at)`,
 `KEY idx_pub_events_result_created (result, created_at)`.
+
+### adab_seo_analyses *(added in schema v7)*
+| Column | Type | Notes |
+|---|---|---|
+| post_id | BIGINT UNSIGNED NOT NULL | Linked WordPress `post` / `page` ID |
+| user_id | BIGINT UNSIGNED NOT NULL DEFAULT 0 | Requesting WP user ID (ownership scoping) |
+| analysis_version | VARCHAR(32) NOT NULL DEFAULT '1.0' | Scoring/check specification version |
+| content_hash | CHAR(64) NOT NULL | SHA-256 fingerprint of analyzed title, body, excerpt, slug, meta, keyword & language |
+| overall_score | DECIMAL(5,2) NULL | `0.00..100.00` weighted normalized score (`NULL` if no applicable categories) |
+| status | VARCHAR(20) NOT NULL DEFAULT 'completed' | Immutable completed snapshot status |
+| results_json | LONGTEXT NOT NULL | Secret-scrubbed JSON (`checks`, `category_scores`, `critical_failures`, `readability`, `internal_links`, `metadata_snapshot`; bounded `<= 512 KiB`) |
+| recommendations_json | LONGTEXT NULL | Secret-scrubbed JSON array of prioritized deterministic & optional AI recommendations (`<= 512 KiB`) |
+| created_at | DATETIME NOT NULL | App-assigned UTC timestamp |
+
+Indexes: `KEY idx_seo_post_created (post_id, created_at)`,
+`KEY idx_seo_user_created (user_id, created_at)`,
+`KEY idx_seo_content_hash (content_hash)`.
 
 ## Schema design rules applied
 

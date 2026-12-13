@@ -270,6 +270,41 @@ final class Installer {
 	}
 
 	/**
+	 * Upgrade to schema v7 by creating `adab_seo_analyses` for Stage 7 SEO
+	 * Optimization & Content Intelligence. Idempotent via dbDelta(); leaves
+	 * all Stage 1-6 tables and existing rows completely untouched.
+	 *
+	 * @return string[] Human-readable dbDelta result messages.
+	 * @throws \RuntimeException When the database layer reports an error.
+	 */
+	public static function install_schema_v7(): array {
+		if ( ! function_exists( 'dbDelta' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		}
+
+		global $wpdb;
+		$collate = Database::charset_collate();
+		$table   = Database::table_name( 'seo_analyses' );
+		$lines   = array();
+		foreach ( self::schema_v7_seo_analyses() as $line ) {
+			$lines[] = '  ' . $line;
+		}
+
+		$sql    = "CREATE TABLE {$table} (\n" . implode( ",\n", $lines ) . "\n) ENGINE=InnoDB {$collate};";
+		$result = dbDelta( array( $sql ) );
+
+		if ( $wpdb->last_error ) {
+			$message          = $wpdb->last_error;
+			$wpdb->last_error = '';
+			throw new \RuntimeException( 'dbDelta v7 failed: ' . $message );
+		}
+
+		self::ensure_innodb();
+
+		return is_array( $result ) ? $result : array();
+	}
+
+	/**
 	 * Safety net: force InnoDB on any plugin table whose engine drifted
 	 * (dbDelta preserves engines on ALTER, but a table pre-created by
 	 * other means could differ). Runs only during install/migration.
@@ -676,6 +711,30 @@ final class Installer {
 			'KEY idx_pub_events_batch (batch_id, created_at)',
 			'KEY idx_pub_events_type_created (event_type, created_at)',
 			'KEY idx_pub_events_result_created (result, created_at)',
+		);
+	}
+
+	/**
+	 * Schema v7 definition for `seo_analyses` (Stage 7 SEO analysis snapshots).
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v7_seo_analyses(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'post_id BIGINT UNSIGNED NOT NULL',
+			'user_id BIGINT UNSIGNED NOT NULL DEFAULT 0',
+			'analysis_version VARCHAR(32) NOT NULL',
+			'content_hash CHAR(64) NOT NULL',
+			'overall_score DECIMAL(5,2) NULL',
+			'status VARCHAR(20) NOT NULL',
+			'results_json LONGTEXT NOT NULL',
+			'recommendations_json LONGTEXT NULL',
+			'created_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'KEY idx_seo_post_created (post_id, created_at)',
+			'KEY idx_seo_user_created (user_id, created_at)',
+			'KEY idx_seo_content_hash (content_hash)',
 		);
 	}
 

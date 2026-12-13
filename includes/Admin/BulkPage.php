@@ -427,6 +427,11 @@ final class BulkPage {
 												<?php echo esc_html__( 'Edit Draft', 'archondigital-autoblog' ); ?>
 											</a>
 										<?php endif; ?>
+										<?php if ( $jpost_id > 0 && $jstatus === JobRepository::STATUS_COMPLETED && $features->is_available( 'basic_seo_analysis' ) ) : ?>
+											<a class="button button-small" href="<?php echo esc_url( add_query_arg( array( 'page' => Admin::SEO_SLUG, 'post_id' => $jpost_id ), admin_url( 'admin.php' ) ) ); ?>">
+												<?php echo esc_html__( 'Analyze SEO', 'archondigital-autoblog' ); ?>
+											</a>
+										<?php endif; ?>
 										<?php if ( $can_retry ) : ?>
 											<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="adab-inline-form">
 												<input type="hidden" name="action" value="adab_batch_action" />

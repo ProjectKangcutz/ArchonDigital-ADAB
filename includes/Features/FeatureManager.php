@@ -42,8 +42,16 @@ final class FeatureManager {
 		'bulk_generation'        => array( 'min' => self::EDITION_PREMIUM, 'stage' => 5, 'implemented' => true ),
 		'batch_processing'       => array( 'min' => self::EDITION_PREMIUM, 'stage' => 5, 'implemented' => true ),
 		'advanced_queue'         => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
-		'scheduling_automation'  => array( 'min' => self::EDITION_PREMIUM, 'stage' => 6, 'implemented' => true ),
-		'adsense_optimization'   => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
+		'scheduling_automation'     => array( 'min' => self::EDITION_PREMIUM, 'stage' => 6, 'implemented' => true ),
+		'adsense_optimization'      => array( 'min' => self::EDITION_PREMIUM, 'stage' => 4, 'implemented' => false ),
+		// Stage 7: SEO Optimization & Content Intelligence.
+		'basic_seo_analysis'        => array( 'min' => self::EDITION_FREE, 'stage' => 7, 'implemented' => true ),
+		'readability_analysis'      => array( 'min' => self::EDITION_FREE, 'stage' => 7, 'implemented' => true ),
+		'content_quality_score'     => array( 'min' => self::EDITION_FREE, 'stage' => 7, 'implemented' => true ),
+		'seo_metadata_integration'  => array( 'min' => self::EDITION_FREE, 'stage' => 7, 'implemented' => true ),
+		'ai_seo_recommendations'    => array( 'min' => self::EDITION_PREMIUM, 'stage' => 7, 'implemented' => true ),
+		'advanced_internal_linking' => array( 'min' => self::EDITION_PREMIUM, 'stage' => 7, 'implemented' => true ),
+		'seo_analysis_history'      => array( 'min' => self::EDITION_PREMIUM, 'stage' => 7, 'implemented' => true ),
 	);
 
 	/** @var string */
