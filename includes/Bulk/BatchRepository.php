@@ -263,6 +263,10 @@ final class BatchRepository {
 				$new_status = self::STATUS_PAUSED;
 			} elseif ( $current_batch_status === self::STATUS_CANCELLED ) {
 				$new_status = self::STATUS_CANCELLED;
+			} elseif ( in_array( $current_batch_status, array( self::STATUS_COMPLETED, self::STATUS_COMPLETED_WITH_ERRORS ), true ) ) {
+				$new_status = $current_batch_status;
+			} elseif ( $current_batch_status === self::STATUS_RUNNING ) {
+				$new_status = self::STATUS_RUNNING;
 			} elseif ( $processing_jobs > 0 || $completed_jobs > 0 || $failed_jobs > 0 || $cancelled_jobs > 0 ) {
 				$new_status = self::STATUS_RUNNING;
 			} else {

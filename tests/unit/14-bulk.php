@@ -1269,16 +1269,29 @@ try {
 	$wr_done = $batch_repo->find_by_id( $wr_bid, $wpdb );
 	$runner->assert_same( BatchRepository::STATUS_COMPLETED, $wr_done['status'] ?? '', 'Batch transitions from completed_with_errors -> completed after retry succeeds' );
 
-	// 22c. Pause & Resume behavior.
+	// 22c. Pause & Resume behavior (all jobs still queued).
 	$pr_batch = $make_batch( array( 'pause resume kw' ), GenerationRequest::MODE_AI_ONLY, 'Pause Resume Batch' );
 	$pr_bid   = (int) $pr_batch['batch_id'];
 	BatchCronDispatcher::clear_batch_cron_events( $pr_bid );
+	$pr_pending_sync = BatchTxExecutor::run_parent_first_tx(
+		$pr_bid,
+		static function ( object $conn, array $b_row ): array {
+			$sync = BatchRepository::recalculate_and_sync_batch_in_tx( $conn, (int) $b_row['id'], (string) $b_row['status'], Database::now_utc() );
+			return array(
+				'tx_action'    => 'COMMIT',
+				'batch_status' => $sync['status'],
+			);
+		}
+	);
+	$runner->assert_same( BatchRepository::STATUS_PENDING, $pr_pending_sync['batch_status'] ?? '', 'New pending batch with all queued jobs stays pending after recalculation' );
 	$p_res = $prem_service->pause_batch( $pr_bid, $admin_id );
 	$runner->assert_same( BatchRepository::STATUS_PAUSED, $p_res['batch_status'] ?? '', 'pause_batch() transitions batch to paused' );
 	$step_paused = $e2e_worker->process_batch_step( $pr_bid, 'manual' );
 	$runner->assert_same( 'batch_paused', $step_paused['status'] ?? '', 'Worker skips paused batch without claiming jobs' );
 	$r_res = $prem_service->resume_batch( $pr_bid, $admin_id );
 	$runner->assert_same( BatchRepository::STATUS_RUNNING, $r_res['batch_status'] ?? '', 'resume_batch() transitions paused -> running' );
+	$pr_after_resume = $batch_repo->find_by_id( $pr_bid, $wpdb );
+	$runner->assert_same( BatchRepository::STATUS_RUNNING, $pr_after_resume['status'] ?? '', 'Resumed batch persists status=running while all jobs remain queued' );
 	BatchCronDispatcher::clear_batch_cron_events( $pr_bid );
 
 	// 22d. Authorization: non-owner Editor denied access to Admin batch.
