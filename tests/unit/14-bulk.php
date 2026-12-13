@@ -596,6 +596,11 @@ try {
 	$is_ms           = function_exists( 'is_multisite' ) && is_multisite();
 	$primary_blog_id = isset( $wpdb->blogid ) ? (int) $wpdb->blogid : 0;
 	$primary_site_id = isset( $wpdb->siteid ) ? (int) $wpdb->siteid : 0;
+	if ( $is_ms && $primary_site_id <= 0 ) {
+		throw new \RuntimeException(
+			'Multisite is active but primary $wpdb->siteid is missing or invalid.'
+		);
+	}
 	if ( $is_ms && $primary_blog_id <= 0 ) {
 		throw new \RuntimeException( 'Multisite is active but primary $wpdb->blogid is missing or invalid.' );
 	}
