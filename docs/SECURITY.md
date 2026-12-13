@@ -186,20 +186,36 @@ are removed:
   strictly require `manage_adab_settings` plus `check_admin_referer()`, render
   license inputs as empty `type="password"` (`value=""`), apply
   `sodium_memzero()` to transient plaintext key variables, and never place raw
-  keys in redirect query parameters, HTML, JS, or `adab_logs`.
+  keys in redirect query parameters, HTML, JS, or `adab_logs` (`Logger::scrub()`
+  redacts `consumer_key`, `consumer_secret`, `public_key`, `license_key`, and
+  `secret_key`).
 - **Freemius (Global — USD)**: Integrates with the official Freemius
   WordPress SDK only when bundled and configured with real product credentials
   (`ADAB_FREEMIUS_PRODUCT_ID`, `ADAB_FREEMIUS_PUBLIC_KEY`) and explicit
   Freemius plan ID allowlist mapping (`ADAB_FREEMIUS_PLAN_MAP` /
-  `adab_freemius_plan_map`). Fails closed (`provider_unavailable`) otherwise.
+  `adab_freemius_plan_map`). `FreemiusLicenseProvider` enforces a static
+  singleton guard so `fs_dynamic_init()` executes at most once per request and
+  fails closed (`provider_unavailable`) when SDK/credentials are absent.
 - **WooCommerce + License Manager (Indonesia — IDR)**: `lmfwc/v2` store REST
   endpoints require WooCommerce `consumer_key` and `consumer_secret`. Distributed
   plugin code never embeds or persists WooCommerce REST secrets; runtime calls
   fail closed (`provider_unavailable`) unless backed by an approved server-side
-  Broker bridge outside the plugin.
-- **Indonesia 30-day Trial**: Local or client-clock trial issuance is blocked
-  (`trial_not_eligible`). Active trials still require `server_issued === true`
-  and verified UTC bounds matching exactly `2592000` seconds.
-- **Update Guard**: `UpdateGuard` strips `wordpress.org` update transient
-  entries (`downloads.wordpress.org` / `api.wordpress.org`) whenever the active
-  provider is `woocommerce` or `ADAB_DISTRIBUTION_CHANNEL === 'indonesia_pro'`.
+  Broker bridge outside the plugin (handling `lmfwc/v2` auth, site URL binding,
+  and rate limiting).
+- **Indonesia 30-day Trial & clock-tamper immunity**: Local or client-clock
+  trial issuance is disabled (`trial_not_eligible`), and plugin activation
+  (`Activator::activate()`) does not grant an unverified local trial. Any active
+  trial still requires strict boolean `server_issued === true` plus verified UTC
+  `trial_started_at` and `expires_at` spanning exactly `2592000` seconds
+  (evaluated against authoritative PHP UTC time and external Trial Authority).
+- **Atomic switching (`switch_provider()`)**: Verifies target license state
+  through `EntitlementResolver::evaluate_state()` before calling `deactivate()`
+  on the previous provider, preventing dual active providers or silent privilege
+  escalation.
+- **Update Guard & anti-tampering (`UpdateGuard`)**: Uses build marker
+  `ADAB_DISTRIBUTION_CHANNEL` (`wp_org_free`, `global_pro`, `indonesia_pro`) so
+  deleting `adab_license_state` cannot expose a Pro build to `wordpress.org`
+  auto-downgrades. On `wp_org_free`, `UpdateGuard` suppresses `wordpress.org`
+  updates for WooCommerce only when `EntitlementResolver` resolves a verified
+  active `woocommerce` license (never trusting an unverified tampered local
+  `'provider' => 'woocommerce'` option alone).

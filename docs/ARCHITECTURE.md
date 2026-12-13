@@ -1,17 +1,17 @@
-# ArchonDigital AutoBlog — Architecture (Stages 1–7)
+# ArchonDigital AutoBlog — Architecture (Stages 1–8B)
 
 ## Directory structure
 
 ```
 archondigital-autoblog/
-├── archondigital-autoblog.php   Plugin header, constants, hook registration
+├── archondigital-autoblog.php   Plugin header, constants (incl. ADAB_DISTRIBUTION_CHANNEL), hook registration
 ├── uninstall.php                Preserves all data (no-op by design)
 ├── readme.txt                   WordPress.org-style readme
 ├── includes/
 │   ├── Autoloader.php           PSR-4-style loader: ArchonDigital\AutoBlog\ → includes/
 │   ├── Core/
-│   │   ├── Plugin.php           Hook registration (incl. WP-Cron bulk & Stage 6 transition_post_status hooks outside is_admin); deactivation clears bulk cron events & preserves data
-│   │   └── Activator.php        Activation: capabilities, migrations (v1→v7), & active-batch WP-Cron re-arm
+│   │   ├── Plugin.php           Hook registration (WP-Cron bulk, Stage 6 transition_post_status, & Stage 8B UpdateGuard::register()); deactivation clears bulk cron events & preserves data
+│   │   └── Activator.php        Activation: capabilities, migrations (v1→v7), & active-batch WP-Cron re-arm (intentionally does NOT issue local trials)
 │   ├── Database/
 │   │   ├── Database.php         Dynamic table names (12 tables), existence checks, UTC clock
 │   │   ├── Installer.php        Schema v1 (10 tables) through v7 (12 tables) DDL via dbDelta() (InnoDB enforced)
@@ -25,11 +25,15 @@ archondigital-autoblog/
 │   │   └── FeatureManager.php   Central entitlement & implementation registry delegating to EntitlementResolver
 │   ├── License/
 │   │   ├── Contracts/
-│   │   │   └── LicenseProviderInterface.php Normalized provider contract (Freemius / ArchonDigital / doubles)
-│   │   ├── LicenseStatus.php    Canonical statuses, plan types, provider IDs, and error categories
+│   │   │   └── LicenseProviderInterface.php Normalized provider contract (Freemius / WooCommerce / doubles)
+│   │   ├── Providers/
+│   │   │   ├── FreemiusLicenseProvider.php    Global channel (USD) Freemius SDK adapter (singleton double-init guard)
+│   │   │   └── WooCommerceLicenseProvider.php Indonesia channel (IDR) lmfwc/v2 + Broker adapter (zero embedded WC secrets)
+│   │   ├── LicenseStatus.php    Canonical statuses, plan types, provider IDs (`freemius`, `woocommerce`), legacy migration, and error categories
 │   │   ├── LicenseRepository.php Non-secret license metadata persistence (`adab_license_state`, autoload=false)
 │   │   ├── EntitlementResolver.php Single source of truth for fail-closed license/trial entitlement resolution
-│   │   └── LicenseManager.php   Provider lifecycle coordinator (`activate`, `validate`, `deactivate`, `refresh_status`)
+│   │   ├── UpdateGuard.php      3-distribution channel marker & wordpress.org auto-update isolation guard
+│   │   └── LicenseManager.php   Provider lifecycle & atomic bidirectional `switch_provider()` coordinator
 │   ├── Providers/
 │   │   ├── ProviderInterface.php        BYOK LLM provider adapter contract
 │   │   ├── TextGenerationInterface.php  Structured text generation contract (Stage 3)
@@ -104,18 +108,19 @@ archondigital-autoblog/
 │   │   ├── GeneratePage.php     Single-article generation form (AI-Only / Web Research), safe Draft preview with Research Sources Used & `Analyze SEO` shortcut
 │   │   ├── BulkPage.php         Stage 5 Bulk Generate screen (Premium gate, preflight/`DISABLE_WP_CRON` notices, batch creation, live progress monitor, paginated jobs & manual `Analyze SEO` link)
 │   │   ├── PublishingPage.php   Stage 6 Publishing & Scheduling screen (Single Article + Quality Gate + non-blocking Stage 7 SEO summary, Bulk Scheduled Publishing + Preview, Settings, Audit Log)
-│   │   └── SEOPage.php          Stage 7 SEO Optimization & Content Intelligence screen (analysis runner, score/critical failures, readability, recommendations, safe Yoast/Rank Math apply, internal links, history, & integration settings)
+│   │   ├── SEOPage.php          Stage 7 SEO Optimization & Content Intelligence screen (analysis runner, score/critical failures, readability, recommendations, safe Yoast/Rank Math apply, internal links, history, & integration settings)
+│   │   └── LicensePage.php      Stage 8B License & Edition management screen (dual-channel activation/switch/refresh/deactivate, verified trial countdown, Freemius URLs)
 │   └── Logging/
 │       └── Logger.php           Structured logger with secret redaction
 ├── assets/
-│   ├── css/admin.css            Dashboard, Providers, Generate, Bulk Generation, Publishing, & SEO Intelligence styles (scoped under .adab-wrap)
-│   └── js/admin.js              Double-submit guards (incl. Stage 6 & Stage 7 forms), custom model/Web Research toggles, & single-flight AJAX bulk monitor
+│   ├── css/admin.css            Dashboard, Providers, Generate, Bulk Generation, Publishing, SEO Intelligence, & License styles (scoped under .adab-wrap)
+│   └── js/admin.js              Double-submit guards (incl. Stage 6, 7, & License forms), custom model/Web Research toggles, & single-flight AJAX bulk monitor
 ├── languages/                   Text domain target (archondigital-autoblog)
 ├── docs/                        Technical documentation
 └── tests/
     ├── bootstrap.php            CLI WordPress bootstrap for tests
-    ├── run.php                  Standalone test runner + capability/nonce probes
-    └── unit/                    Suites 01–17
+    ├── run.php                  Standalone test runner + capability/nonce/Freemius probes
+    └── unit/                    Suites 01–18
 ```
 
 Namespaces map 1:1 to folders via the autoloader (`ArchonDigital\AutoBlog\`). No Composer or Node.js runtime dependencies are used.
@@ -179,4 +184,46 @@ Stage 7 adds deterministic on-page SEO evaluation, language-aware readability an
 Stage 8A introduces the foundational License Core and removes production edition bypasses (`ADAB_EDITION`, `adab_edition` filter, raw `'premium'` string constructor overrides, and public in-memory `from_state()` factories):
 - **Provider Contract (`LicenseProviderInterface`)**: Defines a normalized interface (`id`, `label`, `activate`, `validate`, `deactivate`, `get_status`) distinguishing transport/provider failures (`network_error`, `provider_unavailable`, `invalid_response`) from explicit license rejections (`invalid_license`, `expired_license`, `revoked_license`, `suspended_license`). Live Freemius SDK, ArchonDigital License Server HTTP APIs, payments, and webhooks remain out of scope for Stage 8A.
 - **Secret- & Fingerprint-Free Storage (`LicenseRepository`)**: Persists only normalized metadata (`adab_license_state` option, `autoload = false`, masked `key_hint`, UTC timestamps, strict boolean `server_issued`, and raw-vs-valid `entitlements`) while unconditionally stripping plaintext `license_key`, `key_fingerprint`, `fingerprint`, and secret fields. Schema remains at v7 (`MigrationManager::TARGET_VERSION = 7`, 12 InnoDB tables).
-- **Fail-Closed Resolution (`EntitlementResolver` + `FeatureManager`)**: `FeatureManager::entitled()` delegates strictly to `EntitlementResolver`, enforcing `feature_available = entitled && implemented`. Runtime execution resolves exclusively via `from_repository()`; test fixtures (`for_testing()`, `for_testing_with_repository()`) require CLI `ADAB_RUNNING_TESTS === true`. Absent (`null`) entitlement maps follow explicit validated plan `grant_all_premium` policy, empty (`[]`) maps grant zero Premium features, and partial-valid/malformed maps reject wholesale to Free. Trials require strict boolean `server_issued === true`, valid `trial_started_at < expires_at`, exact duration `=== 30 days` (`2592000` seconds), and future `expires_at`. Global (`freemius`) and local (`archondigital`) plan maps are validated independently without assuming identical slugs.
+- **Fail-Closed Resolution (`EntitlementResolver` + `FeatureManager`)**: `FeatureManager::entitled()` delegates strictly to `EntitlementResolver`, enforcing `feature_available = entitled && implemented`. Runtime execution resolves exclusively via `from_repository()`; test fixtures (`for_testing()`, `for_testing_with_repository()`) require CLI `ADAB_RUNNING_TESTS === true`. Absent (`null`) entitlement maps follow explicit validated plan `grant_all_premium` policy, empty (`[]`) maps grant zero Premium features, and partial-valid/malformed maps reject wholesale to Free. Trials require strict boolean `server_issued === true`, valid `trial_started_at < expires_at`, exact duration `=== 30 days` (`2592000` seconds), and future `expires_at`. Global (`freemius`) and Indonesia (`woocommerce`, migrated from legacy `archondigital`) plan maps are validated independently without assuming identical slugs.
+
+## Stage 8B Dual-Channel License Architecture
+
+Stage 8B connects Stage 8A's fail-closed core to two concrete distribution & commerce channels (while keeping Xendit out of scope and keeping schema at v7 / 12 tables):
+
+| Aspect | Global Channel (`freemius`) | Indonesia Channel (`woocommerce`) |
+|---|---|---|
+| Currency & Checkout | USD via Freemius SDK / Freemius Checkout | IDR via WooCommerce + Midtrans (WooCommerce account delivers license keys, NOT Pro ZIP downloads) |
+| Provider Class | `FreemiusLicenseProvider` (`fs_dynamic_init()`) | `WooCommerceLicenseProvider` (`lmfwc/v2` via approved server-side Broker) |
+| Canonical Plans | `free`, `trial_30d`, `pro_annual`, `pro_lifetime` mapped via `ADAB_FREEMIUS_PLAN_MAP` allowlist | `free`, `trial_30d`, `pro_annual`, `pro_lifetime` mapped via `ADAB_WC_PRODUCT_PLAN_MAP` allowlist |
+| Trial Flow | Freemius server-managed trial (`is_trial()`, `trial_started_at`, `trial_ends`) | User installs plugin first → requests 30-day Trial from external Trial Authority → buys & enters license key afterward |
+
+### Key Runtime Components & Guarantees
+
+1. **Freemius Singleton Guard (`FreemiusLicenseProvider`)**:
+   - Invokes `fs_dynamic_init()` **at most once per request** (`$initialized_sdk` cache + `global $adab_fs` reuse), preventing double-initialization bugs when multiple provider instances or screens (`Admin`, `LicensePage`) inspect SDK readiness.
+   - Fails closed (`provider_unavailable`) until `vendor/freemius/start.php`, `ADAB_FREEMIUS_PRODUCT_ID`, and `ADAB_FREEMIUS_PUBLIC_KEY` (`pk_*`) are present. Never persists `license->secret_key` locally (stores masked `****-XXXX` `key_hint` only).
+   - Exposes `get_upgrade_url()` and `get_account_url()` to `LicensePage` when SDK is loaded.
+2. **WooCommerce + `lmfwc/v2` Adapter (`WooCommerceLicenseProvider`)**:
+   - Normalizes official `lmfwc/v2` license statuses (`1` SOLD, `2` DELIVERED, `3` ACTIVE, `4` INACTIVE, `5` DISABLED), `productId`, `expiresAt`, `timesActivated`, and `activationData` strictly fail-closed; rejects unmapped `productId` values and never assumes `productId === canonical_plan`.
+   - Zero WooCommerce REST `consumer_key` / `consumer_secret` values exist inside the plugin; outbound runtime calls fail closed (`provider_unavailable`) unless a server-side Broker bridge callback/endpoint is provided outside the plugin.
+   - Local client-clock trial issuance is strictly disabled (`trial_not_eligible`). `Activator::activate()` intentionally never grants a local fake trial on plugin activation.
+3. **Atomic Bidirectional Provider Switching (`LicenseManager::switch_provider()`)**:
+   - Single active entitlement source per installation (`adab_license_state`, `autoload = false`).
+   - Execution sequence: (1) verify target provider & pass `EntitlementResolver::evaluate_state()`, (2) deactivate previous active provider via official `deactivate()`, (3) overwrite `adab_license_state` with new provider metadata, (4) re-resolve entitlements via `EntitlementResolver`. Any verification or deactivation failure aborts cleanly without leaving two providers active or granting unverified Premium access.
+4. **Three Distributions & `UpdateGuard` Channel Isolation**:
+   - `ADAB_DISTRIBUTION_CHANNEL` defines the authoritative build marker (`'wp_org_free'` default, `'global_pro'`, `'indonesia_pro'`).
+   - `UpdateGuard::filter_update_transient()` (hooked on `site_transient_update_plugins` in `Plugin::boot()`) strips `wordpress.org` / `downloads.wordpress.org` auto-update packages whenever the build marker is `'indonesia_pro'` or `'global_pro'`, OR when `'wp_org_free'` holds a genuinely verified active `'woocommerce'` entitlement (`EntitlementResolver` check — preventing a tampered local `'provider' => 'woocommerce'` option from spoofing `UpdateGuard`). Non-`wordpress.org` private update packages remain intact.
+
+### External Broker API & Indonesia Server-Side Trial Authority Specification
+
+Because `lmfwc/v2` store REST endpoints require WooCommerce REST credentials (`consumer_key` / `consumer_secret`) that cannot ship inside a WordPress plugin, and `lmfwc` does not provide public self-serve anti-abuse 30-day free trials, production Indonesia Pro requires a server-side Broker service implementing:
+
+- **Operations**:
+  - `POST /v1/license/activate`: Receives `{ site_url, license_key }`, calls `GET /wp-json/lmfwc/v2/licenses/activate/{license_key}` on WooCommerce using server-side credentials, binds normalized site URL, resolves `productId` against server allowlist, and returns `{ success, data: { productId, status, expiresAt, timesActivated, activationData } }` (omitting raw store secrets).
+  - `POST /v1/license/validate`: Calls `GET /wp-json/lmfwc/v2/licenses/validate/{license_key}` and confirms active site token count (`timesActivated >= 1`).
+  - `POST /v1/license/deactivate`: Calls `GET /wp-json/lmfwc/v2/licenses/deactivate/{token}` using stored server-side activation binding so WordPress does not need to store raw `lmfwc` activation tokens.
+  - `POST /v1/trial/start` (Indonesia 30-Day Trial Authority): Receives `{ site_url, instance_id }`, normalizes canonical host/path, checks eligibility against per-site/per-domain trial ledger (preventing reinstall/reset abuse from deleting WP options or changing local clocks), records server UTC `trial_started_at` and `expires_at = trial_started_at + 2592000`, and returns `{ ok: true, server_issued: true, status: 'trial_active', license_type: 'trial', plan: 'trial_30d', trial_started_at, expires_at }` (signed or returned over authenticated TLS broker).
+- **Security & Abuse Controls Required on Broker**:
+  - Authenticate WordPress requests via short-lived site challenge/HMAC or signed install token (never static shared WooCommerce REST keys in the plugin).
+  - Strictly canonicalize and validate `site_url` (`https`/`http`, reject localhost/reserved IPs in production or apply dev quota limits).
+  - Apply IP + site-hash rate limiting (e.g., max 5 activations/validations per minute per site, max 1 free trial per canonical domain).

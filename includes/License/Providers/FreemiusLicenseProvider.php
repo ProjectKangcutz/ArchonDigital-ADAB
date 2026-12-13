@@ -29,6 +29,12 @@ defined( 'ABSPATH' ) || exit;
 final class FreemiusLicenseProvider implements LicenseProviderInterface {
 
 	/** @var object|null */
+	private static $initialized_sdk = null;
+
+	/** @var int */
+	private static $init_count = 0;
+
+	/** @var object|null */
 	private $sdk;
 
 	/** @var array<string,string> Freemius plan ID/slug => canonical plan ID */
@@ -612,9 +618,30 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 		return $clean;
 	}
 
+	public static function init_count(): int {
+		return self::$init_count;
+	}
+
+	/**
+	 * Reset cached Freemius SDK singleton state (restricted to CLI test runner).
+	 *
+	 * @throws \LogicException Outside CLI test execution.
+	 */
+	public static function reset_singleton_for_testing(): void {
+		if ( ! EntitlementResolver::can_create_test_fixture() ) {
+			throw new \LogicException( 'Freemius singleton reset is restricted to CLI test execution.' );
+		}
+		self::$initialized_sdk = null;
+		self::$init_count      = 0;
+	}
+
 	private function resolve_sdk(): ?object {
 		if ( $this->sdk !== null ) {
 			return $this->sdk;
+		}
+
+		if ( self::$initialized_sdk !== null ) {
+			return self::$initialized_sdk;
 		}
 
 		if ( ! defined( 'ADAB_FREEMIUS_PRODUCT_ID' ) || ! defined( 'ADAB_FREEMIUS_PUBLIC_KEY' ) ) {
@@ -639,25 +666,35 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 		}
 
 		global $adab_fs;
-		if ( ! isset( $adab_fs ) || ! is_object( $adab_fs ) ) {
-			$adab_fs = fs_dynamic_init(
-				array(
-					'id'                  => (string) $product_id,
-					'slug'                => 'archondigital-autoblog',
-					'type'                => 'plugin',
-					'public_key'          => $public_key,
-					'is_premium'          => false,
-					'has_addons'          => false,
-					'has_paid_plans'      => true,
-					'is_org_compliant'    => true,
-					'menu'                => array(
-						'slug' => 'archondigital-autoblog',
-					),
-				)
-			);
+		if ( isset( $adab_fs ) && is_object( $adab_fs ) ) {
+			self::$initialized_sdk = $adab_fs;
+			return $adab_fs;
 		}
 
-		return is_object( $adab_fs ) ? $adab_fs : null;
+		$sdk = fs_dynamic_init(
+			array(
+				'id'               => (string) $product_id,
+				'slug'             => 'archondigital-autoblog',
+				'type'             => 'plugin',
+				'public_key'       => $public_key,
+				'is_premium'       => false,
+				'has_addons'       => false,
+				'has_paid_plans'   => true,
+				'is_org_compliant' => true,
+				'menu'             => array(
+					'slug' => 'archondigital-autoblog',
+				),
+			)
+		);
+		self::$init_count++;
+
+		if ( is_object( $sdk ) ) {
+			$adab_fs               = $sdk;
+			self::$initialized_sdk = $sdk;
+			return $sdk;
+		}
+
+		return null;
 	}
 
 	/**

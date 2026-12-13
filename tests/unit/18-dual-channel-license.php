@@ -1,14 +1,19 @@
 <?php
 /**
- * Stage 8B Dual-Channel License Integration Test Suite:
- * - Freemius (Global) adapter normalization, explicit plan map, fail-closed missing SDK,
- *   trial 30-day strict validation, cancelled/expired revocation, zero secret_key storage.
- * - WooCommerce + License Manager (`lmfwc/v2`) adapter normalization, explicit productId map,
- *   fail-closed missing broker, local trial rejection, HTTP/network/JSON errors, zero consumer secret storage.
- * - Atomic LicenseManager::switch_provider() (target verify before previous deactivate, abort on error, clean Free revert).
- * - UpdateGuard wp.org isolation for WooCommerce / Indonesia Pro channel.
- * - LicensePage & Admin capability/nonce/secret-leak guards.
- * - Stage 1–7 schema & DB non-regression.
+ * Stage 8B Dual-Channel License Integration Test Suite (Comprehensive Coverage):
+ * - LicenseManager::create_default() registers `freemius` and `woocommerce` only, plus legacy migration.
+ * - Freemius (Global) adapter normalization, explicit plan allowlist, lifetime/annual/trial,
+ *   fail-closed missing SDK, single-initialization probe, zero secret_key storage.
+ * - WooCommerce + License Manager (`lmfwc/v2`) adapter normalization, explicit productId allowlist,
+ *   fail-closed missing broker, local/client-clock trial rejection, status 1..5 / HTTP / JSON errors,
+ *   zero consumer_key/consumer_secret credentials.
+ * - Trial tampering immunity (server_issued boolean/duration/clock checks).
+ * - Free (6 features) vs Premium (9 implemented enabled, 4 unimplemented strictly locked).
+ * - Atomic LicenseManager::switch_provider() bidirectional (Freemius <-> WooCommerce), abort on failure.
+ * - UpdateGuard build-marker isolation (`wp_org_free`, `global_pro`, `indonesia_pro`) & local option tamper immunity.
+ * - Logger scrubbing & zero raw key leakage across activation/switching/logs.
+ * - LicensePage rendering (License Type, Remaining Trial, Freemius URLs, masked key_hint, empty input) & capability/nonce probes.
+ * - Stage 1–7 schema & DB non-regression + autoload=false.
  *
  * @var TestRunner $runner
  * @package ArchonDigital\AutoBlog
@@ -53,6 +58,14 @@ Logger::set_sink(
 try {
 	delete_option( LicenseRepository::OPTION_KEY );
 
+	// --- 0. Factory Registration & Legacy Migration -------------------------
+	$default_mgr = LicenseManager::create_default( $repo );
+	$providers   = $default_mgr->providers();
+	$runner->assert( isset( $providers[ LicenseStatus::PROVIDER_FREEMIUS ] ), 'create_default() registers freemius adapter' );
+	$runner->assert( isset( $providers[ LicenseStatus::PROVIDER_WOOCOMMERCE ] ), 'create_default() registers woocommerce adapter' );
+	$runner->assert_same( 2, count( $providers ), 'create_default() registers exactly two active channels' );
+	$runner->assert_same( LicenseStatus::PROVIDER_WOOCOMMERCE, LicenseStatus::migrate_legacy_provider( LicenseStatus::PROVIDER_ARCHONDIGITAL ), 'Legacy archondigital migrates cleanly to woocommerce' );
+
 	// --- 1. Freemius Default Fails Closed Without Bundled SDK / Credentials ---
 	$fs_default = new FreemiusLicenseProvider( null, array(), $clock_fn );
 	$runner->assert_same( LicenseStatus::PROVIDER_FREEMIUS, $fs_default->id(), 'Freemius adapter id is freemius' );
@@ -80,7 +93,7 @@ try {
 	);
 	$runner->assert( ! $unmapped_fs['ok'] && $unmapped_fs['error_code'] === LicenseStatus::ERROR_INVALID_RESPONSE, 'Freemius unmapped plan ID fails closed' );
 
-	// 2b. Freemius Pro Annual SDK object normalization + zero secret_key leakage.
+	// 2b. Freemius Pro Annual & Lifetime normalization + zero secret_key leakage.
 	$fs_sdk_double = new class( $future_utc ) {
 		public $deactivated = 0;
 		private $exp;
@@ -90,6 +103,8 @@ try {
 		public function is_trial(): bool { return false; }
 		public function can_use_premium_code(): bool { return true; }
 		public function is_plan( string $plan ): bool { return $plan === '1001'; }
+		public function get_upgrade_url(): string { return 'https://checkout.freemius.example/upgrade'; }
+		public function get_account_url(): string { return 'https://example.org/wp-admin/admin.php?page=archondigital-autoblog-account'; }
 		public function _get_license(): object {
 			return (object) array(
 				'plan_id'     => 1001,
@@ -109,8 +124,23 @@ try {
 	$runner->assert_same( '****-AABB', (string) ( $stored_fs['key_hint'] ?? '' ), 'Freemius masks secret_key into ****-AABB hint' );
 	$runner->assert( strpos( (string) wp_json_encode( $stored_fs ), 'sk_live_freemius_9988AABB' ) === false, 'Freemius raw secret_key never persisted locally' );
 
+	$fs_lifetime = $fs_norm->normalize_sdk_snapshot(
+		array(
+			'is_registered'      => true,
+			'is_paying'          => true,
+			'has_license_object' => true,
+			'plan_id'            => '1002',
+			'is_lifetime'        => true,
+			'expiration'         => null,
+		)
+	);
+	$runner->assert( $fs_lifetime['ok'] === true && $fs_lifetime['plan'] === LicenseStatus::PLAN_PRO_LIFETIME && $fs_lifetime['license_type'] === LicenseStatus::TYPE_LIFETIME, 'Freemius Pro Lifetime normalizes cleanly' );
+
 	$fm_fs = new FeatureManager( EntitlementResolver::for_testing_with_repository( $repo, $clock_fn ) );
 	$runner->assert( $fm_fs->is_premium() && $fm_fs->is_available( 'bulk_generation' ), 'Freemius Pro Annual unlocks implemented Premium features' );
+	foreach ( array( 'image_retrieval', 'ai_image_generation', 'advanced_queue', 'adsense_optimization' ) as $unimpl ) {
+		$runner->assert( ! $fm_fs->is_available( $unimpl ), "Freemius Pro still locks unimplemented feature '{$unimpl}'" );
+	}
 
 	// 2c. Freemius Trial requires strict server_issued + exact 2592000s window.
 	$fs_trial_ok = $fs_norm->normalize_sdk_snapshot(
@@ -147,6 +177,18 @@ try {
 	);
 	$runner->assert( ! $fs_cancelled['ok'] && $fs_cancelled['error_code'] === LicenseStatus::ERROR_REVOKED_LICENSE, 'Cancelled Freemius license resolves to revoked_license' );
 
+	$fs_expired = $fs_norm->normalize_sdk_snapshot(
+		array(
+			'is_registered'      => true,
+			'is_paying'          => true,
+			'has_license_object' => true,
+			'plan_id'            => '1001',
+			'is_lifetime'        => false,
+			'expiration'         => $past_utc,
+		)
+	);
+	$runner->assert( ! $fs_expired['ok'] && $fs_expired['error_code'] === LicenseStatus::ERROR_EXPIRED_LICENSE, 'Expired Freemius license fails closed' );
+
 	// --- 3. WooCommerce License Manager Default Fail-Closed & lmfwc/v2 Contract ---
 	$wc_default = new WooCommerceLicenseProvider( array(), null, null, $clock_fn );
 	$runner->assert_same( LicenseStatus::PROVIDER_WOOCOMMERCE, $wc_default->id(), 'WooCommerce adapter id is woocommerce' );
@@ -165,7 +207,7 @@ try {
 		'WooCommerceLicenseProvider contains zero embedded ck_/cs_ credentials'
 	);
 
-	// 3b. lmfwc/v2 JSON normalization assertions.
+	// 3b. lmfwc/v2 JSON normalization assertions (annual + lifetime + errors).
 	$wc_product_map = array(
 		'501' => LicenseStatus::PLAN_PRO_ANNUAL,
 		'502' => LicenseStatus::PLAN_PRO_LIFETIME,
@@ -197,7 +239,14 @@ try {
 	$runner->assert( $wc_annual['ok'] === true && $wc_annual['status'] === LicenseStatus::ACTIVE && $wc_annual['plan'] === LicenseStatus::PLAN_PRO_ANNUAL, 'lmfwc/v2 status 3 active maps cleanly to pro_annual' );
 	$runner->assert_same( '****-7788', (string) ( $wc_annual['key_hint'] ?? '' ), 'lmfwc/v2 normalizer outputs masked tail hint only' );
 
-	// Disabled (5), Inactive (4), Sold (1), Expired, Unmapped product, HTTP 404/500/401, Malformed JSON.
+	$wc_lifetime = $wc_norm->normalize_lmfwc_response(
+		200,
+		(string) wp_json_encode( array( 'success' => true, 'data' => array( 'productId' => 502, 'status' => 3, 'expiresAt' => null, 'timesActivated' => 1 ) ) ),
+		'IDWC-LIFE-KEY-4455',
+		'activate'
+	);
+	$runner->assert( $wc_lifetime['ok'] === true && $wc_lifetime['plan'] === LicenseStatus::PLAN_PRO_LIFETIME && $wc_lifetime['license_type'] === LicenseStatus::TYPE_LIFETIME, 'lmfwc/v2 status 3 lifetime with null expiresAt normalizes cleanly' );
+
 	$wc_disabled = $wc_norm->normalize_lmfwc_response(
 		200,
 		(string) wp_json_encode( array( 'success' => true, 'data' => array( 'productId' => 501, 'status' => 5, 'expiresAt' => $future_utc ) ) )
@@ -239,8 +288,37 @@ try {
 	$wc_bad_json = $wc_norm->normalize_lmfwc_response( 200, '{not-json' );
 	$runner->assert( ! $wc_bad_json['ok'] && $wc_bad_json['error_code'] === LicenseStatus::ERROR_INVALID_RESPONSE, 'lmfwc/v2 malformed JSON fails closed' );
 
-	// --- 4. Atomic Provider Switching & Failure Preservation -----------------
-	// Currently Freemius is active in $repo. Test failing target switch keeps Freemius intact.
+	// 3c. Trial Tamper Immunity (local option tamper / forged trial duration).
+	$forged_trial = EntitlementResolver::for_testing(
+		array(
+			'provider'         => LicenseStatus::PROVIDER_WOOCOMMERCE,
+			'status'           => LicenseStatus::TRIAL_ACTIVE,
+			'license_type'     => LicenseStatus::TYPE_TRIAL,
+			'plan'             => LicenseStatus::PLAN_TRIAL_30D,
+			'server_issued'    => false,
+			'trial_started_at' => $trial_start,
+			'expires_at'       => $trial_end,
+		),
+		$fixed_now
+	)->resolve();
+	$runner->assert( ! $forged_trial['is_premium'] && $forged_trial['edition'] === 'free', 'Forged local trial (server_issued=false) fails closed to Free' );
+
+	$forged_duration_trial = EntitlementResolver::for_testing(
+		array(
+			'provider'         => LicenseStatus::PROVIDER_WOOCOMMERCE,
+			'status'           => LicenseStatus::TRIAL_ACTIVE,
+			'license_type'     => LicenseStatus::TYPE_TRIAL,
+			'plan'             => LicenseStatus::PLAN_TRIAL_30D,
+			'server_issued'    => true,
+			'trial_started_at' => $trial_start,
+			'expires_at'       => gmdate( 'Y-m-d H:i:s', ( $fixed_now - 3600 ) + 31 * 86400 ),
+		),
+		$fixed_now
+	)->resolve();
+	$runner->assert( ! $forged_duration_trial['is_premium'], 'Forged 31-day trial fails closed to Free' );
+
+	// --- 4. Bidirectional Atomic Provider Switching & Failure Preservation ---
+	// 4a. Currently Freemius is active in $repo. Failed WooCommerce switch preserves Freemius.
 	$wc_net_fail = new WooCommerceLicenseProvider(
 		$wc_product_map,
 		static function () {
@@ -255,7 +333,7 @@ try {
 	$runner->assert_same( LicenseStatus::PROVIDER_FREEMIUS, $repo->get()['provider'], 'Failed switch preserves previous Freemius provider state' );
 	$runner->assert_same( 0, $fs_sdk_double->deactivated, 'Failed target verification NEVER deactivates previous provider' );
 
-	// Test previous provider deactivation failure aborts switch cleanly.
+	// 4b. Previous provider deactivation failure aborts switch cleanly.
 	$fs_fail_deact = new class( $future_utc ) {
 		private $exp;
 		public function __construct( string $exp ) { $this->exp = $exp; }
@@ -266,10 +344,12 @@ try {
 		}
 		public function deactivate_license() { return false; }
 	};
-	$wc_broker_ok = new WooCommerceLicenseProvider(
+	$wc_deact_calls = 0;
+	$wc_broker_ok   = new WooCommerceLicenseProvider(
 		$wc_product_map,
-		static function ( string $op ) use ( $lmfwc_annual_body ): array {
+		static function ( string $op ) use ( $lmfwc_annual_body, &$wc_deact_calls ): array {
 			if ( $op === 'deactivate' ) {
+				$wc_deact_calls++;
 				return array( 'status' => 200, 'body' => (string) wp_json_encode( array( 'success' => true, 'data' => array() ) ) );
 			}
 			return array( 'status' => 200, 'body' => $lmfwc_annual_body );
@@ -287,7 +367,7 @@ try {
 	$runner->assert( ! $abort_res['ok'], 'Failed previous provider deactivation aborts provider switch' );
 	$runner->assert_same( LicenseStatus::PROVIDER_FREEMIUS, $repo->get()['provider'], 'Aborted switch leaves single Freemius provider intact (never dual active)' );
 
-	// Test successful atomic switch: Freemius -> WooCommerce -> Deactivate cleanly to Free.
+	// 4c. Freemius -> WooCommerce success.
 	$mgr_switch_ok = new LicenseManager( $repo, array( $fs_adapter, $wc_broker_ok ), null, $clock_fn );
 	$switch_ok_res = $mgr_switch_ok->switch_provider( LicenseStatus::PROVIDER_WOOCOMMERCE, array( 'license_key' => 'IDWC-LIVE-KEY-7788' ) );
 	$runner->assert( $switch_ok_res['ok'] === true, 'Valid switch Freemius -> WooCommerce succeeds' );
@@ -300,7 +380,19 @@ try {
 		'Persisted WooCommerce license state omits raw key and activation token'
 	);
 
-	// --- 5. UpdateGuard Channel Isolation ------------------------------------
+	// 4d. Reverse switch: WooCommerce -> Freemius (failure keeps WC intact, success deactivates WC once).
+	$mgr_rev_fail = new LicenseManager( $repo, array( $fs_default, $wc_broker_ok ), null, $clock_fn );
+	$rev_fail_res = $mgr_rev_fail->switch_provider( LicenseStatus::PROVIDER_FREEMIUS, array() );
+	$runner->assert( ! $rev_fail_res['ok'], 'Reverse switch WooCommerce -> unavailable Freemius fails closed' );
+	$runner->assert_same( LicenseStatus::PROVIDER_WOOCOMMERCE, $repo->get()['provider'], 'Failed reverse switch preserves active WooCommerce license' );
+	$runner->assert_same( 0, $wc_deact_calls, 'Failed reverse switch never deactivates WooCommerce' );
+
+	$rev_ok_res = $mgr_switch_ok->switch_provider( LicenseStatus::PROVIDER_FREEMIUS, array() );
+	$runner->assert( $rev_ok_res['ok'] === true, 'Valid reverse switch WooCommerce -> Freemius succeeds' );
+	$runner->assert_same( 1, $wc_deact_calls, 'Successful reverse switch deactivated previous WooCommerce broker once' );
+	$runner->assert_same( LicenseStatus::PROVIDER_FREEMIUS, $repo->get()['provider'], 'Stored provider switched back cleanly to freemius' );
+
+	// --- 5. UpdateGuard Channel Isolation & Build Marker Anti-Tamper ---------
 	$plugin_basename = plugin_basename( ADAB_PLUGIN_FILE );
 	$fake_transient  = (object) array(
 		'response' => array(
@@ -311,13 +403,59 @@ try {
 			),
 		),
 	);
-	$guard_free = UpdateGuard::filter_update_transient( clone $fake_transient, array( 'provider' => LicenseStatus::PROVIDER_FREEMIUS ), ADAB_PLUGIN_FILE );
-	$runner->assert( isset( $guard_free->response[ $plugin_basename ] ), 'UpdateGuard preserves wordpress.org updates on Freemius/Global channel' );
 
-	$fake_transient_wc = (object) array( 'response' => $fake_transient->response );
-	$guard_wc          = UpdateGuard::filter_update_transient( $fake_transient_wc, array( 'provider' => LicenseStatus::PROVIDER_WOOCOMMERCE ), ADAB_PLUGIN_FILE );
-	$runner->assert( ! isset( $guard_wc->response[ $plugin_basename ] ), 'UpdateGuard strips wordpress.org update package on WooCommerce/Indonesia channel' );
+	// 5a. wp_org_free + tampered local 'provider' => 'woocommerce' with free/unverified status MUST NOT block wp.org.
+	$tampered_wc_free = array(
+		'provider' => LicenseStatus::PROVIDER_WOOCOMMERCE,
+		'status'   => LicenseStatus::FREE,
+	);
+	$guard_tamper = UpdateGuard::filter_update_transient(
+		(object) array( 'response' => $fake_transient->response ),
+		$tampered_wc_free,
+		ADAB_PLUGIN_FILE,
+		UpdateGuard::CHANNEL_WP_ORG_FREE,
+		$fixed_now
+	);
+	$runner->assert( isset( $guard_tamper->response[ $plugin_basename ] ), 'UpdateGuard does not trust tampered unverified local woocommerce option on wp_org_free' );
 
+	// 5b. wp_org_free + verified active WooCommerce Pro license blocks wp.org auto-overwrite.
+	$verified_wc_state = array(
+		'provider'      => LicenseStatus::PROVIDER_WOOCOMMERCE,
+		'status'        => LicenseStatus::ACTIVE,
+		'license_type'  => LicenseStatus::TYPE_ANNUAL,
+		'plan'          => LicenseStatus::PLAN_PRO_ANNUAL,
+		'server_issued' => true,
+		'expires_at'    => $future_utc,
+	);
+	$guard_wc = UpdateGuard::filter_update_transient(
+		(object) array( 'response' => $fake_transient->response ),
+		$verified_wc_state,
+		ADAB_PLUGIN_FILE,
+		UpdateGuard::CHANNEL_WP_ORG_FREE,
+		$fixed_now
+	);
+	$runner->assert( ! isset( $guard_wc->response[ $plugin_basename ] ), 'UpdateGuard strips wordpress.org update package on verified WooCommerce Pro license' );
+
+	// 5c. Build markers `indonesia_pro` and `global_pro` block wp.org even if local option is free/deleted.
+	$guard_id_marker = UpdateGuard::filter_update_transient(
+		(object) array( 'response' => $fake_transient->response ),
+		LicenseRepository::default_state(),
+		ADAB_PLUGIN_FILE,
+		UpdateGuard::CHANNEL_INDONESIA_PRO,
+		$fixed_now
+	);
+	$runner->assert( ! isset( $guard_id_marker->response[ $plugin_basename ] ), 'UpdateGuard indonesia_pro build marker blocks wordpress.org even on free local state' );
+
+	$guard_global_marker = UpdateGuard::filter_update_transient(
+		(object) array( 'response' => $fake_transient->response ),
+		LicenseRepository::default_state(),
+		ADAB_PLUGIN_FILE,
+		UpdateGuard::CHANNEL_GLOBAL_PRO,
+		$fixed_now
+	);
+	$runner->assert( ! isset( $guard_global_marker->response[ $plugin_basename ] ), 'UpdateGuard global_pro build marker blocks wordpress.org updates' );
+
+	// 5d. Custom/private update URLs are preserved.
 	$fake_transient_custom = (object) array(
 		'response' => array(
 			$plugin_basename => (object) array(
@@ -326,28 +464,46 @@ try {
 			),
 		),
 	);
-	$guard_custom = UpdateGuard::filter_update_transient( $fake_transient_custom, array( 'provider' => LicenseStatus::PROVIDER_WOOCOMMERCE ), ADAB_PLUGIN_FILE );
+	$guard_custom = UpdateGuard::filter_update_transient(
+		$fake_transient_custom,
+		$verified_wc_state,
+		ADAB_PLUGIN_FILE,
+		UpdateGuard::CHANNEL_INDONESIA_PRO,
+		$fixed_now
+	);
 	$runner->assert( isset( $guard_custom->response[ $plugin_basename ] ), 'UpdateGuard preserves non-wordpress.org private package entries' );
 
 	// --- 6. Deactivate Reverts to Free With Zero Lingering Privileges ---------
-	$deact_wc = $mgr_switch_ok->deactivate();
-	$runner->assert( $deact_wc['ok'] === true && $deact_wc['status'] === LicenseStatus::FREE, 'WooCommerce deactivate reverts to free cleanly' );
+	$deact_fs = $mgr_switch_ok->deactivate();
+	$runner->assert( $deact_fs['ok'] === true && $deact_fs['status'] === LicenseStatus::FREE, 'Deactivate reverts cleanly to free' );
 	$fm_after_deact = new FeatureManager( EntitlementResolver::for_testing_with_repository( $repo, $clock_fn ) );
 	$runner->assert( ! $fm_after_deact->is_premium() && ! $fm_after_deact->is_available( 'bulk_generation' ), 'After deactivation ZERO Premium features remain enabled' );
+	foreach ( array( 'basic_dashboard', 'article_generation', 'basic_seo_analysis', 'readability_analysis', 'content_quality_score', 'seo_metadata_integration' ) as $free_feat ) {
+		$runner->assert( $fm_after_deact->is_available( $free_feat ), "Free feature '{$free_feat}' remains enabled after deactivation" );
+	}
 
-	// --- 7. Logger Redacts New Dual-Channel Secret Keys ----------------------
+	// --- 7. Logger Redacts Dual-Channel Secrets & Zero Log Key Leaks ---------
 	$scrub_wc = Logger::scrub(
 		array(
 			'consumer_key'    => 'ck_123456',
 			'consumer_secret' => 'cs_abcdef',
 			'public_key'      => 'pk_999999',
+			'license_key'     => 'IDWC-LIVE-KEY-7788',
 			'safe'            => 'ok',
 		)
 	);
 	$runner->assert_same( '[redacted]', $scrub_wc['consumer_key'], 'Logger scrubs consumer_key' );
 	$runner->assert_same( '[redacted]', $scrub_wc['consumer_secret'], 'Logger scrubs consumer_secret' );
 	$runner->assert_same( '[redacted]', $scrub_wc['public_key'], 'Logger scrubs public_key' );
+	$runner->assert_same( '[redacted]', $scrub_wc['license_key'], 'Logger scrubs license_key' );
 	$runner->assert_same( 'ok', $scrub_wc['safe'], 'Logger preserves safe field' );
+
+	$logs_json = (string) wp_json_encode( $captured_logs );
+	$runner->assert(
+		strpos( $logs_json, 'IDWC-LIVE-KEY-7788' ) === false
+			&& strpos( $logs_json, 'sk_live_freemius_9988AABB' ) === false,
+		'Captured logs contain zero raw license keys or Freemius secret keys'
+	);
 
 	// --- 8. LicensePage Rendering & Admin Security Probes --------------------
 	wp_set_current_user( 0 );
@@ -361,19 +517,23 @@ try {
 		wp_set_current_user( $admins[0]->ID );
 		$repo->save(
 			array(
-				'provider'      => LicenseStatus::PROVIDER_WOOCOMMERCE,
-				'status'        => LicenseStatus::ACTIVE,
-				'license_type'  => LicenseStatus::TYPE_ANNUAL,
-				'plan'          => LicenseStatus::PLAN_PRO_ANNUAL,
-				'server_issued' => true,
-				'expires_at'    => gmdate( 'Y-m-d H:i:s', time() + 86400 ),
-				'key_hint'      => '****-7788',
+				'provider'         => LicenseStatus::PROVIDER_WOOCOMMERCE,
+				'status'           => LicenseStatus::TRIAL_ACTIVE,
+				'license_type'     => LicenseStatus::TYPE_TRIAL,
+				'plan'             => LicenseStatus::PLAN_TRIAL_30D,
+				'server_issued'    => true,
+				'trial_started_at' => $trial_start,
+				'expires_at'       => $trial_end,
+				'key_hint'         => '****-7788',
 			)
 		);
 		ob_start();
-		LicensePage::render();
+		LicensePage::render( $fs_adapter, $wc_default, $fixed_now );
 		$lic_html = ob_get_clean();
 		$runner->assert( strpos( $lic_html, 'License &amp; Edition' ) !== false, 'LicensePage renders heading for authorized admin' );
+		$runner->assert( strpos( $lic_html, 'License Type' ) !== false && strpos( $lic_html, '<code>trial</code>' ) !== false, 'LicensePage renders License Type field' );
+		$runner->assert( strpos( $lic_html, 'Remaining Trial' ) !== false && strpos( $lic_html, '29 days' ) !== false, 'LicensePage renders verified UTC Remaining Trial duration' );
+		$runner->assert( strpos( $lic_html, 'https://checkout.freemius.example/upgrade' ) !== false && strpos( $lic_html, 'admin.php?page=archondigital-autoblog-account' ) !== false, 'LicensePage renders escaped Freemius upgrade and account links' );
 		$runner->assert( strpos( $lic_html, '****-7788' ) !== false, 'LicensePage renders masked key_hint' );
 		$runner->assert( strpos( $lic_html, 'value=""' ) !== false, 'LicensePage keeps password input empty' );
 		$runner->assert( strpos( $lic_html, 'IDWC-LIVE-KEY-7788' ) === false, 'LicensePage never echoes raw key' );
@@ -386,6 +546,13 @@ try {
 
 	$php_bin = PHP_BINARY;
 	$run_php = dirname( __DIR__ ) . '/run.php';
+
+	$single_init_out = (string) shell_exec( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $run_php ) . ' --probe=freemius-single-init 2>&1' );
+	$runner->assert(
+		strpos( $single_init_out, 'FREEMIUS_SINGLE_INIT_OK=1' ) !== false,
+		'freemius-single-init probe verifies fs_dynamic_init() executes at most once'
+	);
+
 	foreach ( array( 'license-activate-cap-denied', 'license-deactivate-cap-denied', 'license-refresh-cap-denied', 'license-activate-editor-denied' ) as $cap_probe ) {
 		$out = (string) shell_exec( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $run_php ) . ' --probe=' . escapeshellarg( $cap_probe ) . ' 2>&1' );
 		$runner->assert(
@@ -401,9 +568,14 @@ try {
 		);
 	}
 
-	// --- 9. Stage 1–7 Non-Regression Checks ----------------------------------
+	// --- 9. Stage 1–7 Non-Regression & Autoload=false Checks ----------------
 	$runner->assert_same( 7, MigrationManager::TARGET_VERSION, 'MigrationManager::TARGET_VERSION remains 7 in Stage 8B' );
 	$runner->assert_same( 12, count( Database::TABLES ), 'Database::TABLES remains 12 in Stage 8B' );
+	global $wpdb;
+	if ( isset( $wpdb ) && is_object( $wpdb ) && isset( $wpdb->options ) ) {
+		$autoload_val = $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", LicenseRepository::OPTION_KEY ) );
+		$runner->assert( in_array( $autoload_val, array( 'no', 'off', false, '0', 0 ), true ), 'adab_license_state option uses autoload=false' );
+	}
 } finally {
 	wp_set_current_user( 0 );
 	Logger::set_sink( null );

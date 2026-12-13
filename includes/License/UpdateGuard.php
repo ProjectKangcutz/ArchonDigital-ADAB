@@ -3,11 +3,17 @@
  * Channel Update Isolation Guard (Stage 8B).
  *
  * Prevents WordPress.org auto-updates (`api.wordpress.org` / `downloads.wordpress.org`)
- * from overwriting or downgrading a WooCommerce / Indonesia Pro distribution
- * installation (`provider === 'woocommerce'` or `ADAB_DISTRIBUTION_CHANNEL === 'indonesia_pro'`).
+ * from overwriting or downgrading a Pro channel installation (`global_pro`,
+ * `indonesia_pro`, or a verified active `woocommerce` license on `wp_org_free`).
  *
- * Does NOT build an unapproved custom updater server; strictly blocks
- * cross-channel wordpress.org package replacement.
+ * Security invariants:
+ * - Uses the explicit build marker `ADAB_DISTRIBUTION_CHANNEL` (`wp_org_free`,
+ *   `global_pro`, `indonesia_pro`) as authoritative channel identity so deleting or
+ *   tampering local options cannot convert an isolated Pro build to wp.org updates.
+ * - On `wp_org_free`, checks verified `EntitlementResolver` output rather than
+ *   trusting an unverified/tampered raw `'provider' => 'woocommerce'` option.
+ * - Does NOT fabricate a custom updater server; strictly blocks cross-channel
+ *   wordpress.org package replacement.
  *
  * @package ArchonDigital\AutoBlog
  */
@@ -18,29 +24,62 @@ defined( 'ABSPATH' ) || exit;
 
 final class UpdateGuard {
 
+	public const CHANNEL_WP_ORG_FREE   = 'wp_org_free';
+	public const CHANNEL_GLOBAL_PRO    = 'global_pro';
+	public const CHANNEL_INDONESIA_PRO = 'indonesia_pro';
+
+	/** @var string[] */
+	public const ALL_CHANNELS = array(
+		self::CHANNEL_WP_ORG_FREE,
+		self::CHANNEL_GLOBAL_PRO,
+		self::CHANNEL_INDONESIA_PRO,
+	);
+
 	public static function register(): void {
 		add_filter( 'site_transient_update_plugins', array( self::class, 'filter_update_transient' ) );
 	}
 
 	/**
+	 * Resolve normalized distribution channel build marker.
+	 * Test channel overrides are ignored outside CLI test execution.
+	 */
+	public static function distribution_channel( ?string $channel_override = null ): string {
+		$raw = self::CHANNEL_WP_ORG_FREE;
+		if ( $channel_override !== null && EntitlementResolver::can_create_test_fixture() ) {
+			$raw = $channel_override;
+		} elseif ( defined( 'ADAB_DISTRIBUTION_CHANNEL' ) && is_string( ADAB_DISTRIBUTION_CHANNEL ) ) {
+			$raw = ADAB_DISTRIBUTION_CHANNEL;
+		}
+
+		$normalized = strtolower( trim( $raw ) );
+		return in_array( $normalized, self::ALL_CHANNELS, true )
+			? $normalized
+			: self::CHANNEL_WP_ORG_FREE;
+	}
+
+	/**
 	 * Filter `site_transient_update_plugins` to strip WordPress.org plugin update
-	 * entries whenever this site is on the WooCommerce / Indonesia Pro channel.
+	 * entries whenever this site runs an isolated Pro channel or verified WooCommerce license.
 	 *
-	 * @param mixed                    $transient     Update plugins transient object.
-	 * @param array<string,mixed>|null $license_state Optional explicit state for deterministic tests.
-	 * @param string|null              $plugin_file   Optional plugin file path override.
+	 * @param mixed                    $transient        Update plugins transient object.
+	 * @param array<string,mixed>|null $license_state    Optional state fixture (CLI test context only).
+	 * @param string|null              $plugin_file      Optional plugin file path override.
+	 * @param string|null              $channel_override Optional build marker override (CLI test context only).
+	 * @param int|null                 $now_utc          Optional clock (CLI test context only).
 	 * @return mixed
 	 */
 	public static function filter_update_transient(
 		$transient,
 		?array $license_state = null,
-		?string $plugin_file = null
+		?string $plugin_file = null,
+		?string $channel_override = null,
+		?int $now_utc = null
 	) {
 		if ( ! is_object( $transient ) || empty( $transient->response ) || ! is_array( $transient->response ) ) {
 			return $transient;
 		}
 
-		if ( ! self::should_block_wp_org_updates( $license_state ) ) {
+		if ( ! self::should_block_wp_org_updates( $license_state, $channel_override, $now_utc ) ) {
 			return $transient;
 		}
 
@@ -66,21 +105,30 @@ final class UpdateGuard {
 	}
 
 	/**
+	 * Determine whether wordpress.org package replacement must be suppressed.
+	 *
 	 * @param array<string,mixed>|null $license_state
 	 */
-	public static function should_block_wp_org_updates( ?array $license_state = null ): bool {
-		if ( defined( 'ADAB_DISTRIBUTION_CHANNEL' ) && strtolower( trim( (string) ADAB_DISTRIBUTION_CHANNEL ) ) === 'indonesia_pro' ) {
+	public static function should_block_wp_org_updates(
+		?array $license_state = null,
+		?string $channel_override = null,
+		?int $now_utc = null
+	): bool {
+		$channel = self::distribution_channel( $channel_override );
+		if ( $channel === self::CHANNEL_INDONESIA_PRO || $channel === self::CHANNEL_GLOBAL_PRO ) {
 			return true;
 		}
 
-		$state = $license_state ?? ( new LicenseRepository() )->get();
-		$provider = LicenseStatus::migrate_legacy_provider(
-			isset( $state['provider'] ) && is_string( $state['provider'] )
-				? $state['provider']
-				: LicenseStatus::PROVIDER_NONE
-		);
+		if ( $license_state !== null && EntitlementResolver::can_create_test_fixture() ) {
+			$eval_now = $now_utc ?? time();
+			$resolved = EntitlementResolver::from_repository()->evaluate_state( $license_state, $eval_now );
+		} else {
+			$resolved = EntitlementResolver::from_repository()->resolve();
+		}
 
-		return $provider === LicenseStatus::PROVIDER_WOOCOMMERCE;
+		return ! empty( $resolved['is_premium'] )
+			&& isset( $resolved['provider'] )
+			&& $resolved['provider'] === LicenseStatus::PROVIDER_WOOCOMMERCE;
 	}
 
 	/**

@@ -37,6 +37,7 @@ diagnostics probes remain in `adab_logs` (legitimate operational records).
 | 15 Publishing & Scheduling | Stage 6 class autoloading, schema v6 (`adab_publication_events` + `v5→v6` migration & idempotency), `FeatureManager` (`publishing_workflow` & `scheduling_automation` Premium-enabled, Free-locked), `PublishingSettings` (`auto_publish_enabled=false` default + clamping), `QualityGate` 12 technical/policy checks (incl. `web_research` source check & XSS rejection), `ScheduleCalculator` WP timezone conversion + impossible/past rejection + occupied slot collision avoidance, Single Article `schedule`/`reschedule`/`cancel_schedule`/`publish_now`, WP-Cron `future→publish` hook (`PublishingHooks`), Optional Auto-Publish OFF vs ON, Bulk Scheduled Publishing partial failure leaving Stage 5 `adab_jobs.status` intact & 0 deletions, ownership denial, `PublishingPage` render, & `publish_*` capability/editor/nonce probes |
 | 16 SEO Optimization & Content Intelligence | Stage 7 class autoloading (15 `SEO\*` classes/interfaces + `SEOPage`), schema v7 (`adab_seo_analyses` + `v6→v7` migration & idempotency), `FeatureManager` Free vs Premium gates + zero history deletion on downgrade, `SEOAnalyzer` 12 deterministic checks (missing meta fail, 0 images `not_applicable`, stuffing fail, no forced heading repetition), `ReadabilityAnalyzer` EN Flesch vs ID structural-only separation, `ContentScorer` normalized weights & unavailable category exclusion + critical failures independence, `RecommendationEngine` mock AI JSON schema validation/scrubbing/fallback, `InternalLinkAnalyzer` publish-only/relevance/self-link/max-20 rules, Yoast & Rank Math conflict refusal + overwrite confirmation, execution-token dedupe, `content_hash` staleness, 1 MiB limit, cross-user ownership denial, deleted-post history fallback, `SEOPage` render, & `seo_*` capability/editor/nonce probes |
 | 17 License Core & Entitlements | Stage 8A class/interface autoloading, all 6 Free features & 4 unimplemented locks, strict entitlement map distinction (`null`/empty `[]`/valid/malformed/unknown/partial-invalid wholesale rejection & repository preservation), CLI+`ADAB_RUNNING_TESTS` fixture guards & production override rejection (`ADAB_EDITION`/`adab_edition`/string `'premium'`), strict trial policy (`server_issued === true`, mandatory `trial_started_at < expires_at`, exact 30 days `2592000s`, valid UTC dates), Paid Annual & Lifetime, fail-closed `expired`/`suspended`/`revoked`/`unknown`, `LicenseManager` error isolation, zero plaintext key/secret/`key_fingerprint` storage & log scrubbing, & Stage 1–7 schema non-regression |
+| 18 Dual-Channel License Integration | Stage 8B `LicenseManager::create_default()` (`freemius` & `woocommerce`) + legacy `archondigital` migration, `FreemiusLicenseProvider` fail-closed missing SDK + `normalize_sdk_snapshot()` allowlist/annual/lifetime/trial/cancelled/expired + `--probe=freemius-single-init` (`fs_dynamic_init()` once per request), `WooCommerceLicenseProvider` fail-closed missing broker + local trial rejection (`trial_not_eligible`) + zero `ck_`/`cs_` source scan + `lmfwc/v2` status `1..5`/HTTP/JSON normalization, forged/31-day trial tamper immunity, bidirectional `switch_provider()` atomicity & error abort, `UpdateGuard` (`wp_org_free`/`global_pro`/`indonesia_pro`) build markers & local tamper immunity, `Logger::scrub()` + zero log key leaks, `LicensePage` render (`License Type`, `Remaining Trial`, Freemius URLs, masked `key_hint`, empty input) + `license_*` capability/editor/nonce subprocess probes, & `adab_license_state` `autoload=false` + v7/12-table non-regression |
 
 ## Production WP-Cron / System Cron Configuration
 
@@ -62,26 +63,35 @@ Or via WP-CLI:
 - Activation created exactly 10 InnoDB tables; schema version option = 1;
   administrator holds all 4 capabilities.
 
-### Stage 2–8A verification
-- Suites `11-providers.php` through `17-license-core.php`, schema migrations
-  (`v1→v2→v3→v4→v5→v6→v7`), 2-connection MySQL `COMMIT` ambiguity probes, and
-  subprocess capability/nonce/method probes require a CLI PHP 8.2+ runtime with
-  WordPress and MySQL (`php tests/run.php`).
+### Stage 2–8B verification
+- Suites `11-providers.php` through `18-dual-channel-license.php`, schema
+  migrations (`v1→v2→v3→v4→v5→v6→v7`), 2-connection MySQL `COMMIT` ambiguity
+  probes, `--probe=freemius-single-init`, and subprocess capability/nonce/method
+  probes require a CLI PHP 8.2+ runtime with WordPress and MySQL
+  (`php tests/run.php`).
 - In this container environment (no `php` binary, no live WordPress/MySQL
-  instance), Stage 8A PHP syntax (`php -l`) and CLI suite execution
+  instance), Stage 8B PHP syntax (`php -l`) and CLI suite execution
   (`php tests/run.php`) are **NOT RUN** and must be verified locally on
-  Laragon/WordPress before Stage 8A acceptance.
-- Adapter, generation, AI recommendation, and license provider tests in Suites
-  11–17 use mock senders/invokers/providers. Live outbound generation, Tavily
-  `/usage` + `/search`, live AI SEO recommendations, live Yoast SEO / Rank Math
-  plugins, and live Freemius / ArchonDigital License Server integrations remain
-  **NOT RUN**.
+  Laragon/WordPress before Stage 8B acceptance.
+- Adapter, generation, AI recommendation, and Dual-Channel license provider tests
+  in Suites 11–18 use mock senders/invokers/SDK/broker doubles. Live outbound
+  generation, Tavily `/usage` + `/search`, live AI SEO recommendations, live
+  Yoast SEO / Rank Math plugins, **live Freemius SDK/API**, **live WooCommerce
+  Broker + `lmfwc/v2`**, and **live Indonesia Trial Authority** integrations are
+  **BLOCKED / NOT RUN** due to missing external SDK, credentials, and live
+  server endpoints.
 
 ## Not run / limitations (honest gaps)
 
-- **Stage 8A PHP syntax (`php -l`) & runtime suite (`php tests/run.php`)**:
+- **Stage 8B PHP syntax (`php -l`) & runtime suite (`php tests/run.php`, Suites `01–18`)**:
   **NOT RUN** in the container environment (`php` binary and WordPress/MySQL
   absent); required on Laragon before acceptance.
+- **Live Dual-Channel Licensing (`freemius` & `woocommerce` + Trial Authority)**:
+  **BLOCKED** — Freemius SDK (`vendor/freemius/start.php`) + credentials
+  (`ADAB_FREEMIUS_PRODUCT_ID`, `ADAB_FREEMIUS_PUBLIC_KEY`,
+  `ADAB_FREEMIUS_PLAN_MAP`), WooCommerce server-side Broker bridge +
+  `ADAB_WC_PRODUCT_PLAN_MAP`, and Indonesia 30-day server-side Trial Authority
+  are not provisioned yet.
 - **MariaDB 10.6**: no MariaDB instance in the reference environment.
   DDL was written conservatively for compatibility (see DATABASE.md), but
   MariaDB execution is **NOT RUN**.
@@ -91,10 +101,10 @@ Or via WP-CLI:
   suite (no live API keys or third-party SEO plugins installed in container).
 - **Authenticated browser visual check & live WP-Cron/AJAX flow** of the
   Dashboard, Providers (LLM & Web Research), Generate Article, Bulk Generate,
-  Publishing & Scheduling, and SEO Intelligence screens: no browser session or
-  live WP-Cron daemon is available to the automated environment. End-to-end
-  visual, CSS, AJAX polling, and background cron confirmation in a real
-  browser remain for manual review.
+  Publishing & Scheduling, SEO Intelligence, and License & Edition screens: no
+  browser session or live WP-Cron daemon is available to the automated
+  environment. End-to-end visual, CSS, AJAX polling, and background cron
+  confirmation in a real browser remain for manual review.
 - **Alternative `$wpdb` prefix end-to-end install**: prefix handling is
   proven by construction (every table name derives from `$wpdb->prefix`,
   unit-checked with an explicit alternate prefix, and source-scanned for

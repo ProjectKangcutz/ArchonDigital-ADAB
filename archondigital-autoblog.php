@@ -24,6 +24,9 @@ define( 'ADAB_PLUGIN_FILE', __FILE__ );
 define( 'ADAB_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ADAB_VERSION', '0.1.0' );
 define( 'ADAB_TEXT_DOMAIN', 'archondigital-autoblog' );
+if ( ! defined( 'ADAB_DISTRIBUTION_CHANNEL' ) ) {
+	define( 'ADAB_DISTRIBUTION_CHANNEL', 'wp_org_free' );
+}
 
 require_once ADAB_PLUGIN_DIR . 'includes/Autoloader.php';
 

@@ -249,6 +249,44 @@ function run_probe( string $probe ): void {
 		return;
 	}
 
+	if ( $probe === 'freemius-single-init' ) {
+		if ( ! defined( 'ADAB_FREEMIUS_PRODUCT_ID' ) ) {
+			define( 'ADAB_FREEMIUS_PRODUCT_ID', '12345' );
+		}
+		if ( ! defined( 'ADAB_FREEMIUS_PUBLIC_KEY' ) ) {
+			define( 'ADAB_FREEMIUS_PUBLIC_KEY', 'pk_test_1234567890abcdef' );
+		}
+		$GLOBALS['adab_test_fs_init_calls'] = 0;
+		if ( ! function_exists( 'fs_dynamic_init' ) ) {
+			function fs_dynamic_init( array $args ) {
+				$GLOBALS['adab_test_fs_init_calls']++;
+				return new class {
+					public function is_registered(): bool { return false; }
+					public function is_paying(): bool { return false; }
+					public function is_trial(): bool { return false; }
+					public function can_use_premium_code(): bool { return false; }
+					public function get_upgrade_url(): string { return 'https://checkout.freemius.example/upgrade'; }
+					public function get_account_url(): string { return 'https://wp.example/wp-admin/admin.php?page=archondigital-autoblog-account'; }
+				};
+			}
+		}
+		\ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider::reset_singleton_for_testing();
+		$p1 = new \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider();
+		$p2 = new \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider();
+		$r1 = $p1->is_ready();
+		$r2 = $p2->is_ready();
+		unset( $GLOBALS['adab_fs'] );
+		$p2->get_status();
+		$calls = (int) $GLOBALS['adab_test_fs_init_calls'];
+		$count = \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider::init_count();
+		if ( $r1 && $r2 && $calls === 1 && $count === 1 ) {
+			echo "FREEMIUS_SINGLE_INIT_OK=1\n";
+		} else {
+			echo "FREEMIUS_SINGLE_INIT_FAIL calls={$calls} count={$count}\n";
+		}
+		return;
+	}
+
 	echo "UNKNOWN_PROBE\n";
 }
 

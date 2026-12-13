@@ -8,6 +8,9 @@
  * - Password input always renders empty (`value=""`).
  * - Uses PRG one-shot user transients for status feedback (no secrets in URLs).
  * - Displays entitlements resolved exclusively by FeatureManager/EntitlementResolver.
+ * - Displays remaining trial time solely from verified server-issued UTC `expires_at`
+ *   (read-only UI telemetry; never grants entitlement).
+ * - Renders official Freemius `get_upgrade_url()` / `get_account_url()` links when active.
  *
  * @package ArchonDigital\AutoBlog
  */
@@ -15,17 +18,27 @@
 namespace ArchonDigital\AutoBlog\Admin;
 
 use ArchonDigital\AutoBlog\Features\FeatureManager;
+use ArchonDigital\AutoBlog\License\EntitlementResolver;
 use ArchonDigital\AutoBlog\License\LicenseRepository;
 use ArchonDigital\AutoBlog\License\LicenseStatus;
 use ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider;
 use ArchonDigital\AutoBlog\License\Providers\WooCommerceLicenseProvider;
+use ArchonDigital\AutoBlog\License\UpdateGuard;
 use ArchonDigital\AutoBlog\Security\Capabilities;
 
 defined( 'ABSPATH' ) || exit;
 
 final class LicensePage {
 
-	public static function render(): void {
+	/**
+	 * Render the License & Edition management screen.
+	 * Optional dependency overrides are strictly restricted to CLI test execution.
+	 */
+	public static function render(
+		?FreemiusLicenseProvider $fm_override = null,
+		?WooCommerceLicenseProvider $wc_override = null,
+		?int $now_override = null
+	): void {
 		if ( ! Capabilities::can( Capabilities::MANAGE_SETTINGS ) ) {
 			echo '<div class="wrap"><p>'
 				. esc_html__( 'You do not have permission to view this page.', 'archondigital-autoblog' )
@@ -33,24 +46,35 @@ final class LicensePage {
 			return;
 		}
 
-		$repo       = new LicenseRepository();
-		$state      = $repo->get();
-		$features   = new FeatureManager();
-		$summary    = $features->entitlement_summary();
-		$fm_prov    = new FreemiusLicenseProvider();
-		$wc_prov    = new WooCommerceLicenseProvider();
+		$is_test_ctx = EntitlementResolver::can_create_test_fixture();
+		$repo        = new LicenseRepository();
+		$state       = $repo->get();
+		$now_ts      = ( $now_override !== null && $is_test_ctx ) ? $now_override : time();
+		$resolver    = ( $now_override !== null && $is_test_ctx )
+			? EntitlementResolver::for_testing_with_repository(
+				$repo,
+				static function () use ( $now_ts ): int {
+					return $now_ts;
+				}
+			)
+			: null;
+		$features    = new FeatureManager( $resolver );
+		$summary     = $features->entitlement_summary();
+		$fm_prov     = ( $fm_override !== null && $is_test_ctx ) ? $fm_override : new FreemiusLicenseProvider();
+		$wc_prov     = ( $wc_override !== null && $is_test_ctx ) ? $wc_override : new WooCommerceLicenseProvider();
 
-		$provider   = (string) ( $state['provider'] ?? LicenseStatus::PROVIDER_NONE );
-		$status     = (string) ( $summary['status'] ?? $state['status'] ?? LicenseStatus::FREE );
-		$plan       = (string) ( $summary['plan'] ?? $state['plan'] ?? LicenseStatus::PLAN_FREE );
-		$lic_type   = (string) ( $summary['license_type'] ?? $state['license_type'] ?? LicenseStatus::TYPE_FREE );
-		$expires_at = $summary['expires_at'] ?? $state['expires_at'] ?? null;
-		$verified   = $summary['verified_at'] ?? $state['verified_at'] ?? null;
-		$last_check = $state['last_check_at'] ?? null;
-		$last_err   = (string) ( $state['last_error_code'] ?? LicenseStatus::ERROR_NONE );
-		$key_hint   = (string) ( $state['key_hint'] ?? '' );
-		$edition    = $features->edition();
-		$is_premium = $features->is_premium();
+		$provider    = (string) ( $state['provider'] ?? LicenseStatus::PROVIDER_NONE );
+		$status      = (string) ( $summary['status'] ?? $state['status'] ?? LicenseStatus::FREE );
+		$plan        = (string) ( $summary['plan'] ?? $state['plan'] ?? LicenseStatus::PLAN_FREE );
+		$lic_type    = (string) ( $summary['license_type'] ?? $state['license_type'] ?? LicenseStatus::TYPE_FREE );
+		$expires_at  = $summary['expires_at'] ?? $state['expires_at'] ?? null;
+		$verified    = $summary['verified_at'] ?? $state['verified_at'] ?? null;
+		$last_check  = $state['last_check_at'] ?? null;
+		$last_err    = (string) ( $state['last_error_code'] ?? LicenseStatus::ERROR_NONE );
+		$key_hint    = (string) ( $state['key_hint'] ?? '' );
+		$edition     = $features->edition();
+		$is_premium  = $features->is_premium();
+		$channel     = UpdateGuard::distribution_channel();
 
 		$selected_provider = in_array( $provider, LicenseStatus::ACTIVE_PROVIDERS, true )
 			? $provider
@@ -75,6 +99,34 @@ final class LicensePage {
 		} elseif ( is_string( $expires_at ) && $expires_at !== '' ) {
 			$expiry_display = $expires_at . ' UTC';
 		}
+
+		$remaining_trial_display = '';
+		if ( $status === LicenseStatus::TRIAL_ACTIVE && $is_premium && is_string( $expires_at ) && $expires_at !== '' ) {
+			$exp_ts = LicenseRepository::parse_utc_timestamp( $expires_at );
+			if ( $exp_ts !== null && $exp_ts > $now_ts ) {
+				$diff_seconds = $exp_ts - $now_ts;
+				$rem_days     = (int) floor( $diff_seconds / 86400 );
+				$rem_hours    = (int) floor( ( $diff_seconds % 86400 ) / 3600 );
+				if ( $rem_days > 0 || $rem_hours > 0 ) {
+					$remaining_trial_display = sprintf(
+						/* translators: 1: days remaining, 2: hours remaining */
+						__( '%1$d days, %2$d hours remaining (verified UTC)', 'archondigital-autoblog' ),
+						$rem_days,
+						$rem_hours
+					);
+				} else {
+					$rem_minutes = max( 1, (int) floor( $diff_seconds / 60 ) );
+					$remaining_trial_display = sprintf(
+						/* translators: %d: minutes remaining */
+						__( '%d minutes remaining (verified UTC)', 'archondigital-autoblog' ),
+						$rem_minutes
+					);
+				}
+			}
+		}
+
+		$fm_upgrade_url = $fm_prov->get_upgrade_url();
+		$fm_account_url = $fm_prov->get_account_url();
 
 		?>
 		<div class="wrap adab-wrap">
@@ -113,8 +165,12 @@ final class LicensePage {
 								<?php echo esc_html( str_replace( '_', ' ', $status ) ); ?>
 							</span>
 						</dd>
+						<dt><?php echo esc_html__( 'Distribution Channel', 'archondigital-autoblog' ); ?></dt>
+						<dd><code><?php echo esc_html( $channel ); ?></code></dd>
 						<dt><?php echo esc_html__( 'Active Provider Channel', 'archondigital-autoblog' ); ?></dt>
 						<dd><?php echo esc_html( $provider_label ); ?></dd>
+						<dt><?php echo esc_html__( 'License Type', 'archondigital-autoblog' ); ?></dt>
+						<dd><code><?php echo esc_html( $lic_type ); ?></code></dd>
 						<dt><?php echo esc_html__( 'Canonical Plan', 'archondigital-autoblog' ); ?></dt>
 						<dd><code><?php echo esc_html( $plan ); ?></code></dd>
 						<dt><?php echo esc_html__( 'License Key Hint', 'archondigital-autoblog' ); ?></dt>
@@ -127,6 +183,10 @@ final class LicensePage {
 					<dl>
 						<dt><?php echo esc_html__( 'Expiration (UTC)', 'archondigital-autoblog' ); ?></dt>
 						<dd><?php echo esc_html( $expiry_display ); ?></dd>
+						<?php if ( $remaining_trial_display !== '' ) : ?>
+							<dt><?php echo esc_html__( 'Remaining Trial', 'archondigital-autoblog' ); ?></dt>
+							<dd><strong><?php echo esc_html( $remaining_trial_display ); ?></strong></dd>
+						<?php endif; ?>
 						<dt><?php echo esc_html__( 'Last Verified', 'archondigital-autoblog' ); ?></dt>
 						<dd><?php echo is_string( $verified ) && $verified !== '' ? esc_html( $verified . ' UTC' ) : esc_html__( 'Never', 'archondigital-autoblog' ); ?></dd>
 						<dt><?php echo esc_html__( 'Last Check', 'archondigital-autoblog' ); ?></dt>
@@ -140,13 +200,28 @@ final class LicensePage {
 							<?php endif; ?>
 						</dd>
 					</dl>
+
+					<?php if ( $fm_upgrade_url !== '' || $fm_account_url !== '' ) : ?>
+						<div class="adab-action-buttons">
+							<?php if ( $fm_upgrade_url !== '' ) : ?>
+								<a href="<?php echo esc_url( $fm_upgrade_url ); ?>" class="button button-primary">
+									<?php echo esc_html__( 'Freemius Upgrade / Trial (Global USD)', 'archondigital-autoblog' ); ?>
+								</a>
+							<?php endif; ?>
+							<?php if ( $fm_account_url !== '' ) : ?>
+								<a href="<?php echo esc_url( $fm_account_url ); ?>" class="button button-secondary">
+									<?php echo esc_html__( 'Freemius Account', 'archondigital-autoblog' ); ?>
+								</a>
+							<?php endif; ?>
+						</div>
+					<?php endif; ?>
 				</section>
 			</div>
 
 			<section class="adab-card adab-card--wide">
 				<h2><?php echo esc_html__( 'Activate or Switch License Provider', 'archondigital-autoblog' ); ?></h2>
 				<p class="description">
-					<?php echo esc_html__( 'Select your distribution channel and enter a license key when using WooCommerce License Manager (Indonesia). Switching verifies the target license before deactivating the previous provider.', 'archondigital-autoblog' ); ?>
+					<?php echo esc_html__( 'Free features remain usable without a license. Global Pro uses Freemius SDK checkout/account (USD), while Indonesia Pro uses a WooCommerce + Midtrans order key verified through License Manager for WooCommerce (IDR). Switching verifies the target license before deactivating the previous provider.', 'archondigital-autoblog' ); ?>
 				</p>
 
 				<?php if ( ! $fm_prov->is_ready() || ! $wc_prov->is_broker_configured() ) : ?>
