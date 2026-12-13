@@ -41,8 +41,9 @@ Deactivation and uninstall preserve all data by design.
    `define( 'ADAB_MASTER_KEY', 'PASTE_BASE64_KEY_HERE' );`
    Or set the ADAB_MASTER_KEY environment variable. Never store the key
    in the database and never reuse WordPress salts as the master key.
-4. Optional internal testing: `define( 'ADAB_EDITION', 'premium' );`
-   in wp-config.php to exercise Premium entitlements.
+4. Feature entitlements are controlled strictly by `LicenseRepository` and
+   `EntitlementResolver` (`ADAB_EDITION` is ignored). Automated tests use
+   CLI-guarded `EntitlementResolver::for_testing()` fixtures (`php tests/run.php`).
 
 See the `docs/` folder for architecture, database schema, security, and
 testing documentation.

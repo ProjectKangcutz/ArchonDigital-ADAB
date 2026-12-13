@@ -2,21 +2,18 @@
 /**
  * Single source of truth for runtime entitlement resolution (Stage 8A).
  *
- * Enforces fail-closed validation:
- * - Free edition entitles ONLY Free-tier features.
- * - Trial entitles implemented Premium features ONLY when status is
- *   `trial_active`, `license_type` is `trial`, `server_issued` is true, and
- *   server-issued UTC `expires_at` is strictly in the future.
- * - Paid Annual entitles implemented Premium features ONLY when status is
- *   `active`, `license_type` is `annual`, and UTC `expires_at` is in the future.
- * - Paid Lifetime entitles implemented Premium features when status is `active`
- *   and `license_type` is `lifetime`.
- * - `free`, `trial_pending`, `trial_expired`, `expired`, `suspended`,
- *   `revoked`, `pending`, and `unknown` NEVER grant Premium features.
- * - Unrecognized or cross-mismatched provider/plan mappings or malformed
- *   `entitlements` maps are rejected (fail closed to Free).
- * - Global (Freemius) and local (ArchonDigital) plan/product maps are kept
- *   explicitly separate and never assumed identical without explicit mapping.
+ * Security & fail-closed invariants:
+ * - Normal runtime uses `from_repository()` exclusively (reading trusted
+ *   persisted state from LicenseRepository with real UTC time()).
+ * - Test fixture factories (`for_testing()` and `for_testing_with_repository()`)
+ *   are enforced to CLI test execution (`PHP_SAPI === 'cli'` AND
+ *   `ADAB_RUNNING_TESTS === true`) and throw LogicException outside that context.
+ * - Entitlement maps distinguish absent (`null` -> explicit validated plan
+ *   grant policy), empty (`[]` -> zero Premium features), valid map, and
+ *   malformed/partial-invalid maps (rejected fail-closed to Free).
+ * - Trial validation enforces strict boolean `server_issued === true`, valid
+ *   required `trial_started_at` and `expires_at` UTC timestamps,
+ *   `trial_started_at < expires_at`, duration <= 30 days, and future expiry.
  *
  * @package ArchonDigital\AutoBlog
  */
@@ -30,59 +27,75 @@ defined( 'ABSPATH' ) || exit;
 final class EntitlementResolver {
 
 	/**
-	 * Explicit per-provider plan/product mapping to license_type + tier.
-	 * Separate definitions prevent cross-provider slug assumptions between
-	 * global (Freemius) and local (ArchonDigital) licensing systems.
+	 * Maximum duration for the 30-day Full Access Trial policy (in seconds).
+	 */
+	public const MAX_TRIAL_DURATION_SECONDS = 2592000; // 30 * 86400
+
+	/**
+	 * Explicit per-provider plan/product policy mapping to tier, allowed
+	 * license types, and default feature grant policy when an explicit
+	 * entitlement map is absent (`null`).
 	 *
-	 * @var array<string,array<string,array{tier:string,types:string[]}>>
+	 * @var array<string,array<string,array{tier:string,types:string[],grant_all_premium:bool}>>
 	 */
 	private const PROVIDER_PLAN_MAP = array(
 		LicenseStatus::PROVIDER_FREEMIUS      => array(
 			'free'         => array(
-				'tier'  => FeatureManager::EDITION_FREE,
-				'types' => array( LicenseStatus::TYPE_FREE ),
+				'tier'              => FeatureManager::EDITION_FREE,
+				'types'             => array( LicenseStatus::TYPE_FREE ),
+				'grant_all_premium' => false,
 			),
 			'trial_30d'    => array(
-				'tier'  => FeatureManager::EDITION_PREMIUM,
-				'types' => array( LicenseStatus::TYPE_TRIAL ),
+				'tier'              => FeatureManager::EDITION_PREMIUM,
+				'types'             => array( LicenseStatus::TYPE_TRIAL ),
+				'grant_all_premium' => true,
 			),
 			'pro_annual'   => array(
-				'tier'  => FeatureManager::EDITION_PREMIUM,
-				'types' => array( LicenseStatus::TYPE_ANNUAL ),
+				'tier'              => FeatureManager::EDITION_PREMIUM,
+				'types'             => array( LicenseStatus::TYPE_ANNUAL ),
+				'grant_all_premium' => true,
 			),
 			'pro_lifetime' => array(
-				'tier'  => FeatureManager::EDITION_PREMIUM,
-				'types' => array( LicenseStatus::TYPE_LIFETIME ),
+				'tier'              => FeatureManager::EDITION_PREMIUM,
+				'types'             => array( LicenseStatus::TYPE_LIFETIME ),
+				'grant_all_premium' => true,
 			),
 		),
 		LicenseStatus::PROVIDER_ARCHONDIGITAL => array(
 			'free'         => array(
-				'tier'  => FeatureManager::EDITION_FREE,
-				'types' => array( LicenseStatus::TYPE_FREE ),
+				'tier'              => FeatureManager::EDITION_FREE,
+				'types'             => array( LicenseStatus::TYPE_FREE ),
+				'grant_all_premium' => false,
 			),
 			'trial'        => array(
-				'tier'  => FeatureManager::EDITION_PREMIUM,
-				'types' => array( LicenseStatus::TYPE_TRIAL ),
+				'tier'              => FeatureManager::EDITION_PREMIUM,
+				'types'             => array( LicenseStatus::TYPE_TRIAL ),
+				'grant_all_premium' => true,
 			),
 			'trial_30d'    => array(
-				'tier'  => FeatureManager::EDITION_PREMIUM,
-				'types' => array( LicenseStatus::TYPE_TRIAL ),
+				'tier'              => FeatureManager::EDITION_PREMIUM,
+				'types'             => array( LicenseStatus::TYPE_TRIAL ),
+				'grant_all_premium' => true,
 			),
 			'annual'       => array(
-				'tier'  => FeatureManager::EDITION_PREMIUM,
-				'types' => array( LicenseStatus::TYPE_ANNUAL ),
+				'tier'              => FeatureManager::EDITION_PREMIUM,
+				'types'             => array( LicenseStatus::TYPE_ANNUAL ),
+				'grant_all_premium' => true,
 			),
 			'pro_annual'   => array(
-				'tier'  => FeatureManager::EDITION_PREMIUM,
-				'types' => array( LicenseStatus::TYPE_ANNUAL ),
+				'tier'              => FeatureManager::EDITION_PREMIUM,
+				'types'             => array( LicenseStatus::TYPE_ANNUAL ),
+				'grant_all_premium' => true,
 			),
 			'lifetime'     => array(
-				'tier'  => FeatureManager::EDITION_PREMIUM,
-				'types' => array( LicenseStatus::TYPE_LIFETIME ),
+				'tier'              => FeatureManager::EDITION_PREMIUM,
+				'types'             => array( LicenseStatus::TYPE_LIFETIME ),
+				'grant_all_premium' => true,
 			),
 			'pro_lifetime' => array(
-				'tier'  => FeatureManager::EDITION_PREMIUM,
-				'types' => array( LicenseStatus::TYPE_LIFETIME ),
+				'tier'              => FeatureManager::EDITION_PREMIUM,
+				'types'             => array( LicenseStatus::TYPE_LIFETIME ),
+				'grant_all_premium' => true,
 			),
 		),
 	);
@@ -96,39 +109,77 @@ final class EntitlementResolver {
 	/** @var array<string,mixed>|null */
 	private $in_memory_state;
 
+	/** @var bool */
+	private $is_fixture;
+
 	/**
-	 * @param callable|null            $clock           Returns current UTC Unix timestamp (int).
-	 * @param array<string,mixed>|null $in_memory_state Optional in-memory state fixture (still strictly validated).
+	 * Private constructor: prevents runtime callers from injecting arbitrary
+	 * in-memory state or clocks directly without passing runtime context gates.
+	 *
+	 * @param array<string,mixed>|null $in_memory_state
 	 */
-	public function __construct(
-		?LicenseRepository $repository = null,
-		?callable $clock = null,
-		?array $in_memory_state = null
+	private function __construct(
+		?LicenseRepository $repository,
+		?callable $clock,
+		?array $in_memory_state,
+		bool $is_fixture
 	) {
 		$this->repository      = $repository ?? new LicenseRepository();
 		$this->clock           = $clock ?? static function (): int {
 			return time();
 		};
 		$this->in_memory_state = $in_memory_state;
-	}
-
-	public static function from_repository( ?LicenseRepository $repository = null, ?callable $clock = null ): self {
-		return new self( $repository, $clock, null );
+		$this->is_fixture      = $is_fixture;
 	}
 
 	/**
-	 * Explicit DI constructor for unit tests using an in-memory state array.
-	 * The state STILL passes through full fail-closed entitlement validation.
+	 * Production resolver backed strictly by LicenseRepository and system UTC clock.
+	 */
+	public static function from_repository( ?LicenseRepository $repository = null ): self {
+		return new self( $repository, null, null, false );
+	}
+
+	/**
+	 * Test-only factory with an in-memory state fixture and optional deterministic clock.
+	 * Disabled outside CLI test runner (`PHP_SAPI === 'cli'` && `ADAB_RUNNING_TESTS === true`).
 	 *
 	 * @param array<string,mixed> $state
+	 * @throws \LogicException Outside test context.
 	 */
-	public static function from_state( array $state, ?int $now_utc = null ): self {
+	public static function for_testing( array $state, ?int $now_utc = null ): self {
+		self::assert_test_context();
+
 		$clock = $now_utc !== null
 			? static function () use ( $now_utc ): int {
 				return $now_utc;
 			}
 			: null;
-		return new self( null, $clock, $state );
+
+		return new self( null, $clock, $state, true );
+	}
+
+	/**
+	 * Test-only factory backed by a repository and deterministic test clock.
+	 * Disabled outside CLI test runner (`PHP_SAPI === 'cli'` && `ADAB_RUNNING_TESTS === true`).
+	 *
+	 * @throws \LogicException Outside test context.
+	 */
+	public static function for_testing_with_repository( LicenseRepository $repository, ?callable $clock = null ): self {
+		self::assert_test_context();
+
+		return new self( $repository, $clock, null, true );
+	}
+
+	/**
+	 * Whether test fixture creation is permitted in the given SAPI & test flag state.
+	 */
+	public static function can_create_test_fixture( string $sapi = PHP_SAPI, ?bool $tests_flag = null ): bool {
+		$flag = $tests_flag ?? ( defined( 'ADAB_RUNNING_TESTS' ) && ADAB_RUNNING_TESTS === true );
+		return $sapi === 'cli' && $flag === true;
+	}
+
+	public function is_test_fixture(): bool {
+		return $this->is_fixture;
 	}
 
 	/**
@@ -147,14 +198,16 @@ final class EntitlementResolver {
 	 *   reason:string
 	 * }
 	 */
-	public function resolve( ?int $now_utc_override = null ): array {
+	public function resolve(): array {
+		if ( $this->is_fixture && ! self::can_create_test_fixture() ) {
+			return $this->fail_closed_free( LicenseStatus::FREE, 'test_fixture_disallowed' );
+		}
+
 		$raw_state = $this->in_memory_state !== null
 			? $this->in_memory_state
 			: $this->repository->get();
 
-		$now_utc = $now_utc_override !== null
-			? $now_utc_override
-			: (int) call_user_func( $this->clock );
+		$now_utc = (int) call_user_func( $this->clock );
 
 		return $this->evaluate_state( $raw_state, $now_utc );
 	}
@@ -192,7 +245,6 @@ final class EntitlementResolver {
 		$expires_ts   = LicenseRepository::parse_utc_timestamp( $expires_raw );
 		$verified_str = LicenseRepository::normalize_utc_string( $state['verified_at'] ?? null );
 
-		// Helper closure returning a fail-closed Free resolution with explicit audit reason.
 		$deny = static function ( string $resolved_status, string $reason ) use ( $registry, $license_type, $provider, $plan, $expires_str, $verified_str ): array {
 			$entitled = array();
 			foreach ( $registry as $feature_key => $meta ) {
@@ -234,25 +286,31 @@ final class EntitlementResolver {
 			return $deny( LicenseStatus::FREE, 'free_plan' );
 		}
 
-		// 4. Status <-> license_type & temporal rules.
+		// 4. Status <-> license_type & strict temporal/trial validation.
 		if ( $status === LicenseStatus::TRIAL_ACTIVE ) {
 			if ( $license_type !== LicenseStatus::TYPE_TRIAL ) {
-				return $deny( $status, 'trial_type_mismatch' );
+				return $deny( LicenseStatus::FREE, 'trial_type_mismatch' );
 			}
-			if ( empty( $state['server_issued'] ) ) {
-				return $deny( $status, 'trial_not_server_issued' );
+			// Strict boolean true check: 'false', 'yes', 1, '1', etc. MUST fail closed.
+			if ( ! isset( $state['server_issued'] ) || $state['server_issued'] !== true ) {
+				return $deny( LicenseStatus::FREE, 'trial_not_server_issued' );
+			}
+			// Both trial_started_at and expires_at are mandatory and must be valid UTC timestamps.
+			$started_ts = LicenseRepository::parse_utc_timestamp( $state['trial_started_at'] ?? null );
+			if ( $started_ts === null ) {
+				return $deny( LicenseStatus::FREE, 'trial_missing_or_invalid_start' );
 			}
 			if ( $expires_ts === null ) {
-				return $deny( LicenseStatus::UNKNOWN, 'trial_missing_expiry' );
+				return $deny( LicenseStatus::FREE, 'trial_missing_or_invalid_expiry' );
+			}
+			if ( $started_ts >= $expires_ts ) {
+				return $deny( LicenseStatus::FREE, 'trial_start_after_expiry' );
+			}
+			if ( ( $expires_ts - $started_ts ) > self::MAX_TRIAL_DURATION_SECONDS ) {
+				return $deny( LicenseStatus::FREE, 'trial_duration_exceeds_policy' );
 			}
 			if ( $expires_ts <= $now_utc ) {
 				return $deny( LicenseStatus::TRIAL_EXPIRED, 'trial_expired' );
-			}
-			if ( isset( $state['trial_started_at'] ) && $state['trial_started_at'] !== null ) {
-				$started_ts = LicenseRepository::parse_utc_timestamp( $state['trial_started_at'] );
-				if ( $started_ts === null || $started_ts >= $expires_ts ) {
-					return $deny( LicenseStatus::UNKNOWN, 'trial_invalid_window' );
-				}
 			}
 		} else {
 			// Status === ACTIVE.
@@ -277,21 +335,28 @@ final class EntitlementResolver {
 			}
 		}
 
-		// 5. Validate optional explicit entitlement map (reject malformed or unknown feature mappings).
+		// 5. Strict entitlement map resolution:
+		//    - Absent or null => governed ONLY by explicit validated plan policy (`grant_all_premium`).
+		//    - Empty array [] => explicit empty entitlement set -> grants ZERO Premium features (fail closed).
+		//    - Non-array (e.g. string/int/false sentinel) => malformed -> reject fail closed.
+		//    - Non-empty array => ALL entries must validate strictly; ANY invalid entry rejects the entire map.
 		$explicit_map = null;
 		if ( array_key_exists( 'entitlements', $state ) && $state['entitlements'] !== null ) {
 			if ( ! is_array( $state['entitlements'] ) ) {
 				return $deny( $status, 'invalid_entitlement_mapping' );
 			}
-			if ( $state['entitlements'] !== array() ) {
-				$explicit_map = self::validate_entitlements_map( $state['entitlements'], $registry );
-				if ( $explicit_map === null ) {
-					return $deny( $status, 'invalid_entitlement_mapping' );
-				}
+			if ( $state['entitlements'] === array() ) {
+				return $deny( $status, 'empty_entitlement_mapping' );
 			}
+			$explicit_map = self::validate_entitlements_map( $state['entitlements'], $registry );
+			if ( $explicit_map === null ) {
+				return $deny( $status, 'invalid_entitlement_mapping' );
+			}
+		} elseif ( empty( $plan_rule['grant_all_premium'] ) ) {
+			return $deny( $status, 'plan_grants_no_premium' );
 		}
 
-		// 6. Compute final feature entitlement map (FeatureManager will additionally gate is_implemented()).
+		// 6. Compute final feature entitlement map (FeatureManager additionally enforces is_implemented()).
 		$entitled_features = array();
 		$has_any_premium   = false;
 		foreach ( $registry as $feature_key => $meta ) {
@@ -302,7 +367,7 @@ final class EntitlementResolver {
 
 			$granted = $explicit_map !== null
 				? ! empty( $explicit_map[ $feature_key ] )
-				: true;
+				: ! empty( $plan_rule['grant_all_premium'] );
 
 			$entitled_features[ $feature_key ] = $granted;
 			if ( $granted ) {
@@ -339,7 +404,7 @@ final class EntitlementResolver {
 	}
 
 	/**
-	 * @return array<string,array<string,array{tier:string,types:string[]}>>
+	 * @return array<string,array<string,array{tier:string,types:string[],grant_all_premium:bool}>>
 	 */
 	public static function provider_plan_map(): array {
 		return self::PROVIDER_PLAN_MAP;
@@ -347,10 +412,10 @@ final class EntitlementResolver {
 
 	/**
 	 * Validate an explicit entitlements payload strictly against the central feature registry.
-	 * Returns normalized associative map `feature_key => bool` or `null` if invalid.
+	 * Every single entry must be valid; any single invalid entry returns null (rejects entire map).
 	 *
-	 * @param array<mixed>                $raw_map
-	 * @param array<string,array<mixed>>  $registry
+	 * @param array<mixed>               $raw_map
+	 * @param array<string,array<mixed>> $registry
 	 * @return array<string,bool>|null
 	 */
 	private static function validate_entitlements_map( array $raw_map, array $registry ): ?array {
@@ -371,5 +436,47 @@ final class EntitlementResolver {
 			}
 		}
 		return $normalized;
+	}
+
+	/**
+	 * @return array{
+	 *   edition:string,
+	 *   is_premium:bool,
+	 *   status:string,
+	 *   license_type:string,
+	 *   provider:string,
+	 *   plan:string,
+	 *   expires_at:?string,
+	 *   verified_at:?string,
+	 *   entitled_features:array<string,bool>,
+	 *   reason:string
+	 * }
+	 */
+	private function fail_closed_free( string $status, string $reason ): array {
+		$entitled = array();
+		foreach ( FeatureManager::registry() as $feature_key => $meta ) {
+			$entitled[ $feature_key ] = ( $meta['min'] === FeatureManager::EDITION_FREE );
+		}
+		return array(
+			'edition'           => FeatureManager::EDITION_FREE,
+			'is_premium'        => false,
+			'status'            => $status,
+			'license_type'      => LicenseStatus::TYPE_FREE,
+			'provider'          => LicenseStatus::PROVIDER_NONE,
+			'plan'              => 'free',
+			'expires_at'        => null,
+			'verified_at'       => null,
+			'entitled_features' => $entitled,
+			'reason'            => $reason,
+		);
+	}
+
+	/**
+	 * @throws \LogicException Outside CLI test execution.
+	 */
+	private static function assert_test_context(): void {
+		if ( ! self::can_create_test_fixture() ) {
+			throw new \LogicException( 'Test entitlement fixtures are disabled outside CLI test execution.' );
+		}
 	}
 }

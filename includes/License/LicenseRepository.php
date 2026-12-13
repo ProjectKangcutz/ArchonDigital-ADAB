@@ -4,16 +4,20 @@
  * `adab_license_state`, `autoload = false`).
  *
  * Security & privacy invariants:
- * - NEVER stores plaintext license keys, API keys, tokens, or provider secrets.
- * - Strips secret-bearing keys unconditionally before persistence.
- * - Stores only non-secret status metadata, masked key hints, optional SHA-256
- *   key fingerprints, UTC timestamps, and validated entitlement snapshots.
+ * - NEVER stores plaintext license keys, API keys, tokens, provider secrets,
+ *   or key fingerprints.
+ * - Strips secret-bearing and fingerprint keys unconditionally before storage.
+ * - Preserves distinction between absent (`null`), empty (`[]`), and malformed
+ *   (`false`) entitlement maps so invalid mappings never fail open.
+ * - Strictly requires boolean `true` for `server_issued` (truthy strings/ints become false).
  * - Does not create custom database tables or touch Stage 1–7 migrations.
  *
  * @package ArchonDigital\AutoBlog
  */
 
 namespace ArchonDigital\AutoBlog\License;
+
+use ArchonDigital\AutoBlog\Features\FeatureManager;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -23,9 +27,9 @@ final class LicenseRepository {
 	public const SCHEMA_VERSION = 1;
 
 	/**
-	 * Secret-bearing field names/patterns that must NEVER persist locally.
+	 * Secret-bearing and key-derived fields that must NEVER persist locally.
 	 */
-	private const FORBIDDEN_SECRET_PATTERN = '/license[_-]?key|api[_-]?key|private[_-]?key|master[_-]?key|secret|token|password|pass|auth|signature|credential/i';
+	private const FORBIDDEN_SECRET_PATTERN = '/license[_-]?key|api[_-]?key|private[_-]?key|master[_-]?key|key[_-]?fingerprint|fingerprint|secret|token|password|pass|auth|signature|credential/i';
 
 	/**
 	 * @return array<string,mixed>
@@ -38,7 +42,7 @@ final class LicenseRepository {
 			'license_type'     => LicenseStatus::TYPE_FREE,
 			'plan'             => 'free',
 			'product_id'       => '',
-			'entitlements'     => array(),
+			'entitlements'     => null,
 			'server_issued'    => false,
 			'trial_started_at' => null,
 			'expires_at'       => null,
@@ -46,14 +50,14 @@ final class LicenseRepository {
 			'last_check_at'    => null,
 			'last_error_code'  => LicenseStatus::ERROR_NONE,
 			'key_hint'         => '',
-			'key_fingerprint'  => '',
 			'site_hash'        => self::current_site_hash(),
 		);
 	}
 
 	/**
 	 * Read persisted license state safely. Returns default Free state when absent
-	 * or malformed, while preserving non-array corruption as Free fail-closed.
+	 * or non-array, while preserving raw stored fields (minus forbidden secrets)
+	 * so EntitlementResolver can validate and fail closed on any tampering.
 	 *
 	 * @return array<string,mixed>
 	 */
@@ -97,7 +101,9 @@ final class LicenseRepository {
 	}
 
 	/**
-	 * Sanitize state prior to storage. Never persists raw license keys or secrets.
+	 * Sanitize state prior to storage. Never persists raw license keys, secrets,
+	 * or key fingerprints, and never converts malformed entitlement maps into
+	 * empty/absent maps.
 	 *
 	 * @param array<string,mixed> $raw
 	 * @return array<string,mixed>
@@ -127,34 +133,11 @@ final class LicenseRepository {
 			? self::sanitize_ascii_id( $raw['product_id'], 64 )
 			: '';
 
-		$entitlements = array();
-		if ( isset( $raw['entitlements'] ) && is_array( $raw['entitlements'] ) ) {
-			foreach ( $raw['entitlements'] as $k => $v ) {
-				if ( is_int( $k ) && is_string( $v ) ) {
-					$fk = self::sanitize_slug( $v, 64 );
-					if ( $fk !== '' ) {
-						$entitlements[ $fk ] = true;
-					}
-				} elseif ( is_string( $k ) && is_bool( $v ) ) {
-					$fk = self::sanitize_slug( $k, 64 );
-					if ( $fk !== '' ) {
-						$entitlements[ $fk ] = $v;
-					}
-				}
-			}
-		}
+		$entitlements = self::sanitize_entitlements_field( $raw );
 
 		$key_hint = '';
 		if ( isset( $raw['key_hint'] ) && is_string( $raw['key_hint'] ) ) {
 			$key_hint = self::sanitize_key_hint( $raw['key_hint'] );
-		}
-
-		$key_fingerprint = '';
-		if ( isset( $raw['key_fingerprint'] ) && is_string( $raw['key_fingerprint'] ) ) {
-			$cand = strtolower( trim( $raw['key_fingerprint'] ) );
-			if ( preg_match( '/^[a-f0-9]{64}$/', $cand ) ) {
-				$key_fingerprint = $cand;
-			}
 		}
 
 		$site_hash = isset( $raw['site_hash'] ) && is_string( $raw['site_hash'] ) && preg_match( '/^[a-f0-9]{64}$/', $raw['site_hash'] )
@@ -169,16 +152,55 @@ final class LicenseRepository {
 			'plan'             => $plan,
 			'product_id'       => $product_id,
 			'entitlements'     => $entitlements,
-			'server_issued'    => ! empty( $raw['server_issued'] ),
+			'server_issued'    => isset( $raw['server_issued'] ) && $raw['server_issued'] === true,
 			'trial_started_at' => self::normalize_utc_string( $raw['trial_started_at'] ?? null ),
 			'expires_at'       => self::normalize_utc_string( $raw['expires_at'] ?? null ),
 			'verified_at'      => self::normalize_utc_string( $raw['verified_at'] ?? null ),
 			'last_check_at'    => self::normalize_utc_string( $raw['last_check_at'] ?? null ),
 			'last_error_code'  => LicenseStatus::normalize_error_code( isset( $raw['last_error_code'] ) && is_string( $raw['last_error_code'] ) ? $raw['last_error_code'] : '' ),
 			'key_hint'         => $key_hint,
-			'key_fingerprint'  => $key_fingerprint,
 			'site_hash'        => $site_hash,
 		);
+	}
+
+	/**
+	 * Preserve absent (`null`), empty (`[]`), valid map, or explicit malformed (`false`).
+	 * Any single invalid entry rejects the entire map (`false`) rather than dropping
+	 * invalid entries or returning `[]`.
+	 *
+	 * @param array<string,mixed> $raw
+	 * @return array<string,bool>|null|false
+	 */
+	private static function sanitize_entitlements_field( array $raw ) {
+		if ( ! array_key_exists( 'entitlements', $raw ) || $raw['entitlements'] === null ) {
+			return null;
+		}
+		if ( ! is_array( $raw['entitlements'] ) ) {
+			return false;
+		}
+		if ( $raw['entitlements'] === array() ) {
+			return array();
+		}
+
+		$registry   = FeatureManager::registry();
+		$normalized = array();
+		foreach ( $raw['entitlements'] as $k => $v ) {
+			if ( is_int( $k ) ) {
+				if ( ! is_string( $v ) || ! isset( $registry[ $v ] ) ) {
+					return false;
+				}
+				$normalized[ $v ] = true;
+			} elseif ( is_string( $k ) ) {
+				if ( ! isset( $registry[ $k ] ) || ! is_bool( $v ) ) {
+					return false;
+				}
+				$normalized[ $k ] = $v;
+			} else {
+				return false;
+			}
+		}
+
+		return $normalized;
 	}
 
 	/**
@@ -226,24 +248,13 @@ final class LicenseRepository {
 		return '****-' . substr( $clean, -4 );
 	}
 
-	/**
-	 * Compute a one-way SHA-256 fingerprint of a license key (never stored raw).
-	 */
-	public static function fingerprint_key( string $raw_key ): string {
-		$trimmed = trim( $raw_key );
-		if ( $trimmed === '' ) {
-			return '';
-		}
-		return hash( 'sha256', $trimmed );
-	}
-
 	public static function current_site_hash(): string {
 		$url = function_exists( 'home_url' ) ? (string) home_url( '/' ) : 'http://localhost/';
 		return hash( 'sha256', strtolower( trim( $url ) ) );
 	}
 
 	/**
-	 * Remove any forbidden secret-bearing keys recursively before storage.
+	 * Remove any forbidden secret-bearing or key-derived fields recursively before storage.
 	 *
 	 * @param array<string,mixed> $data
 	 * @return array<string,mixed>

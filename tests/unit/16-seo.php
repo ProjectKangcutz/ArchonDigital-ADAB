@@ -96,9 +96,9 @@ $runner->assert( MigrationManager::run_pending(), 'MigrationManager upgrades cle
 $runner->assert_same( 7, MigrationManager::current_version(), 'schema version reaches TARGET_VERSION 7' );
 
 // --- 3. FeatureManager Free vs Premium Stage 7 boundaries -------------------
-$free_fm    = new FeatureManager( EntitlementResolver::from_state( LicenseRepository::default_state() ) );
+$free_fm    = new FeatureManager( EntitlementResolver::for_testing( LicenseRepository::default_state() ) );
 $premium_fm = new FeatureManager(
-	EntitlementResolver::from_state(
+	EntitlementResolver::for_testing(
 		array(
 			'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
 			'status'        => LicenseStatus::ACTIVE,

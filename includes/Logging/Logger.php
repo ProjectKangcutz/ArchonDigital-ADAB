@@ -22,7 +22,7 @@ final class Logger {
 	public const LEVELS = array( 'debug', 'info', 'warning', 'error' );
 
 	/** Context keys matching this pattern are redacted before storage. */
-	private const SECRET_KEY_PATTERN = '/pass|secret|token|api[_-]?key|private[_-]?key|credential|auth|signature|master[_-]?key/i';
+	private const SECRET_KEY_PATTERN = '/pass|secret|token|api[_-]?key|license[_-]?key|private[_-]?key|credential|auth|signature|master[_-]?key|fingerprint/i';
 
 	/** @var callable|null Injectable sink for tests: function(array $entry): void */
 	private static $sink;

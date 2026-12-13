@@ -568,7 +568,7 @@ try {
 		$llm_registry,
 		$llm_cfg_repo,
 		$articles,
-		new FeatureManager( EntitlementResolver::from_state( LicenseRepository::default_state() ) ),
+		new FeatureManager( EntitlementResolver::for_testing( LicenseRepository::default_state() ) ),
 		$test_secrets,
 		$res_reg,
 		$res_cfg_repo,
@@ -626,7 +626,7 @@ try {
 		$llm_cfg_repo,
 		$articles,
 		new FeatureManager(
-			EntitlementResolver::from_state(
+			EntitlementResolver::for_testing(
 				array(
 					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
 					'status'        => LicenseStatus::ACTIVE,
@@ -740,7 +740,7 @@ try {
 		$llm_cfg_repo,
 		$articles,
 		new FeatureManager(
-			EntitlementResolver::from_state(
+			EntitlementResolver::for_testing(
 				array(
 					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
 					'status'        => LicenseStatus::ACTIVE,
@@ -801,7 +801,7 @@ try {
 		$llm_cfg_repo,
 		$articles,
 		new FeatureManager(
-			EntitlementResolver::from_state(
+			EntitlementResolver::for_testing(
 				array(
 					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
 					'status'        => LicenseStatus::ACTIVE,
@@ -890,7 +890,7 @@ try {
 		$llm_cfg_repo,
 		$articles,
 		new FeatureManager(
-			EntitlementResolver::from_state(
+			EntitlementResolver::for_testing(
 				array(
 					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
 					'status'        => LicenseStatus::ACTIVE,
@@ -1016,7 +1016,7 @@ try {
 		$llm_cfg_repo,
 		$articles,
 		new FeatureManager(
-			EntitlementResolver::from_state(
+			EntitlementResolver::for_testing(
 				array(
 					'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
 					'status'        => LicenseStatus::ACTIVE,

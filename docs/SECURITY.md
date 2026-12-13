@@ -137,18 +137,43 @@ for OpenSSL payloads, so a ciphertext cannot be transplanted between rows.
 checks (`entitled()`) to `EntitlementResolver`, while keeping
 `is_implemented()` independent so `is_available() === entitled() && is_implemented()`.
 Legacy production overrides (`ADAB_EDITION` constant, `adab_edition` filter,
-and string `'premium'` constructor bypasses) are removed:
+string `'premium'` constructor bypasses, and `EntitlementResolver::from_state()`)
+are removed:
 
-- **Fail-closed resolution**: `free`, `trial_pending`, `trial_expired`,
-  `expired`, `suspended`, `revoked`, `pending`, `unknown`, invalid provider/plan
-  mappings, and malformed `entitlements` maps always deny Premium features.
-- **No self-issued client trials**: `trial_active` requires `server_issued = true`
-  and a valid future server-issued UTC `expires_at` timestamp.
-- **Zero plaintext license keys or secrets in local storage**: `LicenseRepository`
-  persists non-secret metadata only in `adab_license_state` (`autoload = false`),
-  stripping raw `license_key`, `api_key`, `secret`, `token`, `auth`, and
-  `signature` fields unconditionally and keeping only masked hints (`****-XXXX`)
-  or one-way SHA-256 fingerprints.
+- **Strict entitlement map resolution**:
+  - `entitlements === null` (absent) grants implemented Premium features only
+    when the validated provider/plan tuple has explicit policy
+    `grant_all_premium = true`.
+  - `entitlements === []` (empty array) fails closed to zero Premium features.
+  - Any non-array value or any single invalid/unknown feature entry (including
+    mixed valid + invalid maps) causes `LicenseRepository` and
+    `EntitlementResolver` to reject the **entire** map fail-closed to Free.
+- **Test fixture & DI boundary**:
+  - `new FeatureManager()` in normal web runtime always resolves via
+    `EntitlementResolver::from_repository()` (`LicenseRepository`).
+  - `EntitlementResolver::__construct()` is `private`; test fixtures
+    (`for_testing()` and `for_testing_with_repository()`) require
+    `PHP_SAPI === 'cli'` AND `ADAB_RUNNING_TESTS === true` and throw
+    `\LogicException` otherwise (`FeatureManager` also rejects fixture resolvers
+    outside CLI test context).
+  - *Honest PHP single-process boundary*: inside a shared WordPress PHP runtime,
+    any active plugin or `mu-plugin` with filesystem/DB access executes in the
+    same PHP process and cannot be cryptographically isolated from calling
+    arbitrary WordPress options APIs or reflection; the guard prevents accidental
+    or web-exposed runtime fixture injection.
+- **Strict server-issued trial validation**: `trial_active` grants Premium only
+  when `server_issued === true` (strict boolean), both `trial_started_at` and
+  `expires_at` are valid UTC `'Y-m-d H:i:s'` calendar timestamps,
+  `trial_started_at < expires_at`, duration `<= 30 days` (`2592000` seconds), and
+  `expires_at > now_utc`. Client clocks never issue trials.
+- **Zero plaintext license keys, secrets, or fingerprints in local storage**:
+  `LicenseRepository` persists non-secret metadata only in
+  `adab_license_state` (`autoload = false`), stripping `license_key`,
+  `key_fingerprint`, `fingerprint`, `api_key`, `secret`, `token`, `auth`, and
+  `signature` fields unconditionally and keeping only masked hints (`****-XXXX`).
+  Fingerprints are treated as sensitive key-derived identifiers, are never
+  treated as proof of license validity, are excluded from storage and logs
+  (`Logger::SECRET_KEY_PATTERN`), and no server secret is embedded in the plugin.
 - **Unimplemented features remain locked**: `image_retrieval`,
   `ai_image_generation`, `advanced_queue`, and `adsense_optimization` stay
   `implemented: false` regardless of trial or paid license status.

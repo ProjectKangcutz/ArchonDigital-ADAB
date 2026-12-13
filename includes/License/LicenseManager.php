@@ -45,11 +45,18 @@ final class LicenseManager {
 		?EntitlementResolver $resolver = null,
 		?callable $clock = null
 	) {
+		if ( $clock !== null && ! EntitlementResolver::can_create_test_fixture() ) {
+			throw new \LogicException( 'Custom license clocks are restricted to CLI test execution.' );
+		}
 		$this->repository = $repository ?? new LicenseRepository();
 		$this->clock      = $clock ?? static function (): int {
 			return time();
 		};
-		$this->resolver   = $resolver ?? EntitlementResolver::from_repository( $this->repository, $this->clock );
+		$this->resolver   = $resolver ?? (
+			$clock !== null
+				? EntitlementResolver::for_testing_with_repository( $this->repository, $this->clock )
+				: EntitlementResolver::from_repository( $this->repository )
+		);
 
 		foreach ( $providers as $provider ) {
 			if ( $provider instanceof LicenseProviderInterface ) {
@@ -91,8 +98,8 @@ final class LicenseManager {
 	 *
 	 * @return array<string,mixed>
 	 */
-	public function resolve_entitlements( ?int $now_utc_override = null ): array {
-		return $this->resolver->resolve( $now_utc_override );
+	public function resolve_entitlements(): array {
+		return $this->resolver->resolve();
 	}
 
 	/**
@@ -329,7 +336,7 @@ final class LicenseManager {
 				'error_code'  => $error_code,
 				'message'     => $message !== '' ? $message : __( 'Unable to reach license authority.', 'archondigital-autoblog' ),
 				'state'       => $current,
-				'entitlement' => $this->resolver->resolve( $now_ts ),
+				'entitlement' => $this->resolver->resolve(),
 			);
 		}
 
@@ -357,7 +364,6 @@ final class LicenseManager {
 				'last_check_at'    => $now_str,
 				'last_error_code'  => $error_code,
 				'key_hint'         => isset( $response['key_hint'] ) && is_string( $response['key_hint'] ) ? $response['key_hint'] : ( $raw_key !== '' ? LicenseRepository::mask_key_hint( $raw_key ) : (string) ( $prev['key_hint'] ?? '' ) ),
-				'key_fingerprint'  => isset( $response['key_fingerprint'] ) && is_string( $response['key_fingerprint'] ) ? $response['key_fingerprint'] : ( $raw_key !== '' ? LicenseRepository::fingerprint_key( $raw_key ) : (string) ( $prev['key_fingerprint'] ?? '' ) ),
 			);
 			$saved = $this->repository->save( $updated );
 
@@ -378,7 +384,7 @@ final class LicenseManager {
 				'error_code'  => $error_code,
 				'message'     => $message !== '' ? $message : __( 'License is not active.', 'archondigital-autoblog' ),
 				'state'       => $saved,
-				'entitlement' => $this->resolver->resolve( $now_ts ),
+				'entitlement' => $this->resolver->resolve(),
 			);
 		}
 
@@ -393,15 +399,14 @@ final class LicenseManager {
 			'license_type'     => $license_type,
 			'plan'             => isset( $response['plan'] ) && is_string( $response['plan'] ) ? $response['plan'] : 'free',
 			'product_id'       => isset( $response['product_id'] ) && is_string( $response['product_id'] ) ? $response['product_id'] : '',
-			'entitlements'     => $response['entitlements'] ?? array(),
-			'server_issued'    => ! empty( $response['server_issued'] ),
-			'trial_started_at' => $response['issued_at'] ?? null,
+			'entitlements'     => array_key_exists( 'entitlements', $response ) ? $response['entitlements'] : null,
+			'server_issued'    => isset( $response['server_issued'] ) && $response['server_issued'] === true,
+			'trial_started_at' => $response['trial_started_at'] ?? ( $response['issued_at'] ?? null ),
 			'expires_at'       => $response['expires_at'] ?? null,
 			'verified_at'      => $response['verified_at'] ?? $now_str,
 			'last_check_at'    => $now_str,
 			'last_error_code'  => LicenseStatus::ERROR_NONE,
 			'key_hint'         => isset( $response['key_hint'] ) && is_string( $response['key_hint'] ) ? $response['key_hint'] : ( $raw_key !== '' ? LicenseRepository::mask_key_hint( $raw_key ) : '' ),
-			'key_fingerprint'  => isset( $response['key_fingerprint'] ) && is_string( $response['key_fingerprint'] ) ? $response['key_fingerprint'] : ( $raw_key !== '' ? LicenseRepository::fingerprint_key( $raw_key ) : '' ),
 		);
 
 		// Validate candidate against EntitlementResolver BEFORE persisting if status claims Premium!
@@ -421,7 +426,7 @@ final class LicenseManager {
 		}
 
 		$saved       = $this->repository->save( $candidate_state );
-		$entitlement = $this->resolver->resolve( $now_ts );
+		$entitlement = $this->resolver->resolve();
 
 		Logger::info(
 			'license',

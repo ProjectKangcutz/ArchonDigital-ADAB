@@ -60,6 +60,9 @@ final class FeatureManager {
 	private $resolved;
 
 	public function __construct( ?EntitlementResolver $resolver = null ) {
+		if ( $resolver !== null && $resolver->is_test_fixture() && ! EntitlementResolver::can_create_test_fixture() ) {
+			$resolver = EntitlementResolver::from_repository();
+		}
 		$this->resolver = $resolver ?? EntitlementResolver::from_repository();
 		$this->resolved = $this->resolver->resolve();
 	}

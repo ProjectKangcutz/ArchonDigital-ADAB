@@ -94,9 +94,9 @@ $runner->assert( MigrationManager::run_pending(), 'MigrationManager upgrades cle
 $runner->assert_same( MigrationManager::TARGET_VERSION, MigrationManager::current_version(), 'schema version advances to MigrationManager::TARGET_VERSION' );
 
 // --- 3. FeatureManager & PublishingSettings defaults ------------------------
-$free_fm    = new FeatureManager( EntitlementResolver::from_state( LicenseRepository::default_state() ) );
+$free_fm    = new FeatureManager( EntitlementResolver::for_testing( LicenseRepository::default_state() ) );
 $premium_fm = new FeatureManager(
-	EntitlementResolver::from_state(
+	EntitlementResolver::for_testing(
 		array(
 			'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
 			'status'        => LicenseStatus::ACTIVE,

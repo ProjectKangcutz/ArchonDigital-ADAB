@@ -18,9 +18,8 @@
  * - `issued_at` (?string, optional): UTC 'Y-m-d H:i:s'.
  * - `verified_at` (?string, optional): UTC 'Y-m-d H:i:s'.
  * - `server_issued` (bool, optional): true only when issued/verified by remote authority.
- * - `entitlements` (array, optional): explicit recognized feature entitlement map/list.
- * - `key_hint` (string, optional): masked hint only (e.g. 'ADAB-****-9F2A'), never raw key.
- * - `key_fingerprint` (string, optional): 64-char SHA-256 fingerprint only, never raw key.
+ * - `entitlements` (array|null, optional): explicit recognized feature entitlement map/list, or null for plan default.
+ * - `key_hint` (string, optional): masked hint only (e.g. '****-9F2A'), never raw key or fingerprint.
  * - `error_code` (string): LicenseStatus::ERROR_* (empty when ok=true).
  * - `message` (string): safe human-readable status/error message without secrets.
  *

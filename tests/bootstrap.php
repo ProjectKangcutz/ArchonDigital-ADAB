@@ -12,6 +12,10 @@ if ( php_sapi_name() !== 'cli' ) {
 	exit;
 }
 
+if ( ! defined( 'ADAB_RUNNING_TESTS' ) ) {
+	define( 'ADAB_RUNNING_TESTS', true );
+}
+
 $_SERVER['HTTP_HOST']       = isset( $_SERVER['HTTP_HOST'] ) && $_SERVER['HTTP_HOST'] !== '' ? $_SERVER['HTTP_HOST'] : 'pluginautoblog.test';
 $_SERVER['REQUEST_SCHEME']  = isset( $_SERVER['REQUEST_SCHEME'] ) ? $_SERVER['REQUEST_SCHEME'] : 'http';
 $_SERVER['REQUEST_URI']     = isset( $_SERVER['REQUEST_URI'] ) ? $_SERVER['REQUEST_URI'] : '/';

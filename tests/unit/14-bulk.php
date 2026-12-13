@@ -454,7 +454,7 @@ try {
 	$mock_res_reg->register( new TavilyProvider( $mock_res_transport ) );
 
 	$prem_features = new FeatureManager(
-		EntitlementResolver::from_state(
+		EntitlementResolver::for_testing(
 			array(
 				'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
 				'status'        => LicenseStatus::ACTIVE,
@@ -465,7 +465,7 @@ try {
 			)
 		)
 	);
-	$free_features = new FeatureManager( EntitlementResolver::from_state( LicenseRepository::default_state() ) );
+	$free_features = new FeatureManager( EntitlementResolver::for_testing( LicenseRepository::default_state() ) );
 	$articles_repo = new ArticleRepository();
 	$batch_repo    = new BatchRepository();
 	$job_repo      = new JobRepository();

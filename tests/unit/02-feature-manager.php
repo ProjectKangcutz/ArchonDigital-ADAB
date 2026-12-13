@@ -14,7 +14,7 @@ use ArchonDigital\AutoBlog\License\LicenseStatus;
 
 $runner->suite( '02 Feature Manager' );
 
-$free = new FeatureManager( EntitlementResolver::from_state( LicenseRepository::default_state() ) );
+$free = new FeatureManager( EntitlementResolver::for_testing( LicenseRepository::default_state() ) );
 $runner->assert_same( 'free', $free->edition(), 'free edition resolves' );
 $runner->assert( $free->entitled( 'basic_dashboard' ), 'free entitled to basic_dashboard' );
 $runner->assert( $free->entitled( 'article_generation' ), 'free entitled to article_generation (Stage 3)' );
@@ -30,7 +30,7 @@ $runner->assert( $free->is_implemented( 'scheduling_automation' ), 'scheduling_a
 $runner->assert( ! $free->is_premium(), 'free is not premium' );
 
 $premium = new FeatureManager(
-	EntitlementResolver::from_state(
+	EntitlementResolver::for_testing(
 		array(
 			'provider'      => LicenseStatus::PROVIDER_ARCHONDIGITAL,
 			'status'        => LicenseStatus::ACTIVE,
@@ -53,7 +53,7 @@ $runner->assert( ! $premium->entitled( 'no_such_feature' ), 'unknown feature nev
 $runner->assert( ! $premium->is_implemented( 'no_such_feature' ), 'unknown feature never implemented' );
 
 $invalid_state = new FeatureManager(
-	EntitlementResolver::from_state(
+	EntitlementResolver::for_testing(
 		array(
 			'provider'     => LicenseStatus::PROVIDER_ARCHONDIGITAL,
 			'status'       => LicenseStatus::ACTIVE,
