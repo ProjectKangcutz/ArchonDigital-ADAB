@@ -491,10 +491,14 @@ final class BatchService {
 					);
 				}
 
+				$target_batch_status = self::resolve_manual_retry_target_batch_status( $b_status );
+
 				if ( $canonical['status'] === 'valid' ) {
+					$sync_batch_row           = $batch_row;
+					$sync_batch_row['status'] = $target_batch_status;
 					$rec         = $this->jobs->reconcile_canonical_article_and_check_extras_in_tx(
 						$conn,
-						$batch_row,
+						$sync_batch_row,
 						$job_row,
 						$canonical,
 						$all_posts,
@@ -546,7 +550,7 @@ final class BatchService {
 						array( '%d' )
 					); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 					BatchTxExecutor::assert_sql_ok( $conn, $upd, 'Failed adopting existing draft during manual retry' );
-					$sync        = BatchRepository::recalculate_and_sync_batch_in_tx( $conn, (int) $batch_row['id'], $b_status, $now );
+					$sync        = BatchRepository::recalculate_and_sync_batch_in_tx( $conn, (int) $batch_row['id'], $target_batch_status, $now );
 					$post_commit = array(
 						'type'            => 'completed',
 						'post_id'         => $adopted_pid,
@@ -613,9 +617,6 @@ final class BatchService {
 				); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 				BatchTxExecutor::assert_sql_ok( $conn, $upd, 'Failed re-queuing job on manual retry' );
 
-				$target_batch_status = ( $b_status === BatchRepository::STATUS_COMPLETED_WITH_ERRORS )
-					? BatchRepository::STATUS_RUNNING
-					: $b_status;
 				$sync = BatchRepository::recalculate_and_sync_batch_in_tx( $conn, (int) $batch_row['id'], $target_batch_status, $now );
 
 				return array(
@@ -662,6 +663,12 @@ final class BatchService {
 		}
 
 		return $res;
+	}
+
+	private static function resolve_manual_retry_target_batch_status( string $current_batch_status ): string {
+		return $current_batch_status === BatchRepository::STATUS_COMPLETED_WITH_ERRORS
+			? BatchRepository::STATUS_RUNNING
+			: $current_batch_status;
 	}
 
 	/**

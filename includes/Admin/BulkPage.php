@@ -34,7 +34,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class BulkPage {
 
-	public static function render(): void {
+	public static function render( ?FeatureManager $features = null ): void {
 		if ( ! Capabilities::can( Capabilities::MANAGE_CONTENT ) ) {
 			echo '<div class="wrap"><p>'
 				. esc_html__( 'You do not have permission to view this page.', 'archondigital-autoblog' )
@@ -42,7 +42,7 @@ final class BulkPage {
 			return;
 		}
 
-		$features     = new FeatureManager();
+		$features     = $features ?? new FeatureManager();
 		$bulk_enabled = $features->is_available( 'bulk_generation' ) && $features->is_available( 'batch_processing' );
 
 		if ( ! $bulk_enabled ) {
@@ -120,7 +120,7 @@ final class BulkPage {
 		$batch_token   = BatchService::issue_batch_token( $user_id );
 		$batch_repo    = new BatchRepository();
 		$job_repo      = new JobRepository();
-		$batch_service = new BatchService( $batch_repo, $job_repo );
+		$batch_service = new BatchService( $batch_repo, $job_repo, null, $features );
 
 		$scope_user_id = Capabilities::can( Capabilities::MANAGE_SETTINGS ) ? null : max( 1, $user_id );
 		$history_page  = isset( $_GET['bpage'] ) ? max( 1, absint( $_GET['bpage'] ) ) : 1; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
