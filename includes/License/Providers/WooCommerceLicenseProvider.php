@@ -603,19 +603,20 @@ final class WooCommerceLicenseProvider implements LicenseProviderInterface {
 			}
 		}
 
-		$merged = array_merge( $configured, $override );
-		$clean  = array();
-		foreach ( $merged as $product_id => $canonical ) {
-			if ( ! is_string( $product_id ) && ! is_int( $product_id ) ) {
-				continue;
-			}
-			if ( ! is_string( $canonical ) ) {
-				continue;
-			}
-			$k = trim( (string) $product_id );
-			$v = strtolower( trim( $canonical ) );
-			if ( $k !== '' && in_array( $v, LicenseStatus::CANONICAL_PLANS, true ) ) {
-				$clean[ $k ] = $v;
+		$clean = array();
+		foreach ( array( $configured, $override ) as $source ) {
+			foreach ( $source as $product_id => $canonical ) {
+				if ( ! is_string( $product_id ) && ! is_int( $product_id ) ) {
+					continue;
+				}
+				if ( ! is_string( $canonical ) ) {
+					continue;
+				}
+				$k = trim( (string) $product_id );
+				$v = strtolower( trim( $canonical ) );
+				if ( $k !== '' && in_array( $v, LicenseStatus::CANONICAL_PLANS, true ) ) {
+					$clean[ $k ] = $v;
+				}
 			}
 		}
 

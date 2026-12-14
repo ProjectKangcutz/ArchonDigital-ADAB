@@ -201,6 +201,26 @@ try {
 		'Logger::log() scrubs inline tokens and license keys inside log message strings'
 	);
 
+	// Regression: variable-segment license keys & arbitrary inst_* tokens scrub cleanly without corrupting safe identifiers.
+	$scrub_reg = Logger::scrub(
+		array(
+			'safe_slug'   => 'adab-license-key-input adab-pro-annual network_error ADAB_MASTER_KEY',
+			'mixed_secrets' => 'Keys ADAB-CRON-1111 WC-PRO-1111-2222 ADAB-ID-7788-LIVE token inst_secret_123',
+		)
+	);
+	$runner->assert_same(
+		'adab-license-key-input adab-pro-annual network_error ADAB_MASTER_KEY',
+		$scrub_reg['safe_slug'],
+		'Logger::scrub() preserves safe kebab-case slugs and config identifiers'
+	);
+	$runner->assert(
+		strpos( $scrub_reg['mixed_secrets'], 'ADAB-CRON-1111' ) === false
+			&& strpos( $scrub_reg['mixed_secrets'], 'WC-PRO-1111-2222' ) === false
+			&& strpos( $scrub_reg['mixed_secrets'], 'ADAB-ID-7788-LIVE' ) === false
+			&& strpos( $scrub_reg['mixed_secrets'], 'inst_secret_123' ) === false,
+		'Logger::scrub() redacts variable-segment license keys and inst_* tokens'
+	);
+
 	// =========================================================================
 	// 3. Canonical Site Hash Normalization & Clone Mismatch Protection
 	// =========================================================================

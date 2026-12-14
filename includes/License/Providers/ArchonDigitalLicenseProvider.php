@@ -248,7 +248,8 @@ final class ArchonDigitalLicenseProvider implements LicenseProviderInterface {
 			'php_version'    => PHP_VERSION,
 		);
 
-		$headers = $this->common_headers( $site_hash, $now_ts, true );
+		$headers       = $this->common_headers( $site_hash, $now_ts, true );
+		$fallback_hint = LicenseRepository::mask_key_hint( $raw_key );
 
 		try {
 			$res = $this->http->post_json(
@@ -262,6 +263,9 @@ final class ArchonDigitalLicenseProvider implements LicenseProviderInterface {
 		} finally {
 			if ( function_exists( 'sodium_memzero' ) ) {
 				sodium_memzero( $body['license_key'] );
+				if ( $raw_key !== '' ) {
+					sodium_memzero( $raw_key );
+				}
 			}
 		}
 
@@ -269,7 +273,7 @@ final class ArchonDigitalLicenseProvider implements LicenseProviderInterface {
 			(int) $res['status'],
 			(string) $res['body'],
 			'activate',
-			LicenseRepository::mask_key_hint( $raw_key ),
+			$fallback_hint,
 			$site_hash,
 			$now_ts
 		);
@@ -713,7 +717,7 @@ final class ArchonDigitalLicenseProvider implements LicenseProviderInterface {
 	}
 
 	private function handle_transport_exception( ProviderException $e ): array {
-		$code = $e->get_error_code();
+		$code = $e->error_code();
 		if ( $code === 'network_error' || $code === 'response_too_large' ) {
 			return array(
 				'ok'           => false,

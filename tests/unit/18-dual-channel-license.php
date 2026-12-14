@@ -89,6 +89,12 @@ try {
 		'1003' => LicenseStatus::PLAN_TRIAL_30D,
 	);
 	$fs_norm = new FreemiusLicenseProvider( null, $fs_plan_map, $clock_fn );
+	$runner->assert(
+		$fs_norm->map_plan( '1001' ) === LicenseStatus::PLAN_PRO_ANNUAL
+			&& $fs_norm->map_plan( '1002' ) === LicenseStatus::PLAN_PRO_LIFETIME
+			&& $fs_norm->map_plan( '1003' ) === LicenseStatus::PLAN_TRIAL_30D,
+		'Freemius plan_map preserves numeric plan IDs 1001/1002/1003 without reindexing'
+	);
 
 	// 2a. Unmapped Freemius plan ID rejected fail-closed.
 	$unmapped_fs = $fs_norm->normalize_sdk_snapshot(
@@ -204,6 +210,8 @@ try {
 	$runner->assert( ! $wc_default->is_broker_configured(), 'Legacy WooCommerce adapter has no built-in broker or embedded consumer secrets' );
 	$wc_unavail = $wc_default->activate( array( 'license_key' => 'WC-PRO-1111-2222' ) );
 	$runner->assert( ! $wc_unavail['ok'] && $wc_unavail['error_code'] === LicenseStatus::ERROR_PROVIDER_UNAVAILABLE, 'Legacy WooCommerce activate without broker fails closed' );
+	$wc_numeric_map = ( new WooCommerceLicenseProvider( array( '501' => LicenseStatus::PLAN_PRO_ANNUAL ), null, null, $clock_fn ) )->product_plan_map();
+	$runner->assert( ( $wc_numeric_map['501'] ?? null ) === LicenseStatus::PLAN_PRO_ANNUAL, 'WooCommerce product_plan_map preserves numeric product IDs without reindexing' );
 
 	$wc_src = (string) file_get_contents( ADAB_PLUGIN_DIR . 'includes/License/Providers/WooCommerceLicenseProvider.php' );
 	$runner->assert(

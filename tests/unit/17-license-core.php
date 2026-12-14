@@ -712,6 +712,7 @@ try {
 					'plan'          => 'pro_annual',
 					'expires_at'    => $this->exp,
 					'server_issued' => true,
+					'key_hint'      => '',
 				),
 				$this->sk,
 				$this->now

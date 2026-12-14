@@ -114,15 +114,17 @@ final class Logger {
 
 		$patterns = array(
 			// Bearer tokens in Authorization headers or error text.
-			'/\b(Bearer)\s+[A-Za-z0-9._~+\/-]{12,}=*(?![A-Za-z0-9._~+\/-])/i' => '$1 [redacted]',
+			'/\b(Bearer)\s+[A-Za-z0-9._~+\/-]{8,}=*(?![A-Za-z0-9._~+\/-])/i' => '$1 [redacted]',
 			// Inline key=value / token: value assignments inside messages.
 			'/\b(license[_-]?key|instance[_-]?token|api[_-]?key|consumer[_-]?key|consumer[_-]?secret|secret[_-]?key|public[_-]?key|master[_-]?key|password|token|secret)\s*([:=])\s*["\']?([^\s,;\]}"\']{6,})["\']?/i' => '$1$2[redacted]',
 			// Well-known prefixed secrets/keys/tokens (OpenAI, Freemius, WooCommerce, Google, Tavily, ArchonDigital).
-			'/(?<![A-Za-z0-9_-])(?:sk-(?:live_[A-Za-z0-9_-]{8,}|[A-Za-z0-9_-]{12,})|sk_live_[A-Za-z0-9_-]{8,}|pk_(?:live|test)?_[A-Za-z0-9_-]{8,}|(?:ck|cs)_[A-Za-z0-9]{12,}|inst_(?:live|test)_[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{20,}|tvly-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|AKIA[0-9A-Z]{16})(?![A-Za-z0-9_-])/i' => '[redacted]',
-			// License keys formatted like ADAB-XXXX-XXXX-XXXX or IDWC-XXXX-XXXX-XXXX.
-			'/(?<![A-Za-z0-9-])(?:ADAB|IDWC|WC)-[A-Z0-9]{4}(?:-[A-Z0-9]{4}){2,}(?![A-Za-z0-9-])/i' => '[redacted]',
+			'/(?<![A-Za-z0-9_-])(?:sk-(?:live_[A-Za-z0-9_-]{8,}|[A-Za-z0-9_-]{12,})|sk_(?:live|test)_[A-Za-z0-9_-]{8,}|pk_(?:(?:live|test)_)?[A-Za-z0-9_-]{6,}|(?:ck|cs)_[A-Za-z0-9]{6,}|inst_[A-Za-z0-9_-]{6,}|AIza[0-9A-Za-z_-]{20,}|tvly-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|AKIA[0-9A-Z]{16})(?![A-Za-z0-9_-])/i' => '[redacted]',
+			// Uppercase license keys formatted like ADAB-PRO-1122-3344, ADAB-INLINE-8899-0011, IDWC-9988-7766-5544, or ADAB-CRON-1111.
+			'/(?<![A-Za-z0-9-])(?:ADAB|IDWC|WC)(?:-[A-Z0-9]{2,12}){2,}(?![A-Za-z0-9-])/' => '[redacted]',
+			// Case-insensitive license keys containing at least one digit (avoids matching lowercase slugs like adab-license-key-input).
+			'/(?<![A-Za-z0-9-])(?:ADAB|IDWC|WC)(?=[A-Za-z0-9-]*\d)(?:-[A-Za-z0-9]{2,12}){2,}(?![A-Za-z0-9-])/i' => '[redacted]',
 			// Compact JWT tokens.
-			'/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])/' => '[redacted]',
+			'/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}=*(?![A-Za-z0-9_-])/' => '[redacted]',
 		);
 
 		return (string) preg_replace( array_keys( $patterns ), array_values( $patterns ), $text );

@@ -140,11 +140,46 @@ function run_probe( string $probe ): void {
 		|| $probe === 'license-activate-editor-denied'
 	) {
 		$editors = get_users( array( 'role' => 'editor', 'number' => 1 ) );
-		if ( ! $editors ) {
-			echo "NO_EDITOR\n";
-			return;
+		if ( $editors ) {
+			$editor_id = (int) $editors[0]->ID;
+		} else {
+			$suffix         = function_exists( 'wp_generate_password' ) ? strtolower( wp_generate_password( 6, false, false ) ) : (string) getmypid();
+			$temp_login     = 'adab_probe_editor_' . $suffix;
+			$temp_editor_id = wp_insert_user(
+				array(
+					'user_login' => $temp_login,
+					'user_pass'  => function_exists( 'wp_generate_password' ) ? wp_generate_password( 24, true, true ) : bin2hex( random_bytes( 16 ) ),
+					'user_email' => $temp_login . '@example.invalid',
+					'role'       => 'editor',
+				)
+			);
+			if ( is_wp_error( $temp_editor_id ) || ! is_int( $temp_editor_id ) || $temp_editor_id <= 0 ) {
+				echo "NO_EDITOR\n";
+				return;
+			}
+			$editor_id = $temp_editor_id;
+			register_shutdown_function(
+				static function () use ( $temp_editor_id ): void {
+					if ( function_exists( 'wp_set_current_user' ) ) {
+						wp_set_current_user( 0 );
+					}
+					if ( defined( 'ABSPATH' ) && file_exists( ABSPATH . 'wp-admin/includes/user.php' ) ) {
+						require_once ABSPATH . 'wp-admin/includes/user.php';
+					}
+					if ( function_exists( 'is_multisite' ) && is_multisite() && defined( 'ABSPATH' ) && file_exists( ABSPATH . 'wp-admin/includes/ms.php' ) ) {
+						require_once ABSPATH . 'wp-admin/includes/ms.php';
+						if ( function_exists( 'wpmu_delete_user' ) ) {
+							wpmu_delete_user( $temp_editor_id );
+							return;
+						}
+					}
+					if ( function_exists( 'wp_delete_user' ) ) {
+						wp_delete_user( $temp_editor_id );
+					}
+				}
+			);
 		}
-		wp_set_current_user( $editors[0]->ID );
+		wp_set_current_user( $editor_id );
 		add_filter(
 			'wp_die_handler',
 			static function () {

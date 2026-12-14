@@ -609,19 +609,20 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 			}
 		}
 
-		$merged = array_merge( $configured, $override );
-		$clean  = array();
-		foreach ( $merged as $fs_id => $canonical ) {
-			if ( ! is_string( $fs_id ) && ! is_int( $fs_id ) ) {
-				continue;
-			}
-			if ( ! is_string( $canonical ) ) {
-				continue;
-			}
-			$k = strtolower( trim( (string) $fs_id ) );
-			$v = strtolower( trim( $canonical ) );
-			if ( $k !== '' && in_array( $v, LicenseStatus::CANONICAL_PLANS, true ) ) {
-				$clean[ $k ] = $v;
+		$clean = array();
+		foreach ( array( $configured, $override ) as $source ) {
+			foreach ( $source as $fs_id => $canonical ) {
+				if ( ! is_string( $fs_id ) && ! is_int( $fs_id ) ) {
+					continue;
+				}
+				if ( ! is_string( $canonical ) ) {
+					continue;
+				}
+				$k = strtolower( trim( (string) $fs_id ) );
+				$v = strtolower( trim( $canonical ) );
+				if ( $k !== '' && in_array( $v, LicenseStatus::CANONICAL_PLANS, true ) ) {
+					$clean[ $k ] = $v;
+				}
 			}
 		}
 
