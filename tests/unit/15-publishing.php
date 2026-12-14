@@ -121,7 +121,7 @@ $runner->assert( ! $free_fm->is_available( 'scheduling_automation' ), 'Free edit
 $runner->assert( $premium_fm->is_available( 'publishing_workflow' ), 'Premium edition activates publishing_workflow' );
 $runner->assert( $premium_fm->is_available( 'scheduling_automation' ), 'Premium edition activates scheduling_automation' );
 
-$orig_pub_settings = get_option( PublishingSettings::OPTION_NAME, null );
+$orig_pub_settings = get_option( PublishingSettings::OPTION_KEY, null );
 $orig_tz_string    = get_option( 'timezone_string', '' );
 $orig_gmt_offset   = get_option( 'gmt_offset', 0 );
 
@@ -140,7 +140,7 @@ if ( $need_temp_env ) {
 }
 
 try {
-	delete_option( PublishingSettings::OPTION_NAME );
+	delete_option( PublishingSettings::OPTION_KEY );
 	$defaults = PublishingSettings::get();
 	$runner->assert_same( false, $defaults['auto_publish_enabled'], 'Auto-publish defaults strictly to OFF' );
 	$runner->assert( ! PublishingSettings::is_auto_publish_enabled(), 'is_auto_publish_enabled() defaults to false' );
@@ -397,27 +397,7 @@ try {
 	$runner->assert( ! $dup_pub_now['ok'] && $dup_pub_now['error_code'] === 'already_published', 'duplicate publish_now is rejected cleanly' );
 
 	// --- 8. Auto-Publish OFF default vs ON behavior via GenerationService ----
-	$gen_svc = new GenerationService(
-		new ProviderRegistry(),
-		new ProviderConfigRepository( new ProviderRegistry() ),
-		null,
-		null,
-		null,
-		null,
-		$premium_fm
-	);
-	$repo_cfg      = new ProviderConfigRepository( new ProviderRegistry() );
-	$fake_gem_key  = 'AIzaStage6FakeKey_' . bin2hex( random_bytes( 6 ) );
-	$repo_cfg->save_all(
-		'gemini',
-		array(
-			'gemini' => array(
-				'model'   => 'gemini-3.8-flash',
-				'api_key' => $fake_gem_key,
-			),
-		)
-	);
-	HttpTransport::set_mock_sender(
+	$mock_transport = new HttpTransport(
 		static function () use ( $long_words ): array {
 			$json = wp_json_encode(
 				array(
@@ -450,6 +430,24 @@ try {
 				),
 			);
 		}
+	);
+	$mock_registry = new ProviderRegistry( $mock_transport );
+	$repo_cfg      = new ProviderConfigRepository( $mock_registry );
+	$gen_svc       = new GenerationService(
+		$mock_registry,
+		$repo_cfg,
+		null,
+		$premium_fm
+	);
+	$fake_gem_key  = 'AIzaStage6FakeKey_' . bin2hex( random_bytes( 6 ) );
+	$repo_cfg->save_all(
+		'gemini',
+		array(
+			'gemini' => array(
+				'model'   => 'gemini-3.8-flash',
+				'api_key' => $fake_gem_key,
+			),
+		)
 	);
 	$runner->assert( class_exists( GeminiProvider::class ), 'GeminiProvider ready' );
 
@@ -522,7 +520,7 @@ try {
 	$runner->assert( ! empty( $gen_auto_ok['auto_published'] ), 'Result reports auto_published=true' );
 
 	// --- 9. Bulk Scheduled Publishing (partial failure & job status safety) --
-	PublishingSettings::reset_for_test();
+	PublishingSettings::reset();
 	$now = Database::now_utc();
 	$wpdb->insert(
 		$batches_table,
@@ -652,7 +650,6 @@ try {
 		);
 	}
 } finally {
-	HttpTransport::set_mock_sender( null );
 	foreach ( array_unique( $created_batches ) as $bid ) {
 		if ( $bid > 0 ) {
 			$wpdb->delete( $events_table, array( 'batch_id' => $bid ) ); // phpcs:ignore
@@ -690,9 +687,9 @@ try {
 		}
 	}
 	if ( $orig_pub_settings === null ) {
-		delete_option( PublishingSettings::OPTION_NAME );
+		delete_option( PublishingSettings::OPTION_KEY );
 	} else {
-		update_option( PublishingSettings::OPTION_NAME, $orig_pub_settings );
+		update_option( PublishingSettings::OPTION_KEY, $orig_pub_settings );
 	}
 	update_option( 'timezone_string', $orig_tz_string );
 	update_option( 'gmt_offset', $orig_gmt_offset );
