@@ -34,7 +34,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class PublishingPage {
 
-	public static function render(): void {
+	public static function render( ?FeatureManager $features = null ): void {
 		if ( ! Capabilities::can( Capabilities::MANAGE_CONTENT ) ) {
 			echo '<div class="wrap"><p>'
 				. esc_html__( 'You do not have permission to view this page.', 'archondigital-autoblog' )
@@ -42,7 +42,7 @@ final class PublishingPage {
 			return;
 		}
 
-		$features   = new FeatureManager();
+		$features   = $features ?? new FeatureManager();
 		$pub_active = $features->is_available( 'publishing_workflow' ) && $features->is_available( 'scheduling_automation' );
 
 		if ( ! $pub_active ) {
@@ -75,7 +75,7 @@ final class PublishingPage {
 
 		$user_id       = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
 		$can_settings  = Capabilities::can( Capabilities::MANAGE_SETTINGS );
-		$service       = new PublishingService();
+		$service       = new PublishingService( null, null, null, $features );
 		$events_repo   = new PublicationEventRepository();
 		$quality_gate  = new QualityGate();
 		$settings      = PublishingSettings::get();

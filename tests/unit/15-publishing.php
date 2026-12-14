@@ -393,8 +393,18 @@ try {
 
 	$published_now = $pub_service->publish_now( $pub_now_ref['article_id'], $admin_id, true );
 	$runner->assert( ! empty( $published_now['ok'] ) && $published_now['post_status'] === 'publish', 'confirmed valid publish_now transitions Draft to publish' );
-	$dup_pub_now   = $pub_service->publish_now( $pub_now_ref['article_id'], $admin_id, true );
-	$runner->assert( ! $dup_pub_now['ok'] && $dup_pub_now['error_code'] === 'already_published', 'duplicate publish_now is rejected cleanly' );
+	$pub_events_before = count( $events_repo->list_for_article( $pub_now_ref['article_id'] ) );
+	$dup_pub_now       = $pub_service->publish_now( $pub_now_ref['article_id'], $admin_id, true );
+	$pub_events_after  = count( $events_repo->list_for_article( $pub_now_ref['article_id'] ) );
+	$runner->assert(
+		! empty( $dup_pub_now['ok'] )
+			&& ! empty( $dup_pub_now['noop'] )
+			&& ! empty( $dup_pub_now['idempotent'] )
+			&& ( $dup_pub_now['post_status'] ?? '' ) === 'publish',
+		'duplicate publish_now is idempotent no-op when already published'
+	);
+	$runner->assert_same( $pub_events_before, $pub_events_after, 'duplicate publish_now creates zero duplicate publication events' );
+	$runner->assert_same( 'publish', get_post_status( $pub_now_ref['post_id'] ), 'duplicate publish_now keeps post published' );
 
 	// --- 8. Auto-Publish OFF default vs ON behavior via GenerationService ----
 	$mock_transport = new HttpTransport(
@@ -403,7 +413,7 @@ try {
 				array(
 					'title'           => 'Automated Publishing Architecture Deep Dive',
 					'slug'            => 'automated-publishing-architecture-deep-dive',
-					'content_html'    => '<h2>Overview</h2><p>' . $long_words . '</p>',
+					'content_html'    => '<h2>Overview</h2><p>' . $long_words . '</p><h3>Editorial Verification</h3><p>' . $long_words . '</p>',
 					'excerpt'         => 'Verified excerpt for Stage 6 automated publishing testing.',
 					'seo_title'       => 'Automated Publishing Guide',
 					'seo_description' => 'Comprehensive Stage 6 SEO description.',
@@ -468,6 +478,7 @@ try {
 	$created_posts[] = (int) $gen_off['post_id'];
 	$created_arts[]  = (int) $gen_off['article_id'];
 	$runner->assert_same( 'draft', get_post_status( (int) $gen_off['post_id'] ), 'Auto-Publish OFF keeps newly generated article as Draft' );
+	$runner->assert_same( false, ! empty( $gen_off['auto_published'] ), 'Auto-Publish OFF reports auto_published=false' );
 
 	// 8b. With auto_publish ON and Quality Gate strict check satisfied/failed:
 	// First verify Quality Gate blocks auto-publish if min_content_words exceeds article words, leaving Draft intact.
@@ -493,6 +504,7 @@ try {
 	$created_posts[] = (int) $gen_blocked['post_id'];
 	$created_arts[]  = (int) $gen_blocked['article_id'];
 	$runner->assert_same( 'draft', get_post_status( (int) $gen_blocked['post_id'] ), 'Quality Gate failure keeps article as Draft even when Auto-Publish is ON' );
+	$runner->assert_same( false, ! empty( $gen_blocked['auto_published'] ), 'Quality Gate failure keeps auto_published=false' );
 
 	// Now lower min_content_words so Quality Gate passes -> Auto-Publish publishes immediately.
 	PublishingSettings::update(
@@ -684,18 +696,27 @@ try {
 		wp_set_current_user( $admin_id );
 	}
 
+	wp_set_current_user( 0 );
 	ob_start();
-	PublishingPage::render();
+	PublishingPage::render( $premium_fm );
+	$anon_pub_html = ob_get_clean();
+	$runner->assert( strpos( $anon_pub_html, 'do not have permission' ) !== false, 'PublishingPage denies user without manage_adab_content capability' );
+
+	wp_set_current_user( $admin_id );
+	ob_start();
+	PublishingPage::render( $free_fm );
+	$free_pub_html = ob_get_clean();
+	$runner->assert( strpos( $free_pub_html, 'Premium Feature Locked' ) !== false, 'PublishingPage renders Premium Feature Locked gate on Free' );
+	$runner->assert( strpos( $free_pub_html, 'Publication Audit Log' ) === false, 'PublishingPage hides Publication Audit Log on Free' );
+
+	ob_start();
+	PublishingPage::render( $premium_fm );
 	$pub_html = ob_get_clean();
-	if ( $premium_fm->is_available( 'publishing_workflow' ) && $premium_fm->is_available( 'scheduling_automation' ) ) {
-		$runner->assert(
-			strpos( $pub_html, 'Publishing &amp; Scheduling Engine' ) !== false
-				&& strpos( $pub_html, 'Publication Audit Log' ) !== false,
-			'PublishingPage renders engine UI and audit log on Premium'
-		);
-	} else {
-		$runner->assert( strpos( $pub_html, 'Premium Feature Locked' ) !== false, 'PublishingPage renders Premium Feature Locked gate on Free' );
-	}
+	$runner->assert(
+		strpos( $pub_html, 'Publishing &amp; Scheduling Engine' ) !== false
+			&& strpos( $pub_html, 'Publication Audit Log' ) !== false,
+		'PublishingPage renders engine UI and audit log on Premium'
+	);
 	$runner->assert( strpos( $pub_html, $fake_gem_key ) === false, 'PublishingPage HTML never leaks API keys' );
 
 	// --- 11. Subprocess capability / editor / nonce probes ------------------

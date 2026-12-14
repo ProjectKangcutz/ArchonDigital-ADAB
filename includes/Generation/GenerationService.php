@@ -656,7 +656,7 @@ final class GenerationService {
 			if ( PublishingSettings::is_auto_publish_enabled() ) {
 				$pub_res = ( new PublishingService( $this->articles, null, null, $this->features ) )
 					->try_auto_publish( $article_id, $user_id, null );
-				if ( ! empty( $pub_res['ok'] ) && ( $pub_res['post_status'] ?? '' ) === 'publish' ) {
+				if ( ! empty( $pub_res['ok'] ) && empty( $pub_res['noop'] ) && ( $pub_res['post_status'] ?? '' ) === 'publish' ) {
 					$post_status    = 'publish';
 					$auto_published = true;
 				}
