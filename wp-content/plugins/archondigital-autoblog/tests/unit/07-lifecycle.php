@@ -46,7 +46,7 @@ $runner->assert_same(
 	$wpdb->get_var( $wpdb->prepare( 'SELECT keyword_hash FROM %i WHERE id = %d', Database::table_name( 'keywords' ), $sentinel_id ) ), // phpcs:ignore
 	'sentinel row preserved after deactivation'
 );
-$runner->assert_same( 1, (int) get_option( 'adab_schema_version' ), 'schema version option preserved after deactivation' );
+$runner->assert_same( \ArchonDigital\AutoBlog\Database\MigrationManager::TARGET_VERSION, (int) get_option( 'adab_schema_version' ), 'schema version option preserved after deactivation' );
 
 // Reactivation is clean and preserves the row.
 $result = activate_plugin( $plugin_file );

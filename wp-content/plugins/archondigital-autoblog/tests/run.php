@@ -1,6 +1,6 @@
 <?php
 /**
- * Standalone test runner for ArchonDigital AutoBlog (Tahap 1).
+ * Standalone test runner for ArchonDigital AutoBlog (Stages 1–7).
  *
  * Usage:
  *   php tests/run.php                  Run all suites.
@@ -75,6 +75,99 @@ final class TestRunner {
 }
 
 function run_probe( string $probe ): void {
+	$cap_denied_probes = array(
+		'cap-denied'                  => array( Admin::class, 'handle_diagnostics' ),
+		'providers-save-cap-denied'   => array( Admin::class, 'handle_save_providers' ),
+		'providers-test-cap-denied'   => array( Admin::class, 'handle_test_provider' ),
+		'providers-clear-cap-denied'  => array( Admin::class, 'handle_clear_provider_key' ),
+		'research-save-cap-denied'    => array( Admin::class, 'handle_save_research_provider' ),
+		'research-test-cap-denied'    => array( Admin::class, 'handle_test_research_provider' ),
+		'research-clear-cap-denied'   => array( Admin::class, 'handle_clear_research_key' ),
+		'generate-cap-denied'         => array( Admin::class, 'handle_generate_article' ),
+		'bulk-create-cap-denied'      => array( Admin::class, 'handle_create_batch' ),
+		'bulk-action-cap-denied'      => array( Admin::class, 'handle_batch_action' ),
+		'publish-single-cap-denied'   => array( Admin::class, 'handle_publish_single' ),
+		'publish-bulk-cap-denied'     => array( Admin::class, 'handle_publish_bulk' ),
+		'publish-settings-cap-denied' => array( Admin::class, 'handle_save_publishing_settings' ),
+		'seo-analyze-cap-denied'        => array( Admin::class, 'handle_seo_analyze' ),
+		'seo-apply-meta-cap-denied'     => array( Admin::class, 'handle_seo_apply_metadata' ),
+		'seo-settings-cap-denied'       => array( Admin::class, 'handle_save_seo_settings' ),
+		'license-activate-cap-denied'   => array( Admin::class, 'handle_activate_license' ),
+		'license-deactivate-cap-denied' => array( Admin::class, 'handle_deactivate_license' ),
+		'license-refresh-cap-denied'    => array( Admin::class, 'handle_refresh_license' ),
+	);
+
+	if ( isset( $cap_denied_probes[ $probe ] ) ) {
+		wp_set_current_user( 0 );
+		add_filter(
+			'wp_die_handler',
+			static function () {
+				return static function ( $message, $title = '', $args = array() ) {
+					$status = is_array( $args ) && isset( $args['response'] )
+						? (int) $args['response']
+						: ( is_int( $args ) ? $args : 500 );
+					echo "WP_DIE_STATUS={$status}\n";
+					exit( 0 );
+				};
+			}
+		);
+		call_user_func( $cap_denied_probes[ $probe ] );
+		echo "HANDLER_RETURNED_WITHOUT_DYING\n";
+		return;
+	}
+
+	if ( $probe === 'bulk-ajax-status-cap-denied' || $probe === 'bulk-ajax-step-cap-denied' ) {
+		wp_set_current_user( 0 );
+		$ajax_nonce = wp_create_nonce( Admin::BULK_AJAX_NONCE );
+		$_REQUEST['nonce'] = $ajax_nonce;
+		if ( $probe === 'bulk-ajax-status-cap-denied' ) {
+			$_SERVER['REQUEST_METHOD'] = 'GET';
+			$_GET['nonce']             = $ajax_nonce;
+			$_GET['batch_id']          = '1';
+			Admin::ajax_bulk_batch_status();
+		} else {
+			$_SERVER['REQUEST_METHOD'] = 'POST';
+			$_POST['nonce']            = $ajax_nonce;
+			$_POST['batch_id']         = '1';
+			Admin::ajax_bulk_process_step();
+		}
+		return;
+	}
+
+	if (
+		$probe === 'publish-settings-editor-denied'
+		|| $probe === 'seo-settings-editor-denied'
+		|| $probe === 'license-activate-editor-denied'
+	) {
+		$editors = get_users( array( 'role' => 'editor', 'number' => 1 ) );
+		if ( ! $editors ) {
+			echo "NO_EDITOR\n";
+			return;
+		}
+		wp_set_current_user( $editors[0]->ID );
+		add_filter(
+			'wp_die_handler',
+			static function () {
+				return static function ( $message, $title = '', $args = array() ) {
+					$status = is_array( $args ) && isset( $args['response'] )
+						? (int) $args['response']
+						: ( is_int( $args ) ? $args : 500 );
+					echo "WP_DIE_STATUS={$status}\n";
+					exit( 0 );
+				};
+			}
+		);
+		if ( $probe === 'seo-settings-editor-denied' ) {
+			Admin::handle_save_seo_settings();
+		} elseif ( $probe === 'license-activate-editor-denied' ) {
+			Admin::handle_activate_license();
+		} else {
+			Admin::handle_save_publishing_settings();
+		}
+		echo "HANDLER_RETURNED_WITHOUT_DYING\n";
+		return;
+	}
+
 	$admins = get_users( array( 'role' => 'administrator', 'number' => 1 ) );
 	if ( ! $admins ) {
 		echo "NO_ADMIN\n";
@@ -102,10 +195,151 @@ function run_probe( string $probe ): void {
 		return;
 	}
 
+	if ( $probe === 'bulk-ajax-step-get-rejected' ) {
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+		Admin::ajax_bulk_process_step();
+		return;
+	}
+
+	if ( $probe === 'bulk-ajax-status-nonce-invalid' ) {
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+		$_REQUEST['nonce']         = 'bad-nonce';
+		$_GET['nonce']             = 'bad-nonce';
+		$_GET['batch_id']          = '1';
+		Admin::ajax_bulk_batch_status();
+		return;
+	}
+
+	if ( $probe === 'bulk-ajax-step-nonce-invalid' ) {
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_REQUEST['nonce']         = 'bad-nonce';
+		$_POST['nonce']            = 'bad-nonce';
+		$_POST['batch_id']         = '1';
+		Admin::ajax_bulk_process_step();
+		return;
+	}
+
+	$nonce_invalid_probes = array(
+		'providers-save-nonce-invalid'  => array( 'adab_save_providers', array( Admin::class, 'handle_save_providers' ) ),
+		'providers-test-nonce-invalid'  => array( 'adab_test_provider', array( Admin::class, 'handle_test_provider' ) ),
+		'providers-clear-nonce-invalid' => array( 'adab_clear_provider_key', array( Admin::class, 'handle_clear_provider_key' ) ),
+		'research-save-nonce-invalid'   => array( 'adab_save_research_provider', array( Admin::class, 'handle_save_research_provider' ) ),
+		'research-test-nonce-invalid'   => array( 'adab_test_research_provider', array( Admin::class, 'handle_test_research_provider' ) ),
+		'research-clear-nonce-invalid'  => array( 'adab_clear_research_key', array( Admin::class, 'handle_clear_research_key' ) ),
+		'generate-nonce-invalid'        => array( 'adab_generate_article', array( Admin::class, 'handle_generate_article' ) ),
+		'bulk-create-nonce-invalid'     => array( 'adab_create_batch', array( Admin::class, 'handle_create_batch' ) ),
+		'bulk-action-nonce-invalid'     => array( 'adab_batch_action', array( Admin::class, 'handle_batch_action' ) ),
+		'publish-single-nonce-invalid'  => array( 'adab_publish_single', array( Admin::class, 'handle_publish_single' ) ),
+		'publish-bulk-nonce-invalid'    => array( 'adab_publish_bulk', array( Admin::class, 'handle_publish_bulk' ) ),
+		'publish-settings-nonce-invalid'=> array( 'adab_save_publishing_settings', array( Admin::class, 'handle_save_publishing_settings' ) ),
+		'seo-analyze-nonce-invalid'        => array( 'adab_seo_analyze', array( Admin::class, 'handle_seo_analyze' ) ),
+		'seo-apply-meta-nonce-invalid'     => array( 'adab_seo_apply_meta', array( Admin::class, 'handle_seo_apply_metadata' ) ),
+		'seo-settings-nonce-invalid'       => array( 'adab_save_seo_settings', array( Admin::class, 'handle_save_seo_settings' ) ),
+		'license-activate-nonce-invalid'   => array( 'adab_activate_license', array( Admin::class, 'handle_activate_license' ) ),
+		'license-deactivate-nonce-invalid' => array( 'adab_deactivate_license', array( Admin::class, 'handle_deactivate_license' ) ),
+		'license-refresh-nonce-invalid'    => array( 'adab_refresh_license', array( Admin::class, 'handle_refresh_license' ) ),
+	);
+
+	if ( isset( $nonce_invalid_probes[ $probe ] ) ) {
+		list( $action, $callable ) = $nonce_invalid_probes[ $probe ];
+		$_POST    = array( 'action' => $action );
+		$_REQUEST = $_POST;
+		call_user_func( $callable ); // Expected to wp_die() inside.
+		echo "HANDLER_RETURNED_WITHOUT_DYING\n";
+		return;
+	}
+
+	if ( $probe === 'freemius-single-init' ) {
+		if ( ! defined( 'ADAB_FREEMIUS_PRODUCT_ID' ) ) {
+			define( 'ADAB_FREEMIUS_PRODUCT_ID', '12345' );
+		}
+		if ( ! defined( 'ADAB_FREEMIUS_PUBLIC_KEY' ) ) {
+			define( 'ADAB_FREEMIUS_PUBLIC_KEY', 'pk_test_1234567890abcdef' );
+		}
+		$GLOBALS['adab_test_fs_init_calls'] = 0;
+		if ( ! function_exists( 'fs_dynamic_init' ) ) {
+			function fs_dynamic_init( array $args ) {
+				$GLOBALS['adab_test_fs_init_calls']++;
+				return new class {
+					public function is_registered(): bool { return false; }
+					public function is_paying(): bool { return false; }
+					public function is_trial(): bool { return false; }
+					public function can_use_premium_code(): bool { return false; }
+					public function get_upgrade_url(): string { return 'https://checkout.freemius.example/upgrade'; }
+					public function get_account_url(): string { return 'https://wp.example/wp-admin/admin.php?page=archondigital-autoblog-account'; }
+				};
+			}
+		}
+		\ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider::reset_singleton_for_testing();
+		$p1 = new \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider();
+		$p2 = new \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider();
+		$r1 = $p1->is_ready();
+		$r2 = $p2->is_ready();
+		unset( $GLOBALS['adab_fs'] );
+		$p2->get_status();
+		$calls = (int) $GLOBALS['adab_test_fs_init_calls'];
+		$count = \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider::init_count();
+		if ( $r1 && $r2 && $calls === 1 && $count === 1 ) {
+			echo "FREEMIUS_SINGLE_INIT_OK=1\n";
+		} else {
+			echo "FREEMIUS_SINGLE_INIT_FAIL calls={$calls} count={$count}\n";
+		}
+		return;
+	}
+
+	if ( $probe === 'license-config-public-key' ) {
+		$kp       = sodium_crypto_sign_keypair();
+		$pk_b64   = base64_encode( sodium_crypto_sign_publickey( $kp ) );
+		$sk_bin   = sodium_crypto_sign_secretkey( $kp );
+
+		if ( ! defined( 'ADAB_LICENSE_PUBLIC_KEY' ) ) {
+			define( 'ADAB_LICENSE_PUBLIC_KEY', $pk_b64 );
+		}
+		if ( ! defined( 'ADAB_LICENSE_API_BASE_URL' ) ) {
+			define( 'ADAB_LICENSE_API_BASE_URL', 'https://license.archondigital.id' );
+		}
+
+		$verifier = \ArchonDigital\AutoBlog\License\LicenseSignatureVerifier::from_config();
+		$provider = new \ArchonDigital\AutoBlog\License\Providers\ArchonDigitalLicenseProvider( null, $verifier );
+		$now_ts   = 1780000000;
+		$site_hash = \ArchonDigital\AutoBlog\License\LicenseRepository::current_site_hash();
+		$payload   = array(
+			'activation_id'       => 'act_probe_01',
+			'expires_at'          => gmdate( 'Y-m-d H:i:s', $now_ts + 86400 ),
+			'grace_until'         => null,
+			'issued_at'           => gmdate( 'Y-m-d H:i:s', $now_ts - 5 ),
+			'license_type'        => \ArchonDigital\AutoBlog\License\LicenseStatus::TYPE_ANNUAL,
+			'offline_ttl_seconds' => 604800,
+			'plan'                => \ArchonDigital\AutoBlog\License\LicenseStatus::PLAN_PRO_ANNUAL,
+			'provider'            => \ArchonDigital\AutoBlog\License\LicenseStatus::PROVIDER_ARCHONDIGITAL,
+			'site_hash'           => $site_hash,
+			'status'              => \ArchonDigital\AutoBlog\License\LicenseStatus::ACTIVE,
+		);
+		$msg = \ArchonDigital\AutoBlog\License\LicenseSignatureVerifier::build_canonical_message( $payload );
+		$sig = is_string( $msg ) ? base64_encode( sodium_crypto_sign_detached( $msg, $sk_bin ) ) : '';
+		$res = $verifier->verify_entitlement_payload(
+			$payload,
+			$sig,
+			\ArchonDigital\AutoBlog\License\LicenseStatus::PROVIDER_ARCHONDIGITAL,
+			$site_hash,
+			$now_ts,
+			'online'
+		);
+
+		$ok = $verifier->is_ready()
+			&& ! $verifier->is_test_override()
+			&& $provider->is_configured()
+			&& $provider->resolve_base_url() === 'https://license.archondigital.id'
+			&& ! empty( $res['ok'] );
+
+		echo $ok ? "LICENSE_CONFIG_PUBLIC_KEY_OK=1\n" : "LICENSE_CONFIG_PUBLIC_KEY_FAIL\n";
+		return;
+	}
+
 	echo "UNKNOWN_PROBE\n";
 }
 
-echo "ArchonDigital AutoBlog — Tahap 1 test suite\n";
+echo "ArchonDigital AutoBlog — Stage 1–7 test suite\n";
 echo 'PHP ' . PHP_VERSION . ' | WordPress ' . get_bloginfo( 'version' ) . "\n";
 
 $runner = new TestRunner();

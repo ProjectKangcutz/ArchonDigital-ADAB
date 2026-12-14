@@ -1,7 +1,8 @@
 <?php
 /**
- * Stage 1 dashboard: foundation status only. Generation, research,
- * publishing, and automation do not exist yet and are labeled as such.
+ * Plugin status dashboard: foundation, BYOK providers, and Stage 3
+ * single-draft generation overview. Bulk generation, research,
+ * automated publishing, and scheduling remain deferred.
  *
  * @package ArchonDigital\AutoBlog
  */
@@ -11,6 +12,13 @@ namespace ArchonDigital\AutoBlog\Admin;
 use ArchonDigital\AutoBlog\Database\Database;
 use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Features\FeatureManager;
+use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
+use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
+use ArchonDigital\AutoBlog\Publishing\PublishingSettings;
+use ArchonDigital\AutoBlog\Research\ResearchConfigRepository;
+use ArchonDigital\AutoBlog\Research\ResearchProviderRegistry;
+use ArchonDigital\AutoBlog\SEO\SEOAnalysisRepository;
+use ArchonDigital\AutoBlog\SEO\SEOService;
 use ArchonDigital\AutoBlog\Security\Capabilities;
 use ArchonDigital\AutoBlog\Security\SecretManager;
 
@@ -26,12 +34,40 @@ final class Dashboard {
 			return;
 		}
 
-		$existing   = Database::existing_tables();
-		$missing    = array_diff( Database::TABLES, $existing );
-		$schema_ok  = ! MigrationManager::needs_migration();
-		$secrets    = SecretManager::from_config();
-		$features   = new FeatureManager();
-		$edition    = $features->edition();
+		$existing         = Database::existing_tables();
+		$missing          = array_diff( Database::TABLES, $existing );
+		$schema_ok        = ! MigrationManager::needs_migration();
+		$secrets          = SecretManager::from_config();
+		$features         = new FeatureManager();
+		$edition          = $features->edition();
+		$provider_reg     = new ProviderRegistry();
+		$provider_repo    = new ProviderConfigRepository( $provider_reg );
+		$provider_configs = $provider_repo->get_all();
+		$active_provider  = $provider_repo->get_active_provider();
+		$active_cfg       = ( $active_provider !== null && isset( $provider_configs[ $active_provider ] ) )
+			? $provider_configs[ $active_provider ]
+			: null;
+		$active_ready     = is_array( $active_cfg ) && ! empty( $active_cfg['has_key'] );
+		$configured_count = 0;
+		foreach ( $provider_configs as $cfg ) {
+			if ( ! empty( $cfg['has_key'] ) ) {
+				$configured_count++;
+			}
+		}
+
+		$res_reg         = new ResearchProviderRegistry();
+		$res_repo        = new ResearchConfigRepository( $res_reg );
+		$res_active      = $res_repo->get_active_provider();
+		$res_cfg         = $res_active !== null ? $res_repo->get( $res_active ) : null;
+		$res_ready       = is_array( $res_cfg ) && ! empty( $res_cfg['has_key'] );
+		$res_entitled    = $features->is_available( 'source_research' );
+		$bulk_entitled   = $features->is_available( 'bulk_generation' ) && $features->is_available( 'batch_processing' );
+		$pub_entitled    = $features->is_available( 'publishing_workflow' ) && $features->is_available( 'scheduling_automation' );
+		$auto_publish_on = PublishingSettings::is_auto_publish_enabled();
+		$seo_service     = new SEOService( $features );
+		$seo_integration = $seo_service->get_plugin_integration_status();
+		$seo_ai_entitled = $features->is_available( 'ai_seo_recommendations' );
+		$seo_hist_count  = ( new SEOAnalysisRepository() )->count_all();
 
 		?>
 		<div class="wrap adab-wrap">
@@ -41,7 +77,7 @@ final class Dashboard {
 					<?php
 					printf(
 						/* translators: %s: plugin version */
-						esc_html__( 'Foundation stage (Tahap 1) · Version %s', 'archondigital-autoblog' ),
+						esc_html__( 'AI, Web Research, Bulk, Publishing & SEO Intelligence Engine (Stage 7) · Version %s', 'archondigital-autoblog' ),
 						esc_html( ADAB_VERSION )
 					);
 					?>
@@ -50,8 +86,8 @@ final class Dashboard {
 
 			<div class="notice adab-notice">
 				<p>
-					<strong><?php echo esc_html__( 'Foundation build:', 'archondigital-autoblog' ); ?></strong>
-					<?php echo esc_html__( 'Content generation, research, publishing, and automation are not available in this stage. This page verifies the plugin foundation only.', 'archondigital-autoblog' ); ?>
+					<strong><?php echo esc_html__( 'Stage 7 active:', 'archondigital-autoblog' ); ?></strong>
+					<?php echo esc_html__( 'Single-article draft generation, deterministic SEO & readability intelligence, and safe Yoast/Rank Math metadata integration work across editions. Web Research, Bulk Generation, Quality Gate Publishing & Scheduling, AI SEO recommendations, internal linking discovery, and persistent SEO history are enabled on Premium.', 'archondigital-autoblog' ); ?>
 				</p>
 			</div>
 
@@ -75,11 +111,19 @@ final class Dashboard {
 								<?php echo $schema_ok ? esc_html__( 'Up to date', 'archondigital-autoblog' ) : esc_html__( 'Migration pending', 'archondigital-autoblog' ); ?>
 							</span>
 						</dd>
-						<dt><?php echo esc_html__( 'Edition (internal test config)', 'archondigital-autoblog' ); ?></dt>
+						<dt><?php echo esc_html__( 'Edition & License', 'archondigital-autoblog' ); ?></dt>
 						<dd>
 							<span class="adab-badge adab-badge--edition"><?php echo esc_html( strtoupper( $edition ) ); ?></span>
+							<span class="adab-badge adab-badge--<?php echo $features->is_premium() ? 'ok' : 'edition'; ?>">
+								<?php echo esc_html( str_replace( '_', ' ', $features->license_status() ) ); ?>
+							</span>
 						</dd>
 					</dl>
+					<p>
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::LICENSE_SLUG ) ); ?>" class="button button-secondary">
+							<?php echo esc_html__( 'Manage License', 'archondigital-autoblog' ); ?>
+						</a>
+					</p>
 				</section>
 
 				<section class="adab-card">
@@ -120,9 +164,138 @@ final class Dashboard {
 
 				<section class="adab-card">
 					<h2><?php echo esc_html__( 'Providers', 'archondigital-autoblog' ); ?></h2>
+					<?php if ( $active_ready ) : ?>
+						<?php
+						$active_adapter = $provider_reg->get( (string) $active_provider );
+						?>
+						<p>
+							<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Active', 'archondigital-autoblog' ); ?></span>
+							<?php echo esc_html( $active_adapter ? $active_adapter->label() : (string) $active_provider ); ?>
+							· <code><?php echo esc_html( (string) $active_cfg['model'] ); ?></code>
+						</p>
+						<p>
+							<?php
+							printf(
+								/* translators: %d: number of configured providers */
+								esc_html__( 'Encrypted API keys stored: %d of 2.', 'archondigital-autoblog' ),
+								(int) $configured_count
+							);
+							?>
+						</p>
+					<?php else : ?>
+						<p>
+							<span class="adab-badge adab-badge--edition"><?php echo esc_html__( 'Not configured', 'archondigital-autoblog' ); ?></span>
+							<?php
+							if ( $active_provider !== null && is_array( $active_cfg ) ) {
+								$active_adapter = $provider_reg->get( $active_provider );
+								printf(
+									/* translators: %s: active provider display name */
+									esc_html__( 'Active provider (%s) has no API key stored yet.', 'archondigital-autoblog' ),
+									esc_html( $active_adapter ? $active_adapter->label() : $active_provider )
+								);
+							} elseif ( $configured_count > 0 ) {
+								printf(
+									/* translators: %d: number of configured providers */
+									esc_html__( 'No active provider selected (%d encrypted key stored).', 'archondigital-autoblog' ),
+									(int) $configured_count
+								);
+							} else {
+								echo esc_html__( 'Configure Gemini or OpenAI BYOK keys in the Providers screen.', 'archondigital-autoblog' );
+							}
+							?>
+						</p>
+					<?php endif; ?>
 					<p>
-						<span class="adab-badge adab-badge--edition"><?php echo esc_html__( 'Not configured', 'archondigital-autoblog' ); ?></span>
-						<?php echo esc_html__( 'Provider configuration arrives in Stage 2. No API keys are stored in this stage.', 'archondigital-autoblog' ); ?>
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::PROVIDERS_SLUG ) ); ?>" class="button button-secondary">
+							<?php echo esc_html__( 'Manage Providers', 'archondigital-autoblog' ); ?>
+						</a>
+					</p>
+				</section>
+
+				<section class="adab-card">
+					<h2><?php echo esc_html__( 'Web Research (Stage 4)', 'archondigital-autoblog' ); ?></h2>
+					<p>
+						<span class="adab-badge adab-badge--edition">
+							<?php echo $res_entitled ? esc_html__( 'Premium Active', 'archondigital-autoblog' ) : esc_html__( 'Premium Feature', 'archondigital-autoblog' ); ?>
+						</span>
+					</p>
+					<?php if ( $res_ready ) : ?>
+						<?php $res_adapter = $res_reg->get( (string) $res_active ); ?>
+						<p>
+							<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Research Ready', 'archondigital-autoblog' ); ?></span>
+							<?php echo esc_html( $res_adapter ? $res_adapter->label() : (string) $res_active ); ?>
+						</p>
+					<?php else : ?>
+						<p>
+							<span class="adab-badge adab-badge--edition"><?php echo esc_html__( 'Research Not Configured', 'archondigital-autoblog' ); ?></span>
+							<?php echo esc_html__( 'Configure Tavily BYOK on Providers to enable Web Research. AI-only mode remains usable without Tavily.', 'archondigital-autoblog' ); ?>
+						</p>
+					<?php endif; ?>
+				</section>
+
+				<section class="adab-card">
+					<h2><?php echo esc_html__( 'Bulk Generation (Stage 5)', 'archondigital-autoblog' ); ?></h2>
+					<p>
+						<span class="adab-badge adab-badge--edition">
+							<?php echo $bulk_entitled ? esc_html__( 'Premium Active', 'archondigital-autoblog' ) : esc_html__( 'Premium Feature', 'archondigital-autoblog' ); ?>
+						</span>
+					</p>
+					<p>
+						<?php
+						echo $bulk_entitled
+							? esc_html__( 'Bulk keyword batches run one queued job per cron/manual step and save WordPress Drafts only.', 'archondigital-autoblog' )
+							: esc_html__( 'Bulk generation requires the Premium edition. Single-article AI-only drafts remain available.', 'archondigital-autoblog' );
+						?>
+					</p>
+					<p>
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::BULK_SLUG ) ); ?>" class="button button-secondary">
+							<?php echo esc_html__( 'Open Bulk Generate', 'archondigital-autoblog' ); ?>
+						</a>
+					</p>
+				</section>
+
+				<section class="adab-card">
+					<h2><?php echo esc_html__( 'Publishing & Scheduling (Stage 6)', 'archondigital-autoblog' ); ?></h2>
+					<p>
+						<span class="adab-badge adab-badge--edition">
+							<?php echo $pub_entitled ? esc_html__( 'Premium Active', 'archondigital-autoblog' ) : esc_html__( 'Premium Feature', 'archondigital-autoblog' ); ?>
+						</span>
+						<span class="adab-badge <?php echo $auto_publish_on ? 'adab-badge--warn' : 'adab-badge--ok'; ?>">
+							<?php echo $auto_publish_on ? esc_html__( 'Auto-Publish: ON', 'archondigital-autoblog' ) : esc_html__( 'Default: Manual Draft', 'archondigital-autoblog' ); ?>
+						</span>
+					</p>
+					<p>
+						<?php
+						echo $pub_entitled
+							? esc_html__( 'Native WordPress scheduling, sequential bulk scheduling, and mandatory Quality Gate checks are active.', 'archondigital-autoblog' )
+							: esc_html__( 'Scheduled and automated publishing require Premium. Manual WordPress Draft remains default.', 'archondigital-autoblog' );
+						?>
+					</p>
+					<p>
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::PUBLISHING_SLUG ) ); ?>" class="button button-secondary">
+							<?php echo esc_html__( 'Open Publishing & Scheduling', 'archondigital-autoblog' ); ?>
+						</a>
+					</p>
+				</section>
+
+				<section class="adab-card">
+					<h2><?php echo esc_html__( 'SEO Intelligence (Stage 7)', 'archondigital-autoblog' ); ?></h2>
+					<p>
+						<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Core Checks Active', 'archondigital-autoblog' ); ?></span>
+						<span class="adab-badge adab-badge--edition">
+							<?php echo $seo_ai_entitled ? esc_html__( 'AI + History Active', 'archondigital-autoblog' ) : esc_html__( 'Free Core Active', 'archondigital-autoblog' ); ?>
+						</span>
+					</p>
+					<dl>
+						<dt><?php echo esc_html__( 'Detected SEO Plugin Target', 'archondigital-autoblog' ); ?></dt>
+						<dd><code><?php echo esc_html( (string) $seo_integration['resolved_target'] ); ?></code></dd>
+						<dt><?php echo esc_html__( 'Stored Analysis Snapshots', 'archondigital-autoblog' ); ?></dt>
+						<dd><?php echo esc_html( (string) $seo_hist_count ); ?></dd>
+					</dl>
+					<p>
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::SEO_SLUG ) ); ?>" class="button button-secondary">
+							<?php echo esc_html__( 'Open SEO Intelligence', 'archondigital-autoblog' ); ?>
+						</a>
 					</p>
 				</section>
 			</div>

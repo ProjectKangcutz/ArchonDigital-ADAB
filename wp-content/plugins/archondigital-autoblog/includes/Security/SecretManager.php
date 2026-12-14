@@ -25,14 +25,6 @@ namespace ArchonDigital\AutoBlog\Security;
 
 defined( 'ABSPATH' ) || exit;
 
-/** Thrown when no key/algorithm is available; callers must fail closed. */
-class SecretUnavailableException extends \RuntimeException {
-}
-
-/** Thrown on any authentication/format failure during decryption. */
-class SecretDecryptionException extends \RuntimeException {
-}
-
 final class SecretManager {
 
 	public const ALG_SODIUM = 'sodium-xchacha20poly1305-ietf';
@@ -195,7 +187,7 @@ final class SecretManager {
 			$iv         = random_bytes( 12 );
 			$tag        = '';
 			$ciphertext = openssl_encrypt( $plaintext, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag );
-			if ( $ciphertext === false ) {
+			if ( $ciphertext === false || ! is_string( $tag ) || strlen( $tag ) !== 16 ) {
 				throw new SecretUnavailableException( 'Secret encryption failed.' );
 			}
 			return array(
@@ -226,9 +218,13 @@ final class SecretManager {
 		}
 
 		$v          = isset( $payload['v'] ) ? (int) $payload['v'] : 0;
-		$alg        = isset( $payload['alg'] ) ? (string) $payload['alg'] : '';
-		$nonce      = isset( $payload['nonce'] ) ? base64_decode( (string) $payload['nonce'], true ) : false;
-		$ciphertext = isset( $payload['ciphertext'] ) ? base64_decode( (string) $payload['ciphertext'], true ) : false;
+		$alg        = isset( $payload['alg'] ) && is_string( $payload['alg'] ) ? $payload['alg'] : '';
+		$nonce      = isset( $payload['nonce'] ) && is_string( $payload['nonce'] )
+			? base64_decode( $payload['nonce'], true )
+			: false;
+		$ciphertext = isset( $payload['ciphertext'] ) && is_string( $payload['ciphertext'] )
+			? base64_decode( $payload['ciphertext'], true )
+			: false;
 		$tag        = null;
 		if ( isset( $payload['tag'] ) && is_string( $payload['tag'] ) && $payload['tag'] !== '' ) {
 			$tag = base64_decode( $payload['tag'], true );
@@ -253,7 +249,10 @@ final class SecretManager {
 			}
 
 			if ( $alg === self::ALG_OPENSSL ) {
-				if ( ! self::openssl_available() || $tag === false || strlen( $nonce ) !== 12 ) {
+				if ( ! self::openssl_available()
+					|| ! is_string( $tag )
+					|| strlen( $tag ) !== 16
+					|| strlen( $nonce ) !== 12 ) {
 					throw new SecretDecryptionException( 'Secret decryption failed.' );
 				}
 				$plain = openssl_decrypt( $ciphertext, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $nonce, $tag );

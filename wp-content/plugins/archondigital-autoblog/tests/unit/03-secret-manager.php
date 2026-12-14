@@ -54,7 +54,8 @@ if ( SecretManager::openssl_available() ) {
 	$p       = $openssl->encrypt( $secret );
 	$runner->assert_same( SecretManager::ALG_OPENSSL, $p['alg'], 'openssl algorithm recorded' );
 	$runner->assert( is_string( $p['tag'] ) && $p['tag'] !== '', 'openssl tag stored separately' );
-	$runner->assert_same( $secret, $openssl->decrypt( $p ), 'openssl AES-256-GCM roundtrip' );
+	$runner->assert_same( 16, strlen( base64_decode( $p['tag'], true ) ), 'openssl valid tag is 16 bytes' );
+	$runner->assert_same( $secret, $openssl->decrypt( $p ), 'openssl AES-256-GCM roundtrip with valid tag' );
 	$runner->assert_same( $secret, $sm->decrypt( $p ), 'cross-instance openssl decrypt (payload-driven)' );
 } else {
 	echo "  SKIP  openssl AES-256-GCM not available on this host\n";
@@ -85,6 +86,44 @@ if ( SecretManager::openssl_available() ) {
 		$runner->assert( false, 'invalid authentication tag rejected' );
 	} catch ( SecretDecryptionException $e ) {
 		$runner->assert( true, 'invalid authentication tag rejected' );
+	}
+
+	$missing_tag = $op;
+	unset( $missing_tag['tag'] );
+	try {
+		$openssl->decrypt( $missing_tag );
+		$runner->assert( false, 'missing openssl tag rejected' );
+	} catch ( SecretDecryptionException $e ) {
+		$runner->assert( true, 'missing openssl tag rejected' );
+	}
+
+	$empty_tag        = $op;
+	$empty_tag['tag'] = '';
+	try {
+		$openssl->decrypt( $empty_tag );
+		$runner->assert( false, 'empty openssl tag rejected' );
+	} catch ( SecretDecryptionException $e ) {
+		$runner->assert( true, 'empty openssl tag rejected' );
+	}
+
+	foreach ( array( 8, 15, 24 ) as $bad_len ) {
+		$len_tag        = $op;
+		$len_tag['tag'] = base64_encode( random_bytes( $bad_len ) );
+		try {
+			$openssl->decrypt( $len_tag );
+			$runner->assert( false, "invalid openssl tag length ({$bad_len} bytes) rejected" );
+		} catch ( SecretDecryptionException $e ) {
+			$runner->assert( true, "invalid openssl tag length ({$bad_len} bytes) rejected" );
+		}
+	}
+
+	$non_b64_tag        = $op;
+	$non_b64_tag['tag'] = 'not-base64!!!';
+	try {
+		$openssl->decrypt( $non_b64_tag );
+		$runner->assert( false, 'non-base64 openssl tag rejected' );
+	} catch ( SecretDecryptionException $e ) {
+		$runner->assert( true, 'non-base64 openssl tag rejected' );
 	}
 }
 

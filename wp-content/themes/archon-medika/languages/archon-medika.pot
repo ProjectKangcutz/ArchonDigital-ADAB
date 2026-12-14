@@ -1,0 +1,58 @@
+# Copyright (C) 2026 Archon Medika
+# This file is distributed under the GNU General Public License v2 or later.
+msgid ""
+msgstr ""
+"Project-Id-Version: Archon Medika 1.0.0\n"
+"Report-Msgid-Bugs-To: https://archonmedika.example\n"
+"POT-Creation-Date: 2026-12-11 00:00+0000\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"PO-Revision-Date: 2026-12-11 00:00+0000\n"
+"Last-Translator: Archon Digital <https://archondigital.web.id/>\n"
+"Language-Team: Indonesian\n"
+"X-Domain: archon-medika\n"
+
+#: inc/setup.php
+msgid "Primary Navigation"
+msgstr ""
+
+#: inc/setup.php
+msgid "Footer Navigation"
+msgstr ""
+
+#: inc/setup.php
+msgid "Footer Categories"
+msgstr ""
+
+#: inc/setup.php
+msgid "Footer Legal Links"
+msgstr ""
+
+#: inc/customizer.php
+msgid "Pengaturan Archon Medika"
+msgstr ""
+
+#: inc/customizer.php
+msgid "Tampilkan Kredit Pengembang (Archon Digital)"
+msgstr ""
+
+#: inc/integrations/woocommerce.php
+msgid "Memerlukan Resep Dokter"
+msgstr ""
+
+#: template-parts/home/section-hero.php
+msgid "Solusi Kesehatan Keluarga Anda, Lebih Mudah dan Dekat."
+msgstr ""
+
+#: template-parts/home/section-categories.php
+msgid "Temukan Produk Berdasarkan Kebutuhan"
+msgstr ""
+
+#: template-parts/home/section-featured-products.php
+msgid "Produk Pilihan Archon Medika"
+msgstr ""
+
+#: template-parts/footer/site-footer.php
+msgid "Website dikembangkan oleh %s"
+msgstr ""

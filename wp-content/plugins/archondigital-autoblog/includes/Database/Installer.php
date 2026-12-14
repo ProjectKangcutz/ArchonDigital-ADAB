@@ -63,6 +63,248 @@ final class Installer {
 	}
 
 	/**
+	 * Upgrade usage_logs to schema v2 (adds `model` column + index).
+	 * Idempotent via dbDelta(); preserves all existing Stage 1 rows and
+	 * leaves the other nine tables untouched.
+	 *
+	 * @return string[] Human-readable dbDelta result messages.
+	 * @throws \RuntimeException When the database layer reports an error.
+	 */
+	public static function install_schema_v2(): array {
+		if ( ! function_exists( 'dbDelta' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		}
+
+		global $wpdb;
+		$collate = Database::charset_collate();
+		$table   = Database::table_name( 'usage_logs' );
+		$lines   = array();
+		foreach ( self::schema_v2_usage_logs() as $line ) {
+			$lines[] = '  ' . $line;
+		}
+
+		$sql    = "CREATE TABLE {$table} (\n" . implode( ",\n", $lines ) . "\n) ENGINE=InnoDB {$collate};";
+		$result = dbDelta( array( $sql ) );
+
+		if ( $wpdb->last_error ) {
+			$message          = $wpdb->last_error;
+			$wpdb->last_error = '';
+			throw new \RuntimeException( 'dbDelta v2 failed: ' . $message );
+		}
+
+		self::ensure_innodb();
+
+		return is_array( $result ) ? $result : array();
+	}
+
+	/**
+	 * Upgrade `articles` to schema v3 (adds nullable `idempotency_key` + UNIQUE).
+	 * Idempotent via dbDelta(); preserves all existing Stage 1/2 rows and
+	 * leaves the other nine tables untouched.
+	 *
+	 * @return string[] Human-readable dbDelta result messages.
+	 * @throws \RuntimeException When the database layer reports an error.
+	 */
+	public static function install_schema_v3(): array {
+		if ( ! function_exists( 'dbDelta' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		}
+
+		global $wpdb;
+		$collate = Database::charset_collate();
+		$table   = Database::table_name( 'articles' );
+		$lines   = array();
+		foreach ( self::schema_v3_articles() as $line ) {
+			$lines[] = '  ' . $line;
+		}
+
+		$sql    = "CREATE TABLE {$table} (\n" . implode( ",\n", $lines ) . "\n) ENGINE=InnoDB {$collate};";
+		$result = dbDelta( array( $sql ) );
+
+		if ( $wpdb->last_error ) {
+			$message          = $wpdb->last_error;
+			$wpdb->last_error = '';
+			throw new \RuntimeException( 'dbDelta v3 failed: ' . $message );
+		}
+
+		self::ensure_innodb();
+
+		return is_array( $result ) ? $result : array();
+	}
+
+	/**
+	 * Upgrade `research_sources` to schema v4 (nullable article_id, provider,
+	 * research_token, extracted_content, published_date, fetched_at, and
+	 * session/article indexes). Idempotent via dbDelta(); preserves all existing
+	 * Stage 1–3 rows and leaves the other nine tables untouched.
+	 *
+	 * @return string[] Human-readable dbDelta result messages.
+	 * @throws \RuntimeException When the database layer reports an error.
+	 */
+	public static function install_schema_v4(): array {
+		if ( ! function_exists( 'dbDelta' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		}
+
+		global $wpdb;
+		$collate = Database::charset_collate();
+		$table   = Database::table_name( 'research_sources' );
+		$lines   = array();
+		foreach ( self::schema_v4_research_sources() as $line ) {
+			$lines[] = '  ' . $line;
+		}
+
+		$sql    = "CREATE TABLE {$table} (\n" . implode( ",\n", $lines ) . "\n) ENGINE=InnoDB {$collate};";
+		$result = dbDelta( array( $sql ) );
+
+		if ( $wpdb->last_error ) {
+			$message          = $wpdb->last_error;
+			$wpdb->last_error = '';
+			throw new \RuntimeException( 'dbDelta v4 failed: ' . $message );
+		}
+
+		$messages = is_array( $result ) ? $result : array();
+
+		// WordPress dbDelta() does not modify NULLability on existing columns
+		// when the base column type matches. Explicitly upgrade `article_id` from
+		// NOT NULL (schema v1..v3) to NULL (schema v4) when needed.
+		$is_nullable = $wpdb->get_var(
+			$wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				"SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = 'article_id'",
+				$table
+			)
+		);
+		if ( $is_nullable !== null && strtoupper( (string) $is_nullable ) !== 'YES' ) {
+			$wpdb->last_error = '';
+			$wpdb->query( "ALTER TABLE `{$table}` MODIFY COLUMN `article_id` BIGINT UNSIGNED NULL" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			if ( $wpdb->last_error ) {
+				$message          = $wpdb->last_error;
+				$wpdb->last_error = '';
+				throw new \RuntimeException( 'Schema v4 ALTER research_sources.article_id failed: ' . $message );
+			}
+			$messages[] = "Changed column {$table}.article_id to NULL";
+		}
+
+		self::ensure_innodb();
+
+		return $messages;
+	}
+
+	/**
+	 * Upgrade `batches`, `jobs`, and `research_sources` to schema v5 for Stage 5
+	 * Bulk Generation & Batch Processing. Idempotent via dbDelta(); preserves
+	 * all Stage 1–4 rows and leaves the other seven tables untouched.
+	 *
+	 * @return string[] Human-readable dbDelta result messages.
+	 * @throws \RuntimeException When the database layer reports an error.
+	 */
+	public static function install_schema_v5(): array {
+		if ( ! function_exists( 'dbDelta' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		}
+
+		global $wpdb;
+		$collate = Database::charset_collate();
+		$tables  = array(
+			'batches'          => self::schema_v5_batches(),
+			'jobs'             => self::schema_v5_jobs(),
+			'research_sources' => self::schema_v5_research_sources(),
+		);
+
+		$sql = array();
+		foreach ( $tables as $short => $columns ) {
+			$table = Database::table_name( $short );
+			$lines = array();
+			foreach ( $columns as $line ) {
+				$lines[] = '  ' . $line;
+			}
+			$sql[] = "CREATE TABLE {$table} (\n" . implode( ",\n", $lines ) . "\n) ENGINE=InnoDB {$collate};";
+		}
+
+		$result = dbDelta( $sql );
+
+		if ( $wpdb->last_error ) {
+			$message          = $wpdb->last_error;
+			$wpdb->last_error = '';
+			throw new \RuntimeException( 'dbDelta v5 failed: ' . $message );
+		}
+
+		self::ensure_innodb();
+
+		return is_array( $result ) ? $result : array();
+	}
+
+	/**
+	 * Create `publication_events` audit table in schema v6 for Stage 6
+	 * Publishing & Scheduling Engine. Idempotent via dbDelta(); preserves all
+	 * Stage 1–5 data.
+	 *
+	 * @return string[] Human-readable dbDelta result messages.
+	 * @throws \RuntimeException When the database layer reports an error.
+	 */
+	public static function install_schema_v6(): array {
+		if ( ! function_exists( 'dbDelta' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		}
+
+		global $wpdb;
+		$collate = Database::charset_collate();
+		$table   = Database::table_name( 'publication_events' );
+		$lines   = array();
+		foreach ( self::schema_v6_publication_events() as $line ) {
+			$lines[] = '  ' . $line;
+		}
+
+		$sql    = "CREATE TABLE {$table} (\n" . implode( ",\n", $lines ) . "\n) ENGINE=InnoDB {$collate};";
+		$result = dbDelta( array( $sql ) );
+
+		if ( $wpdb->last_error ) {
+			$message          = $wpdb->last_error;
+			$wpdb->last_error = '';
+			throw new \RuntimeException( 'dbDelta v6 failed: ' . $message );
+		}
+
+		self::ensure_innodb();
+
+		return is_array( $result ) ? $result : array();
+	}
+
+	/**
+	 * Upgrade to schema v7 by creating `adab_seo_analyses` for Stage 7 SEO
+	 * Optimization & Content Intelligence. Idempotent via dbDelta(); leaves
+	 * all Stage 1-6 tables and existing rows completely untouched.
+	 *
+	 * @return string[] Human-readable dbDelta result messages.
+	 * @throws \RuntimeException When the database layer reports an error.
+	 */
+	public static function install_schema_v7(): array {
+		if ( ! function_exists( 'dbDelta' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		}
+
+		global $wpdb;
+		$collate = Database::charset_collate();
+		$table   = Database::table_name( 'seo_analyses' );
+		$lines   = array();
+		foreach ( self::schema_v7_seo_analyses() as $line ) {
+			$lines[] = '  ' . $line;
+		}
+
+		$sql    = "CREATE TABLE {$table} (\n" . implode( ",\n", $lines ) . "\n) ENGINE=InnoDB {$collate};";
+		$result = dbDelta( array( $sql ) );
+
+		if ( $wpdb->last_error ) {
+			$message          = $wpdb->last_error;
+			$wpdb->last_error = '';
+			throw new \RuntimeException( 'dbDelta v7 failed: ' . $message );
+		}
+
+		self::ensure_innodb();
+
+		return is_array( $result ) ? $result : array();
+	}
+
+	/**
 	 * Safety net: force InnoDB on any plugin table whose engine drifted
 	 * (dbDelta preserves engines on ALTER, but a table pre-created by
 	 * other means could differ). Runs only during install/migration.
@@ -171,7 +413,7 @@ final class Installer {
 			),
 			'research_sources' => array(
 				$id,
-				'article_id BIGINT UNSIGNED NOT NULL',
+				self::research_article_id_column_v1(),
 				'job_id BIGINT UNSIGNED NULL',
 				'url_hash CHAR(64) NOT NULL',
 				'source_url TEXT NOT NULL',
@@ -258,5 +500,270 @@ final class Installer {
 				'KEY idx_batches_created (created_at)',
 			),
 		);
+	}
+
+	/**
+	 * Schema v2 definition for `usage_logs`.
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v2_usage_logs(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'provider VARCHAR(64) NOT NULL',
+			'model VARCHAR(128) NULL',
+			'job_id BIGINT UNSIGNED NULL',
+			'article_id BIGINT UNSIGNED NULL',
+			'operation VARCHAR(64) NOT NULL',
+			'tokens_in INT UNSIGNED NULL',
+			'tokens_out INT UNSIGNED NULL',
+			'units DECIMAL(12,6) NULL',
+			'cost_usd DECIMAL(12,6) NULL',
+			'duration_ms INT UNSIGNED NULL',
+			"status VARCHAR(32) NOT NULL DEFAULT 'success'",
+			'created_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'KEY idx_usage_provider_created (provider, created_at)',
+			'KEY idx_usage_model_created (model, created_at)',
+			'KEY idx_usage_job (job_id)',
+		);
+	}
+
+	/**
+	 * Schema v3 definition for `articles`.
+	 *
+	 * Nullable `idempotency_key` allows existing Stage 1/2 rows to stay valid
+	 * (MySQL/MariaDB allow multiple NULLs in a UNIQUE index) while enforcing
+	 * strict uniqueness for Stage 3 generation tokens.
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v3_articles(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'job_id BIGINT UNSIGNED NULL',
+			'keyword_id BIGINT UNSIGNED NULL',
+			'idempotency_key VARCHAR(64) NULL',
+			'title VARCHAR(255) NOT NULL',
+			'slug VARCHAR(191) NULL',
+			'content LONGTEXT NULL',
+			'excerpt TEXT NULL',
+			"status VARCHAR(32) NOT NULL DEFAULT 'draft'",
+			'public_post_id BIGINT UNSIGNED NULL',
+			'seo_title VARCHAR(255) NULL',
+			'seo_description VARCHAR(512) NULL',
+			'created_at DATETIME NOT NULL',
+			'updated_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'UNIQUE KEY uq_articles_idempotency (idempotency_key)',
+			'KEY idx_articles_job (job_id)',
+			'KEY idx_articles_keyword (keyword_id)',
+			'KEY idx_articles_status (status)',
+			'KEY idx_articles_public_post (public_post_id)',
+		);
+	}
+
+	/**
+	 * Schema v4 definition for `research_sources`.
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v4_research_sources(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'article_id BIGINT UNSIGNED NULL',
+			'job_id BIGINT UNSIGNED NULL',
+			"provider VARCHAR(64) NOT NULL DEFAULT 'tavily'",
+			'research_token VARCHAR(64) NULL',
+			'url_hash CHAR(64) NOT NULL',
+			'source_url TEXT NOT NULL',
+			'title VARCHAR(255) NULL',
+			'snippet TEXT NULL',
+			'extracted_content LONGTEXT NULL',
+			'domain VARCHAR(191) NULL',
+			'relevance_score DECIMAL(5,4) NULL',
+			'published_date VARCHAR(64) NULL',
+			'fetched_at DATETIME NULL',
+			'created_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'UNIQUE KEY uq_source_per_article (article_id, url_hash)',
+			'UNIQUE KEY uq_source_per_session (research_token, url_hash)',
+			'KEY idx_research_article (article_id)',
+			'KEY idx_research_token (research_token)',
+		);
+	}
+
+	/**
+	 * Schema v5 definition for `batches`.
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v5_batches(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'user_id BIGINT UNSIGNED NOT NULL DEFAULT 0',
+			'name VARCHAR(191) NOT NULL',
+			"status VARCHAR(32) NOT NULL DEFAULT 'pending'",
+			'total_jobs INT UNSIGNED NOT NULL DEFAULT 0',
+			'completed_jobs INT UNSIGNED NOT NULL DEFAULT 0',
+			'failed_jobs INT UNSIGNED NOT NULL DEFAULT 0',
+			'cancelled_jobs INT UNSIGNED NOT NULL DEFAULT 0',
+			'settings_json LONGTEXT NULL',
+			'created_at DATETIME NOT NULL',
+			'updated_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'KEY idx_batches_status (status)',
+			'KEY idx_batches_created (created_at)',
+			'KEY idx_batches_user (user_id)',
+		);
+	}
+
+	/**
+	 * Schema v5 definition for `jobs`.
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v5_jobs(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'batch_id BIGINT UNSIGNED NULL',
+			'keyword_id BIGINT UNSIGNED NULL',
+			'article_id BIGINT UNSIGNED NULL',
+			'idempotency_key VARCHAR(191) NOT NULL',
+			"status VARCHAR(32) NOT NULL DEFAULT 'queued'",
+			'priority INT NOT NULL DEFAULT 0',
+			'attempts INT UNSIGNED NOT NULL DEFAULT 0',
+			'max_attempts INT UNSIGNED NOT NULL DEFAULT 3',
+			'locked_by VARCHAR(64) NULL',
+			'locked_at DATETIME NULL',
+			'error_code VARCHAR(64) NULL',
+			'last_error TEXT NULL',
+			'payload_json LONGTEXT NULL',
+			'scheduled_at DATETIME NULL',
+			'started_at DATETIME NULL',
+			'finished_at DATETIME NULL',
+			'created_at DATETIME NOT NULL',
+			'updated_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'UNIQUE KEY uq_jobs_idempotency_key (idempotency_key)',
+			'KEY idx_jobs_status_priority (status, priority)',
+			'KEY idx_jobs_batch (batch_id)',
+			'KEY idx_jobs_keyword (keyword_id)',
+			'KEY idx_jobs_scheduled (scheduled_at)',
+			'KEY idx_jobs_batch_status (batch_id, status, priority, id)',
+			'KEY idx_jobs_lock (status, locked_at)',
+			'KEY idx_jobs_article (article_id)',
+		);
+	}
+
+	/**
+	 * Schema v5 definition for `research_sources` (adds idx_research_job).
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v5_research_sources(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'article_id BIGINT UNSIGNED NULL',
+			'job_id BIGINT UNSIGNED NULL',
+			"provider VARCHAR(64) NOT NULL DEFAULT 'tavily'",
+			'research_token VARCHAR(64) NULL',
+			'url_hash CHAR(64) NOT NULL',
+			'source_url TEXT NOT NULL',
+			'title VARCHAR(255) NULL',
+			'snippet TEXT NULL',
+			'extracted_content LONGTEXT NULL',
+			'domain VARCHAR(191) NULL',
+			'relevance_score DECIMAL(5,4) NULL',
+			'published_date VARCHAR(64) NULL',
+			'fetched_at DATETIME NULL',
+			'created_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'UNIQUE KEY uq_source_per_article (article_id, url_hash)',
+			'UNIQUE KEY uq_source_per_session (research_token, url_hash)',
+			'KEY idx_research_article (article_id)',
+			'KEY idx_research_token (research_token)',
+			'KEY idx_research_job (job_id)',
+		);
+	}
+
+	/**
+	 * Schema v6 definition for `publication_events` audit log.
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v6_publication_events(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'article_id BIGINT UNSIGNED NOT NULL',
+			'batch_id BIGINT UNSIGNED NULL',
+			'event_type VARCHAR(64) NOT NULL',
+			'previous_status VARCHAR(32) NOT NULL',
+			'new_status VARCHAR(32) NOT NULL',
+			'scheduled_at DATETIME NULL',
+			'result VARCHAR(32) NOT NULL',
+			'error_code VARCHAR(64) NULL',
+			'error_message TEXT NULL',
+			'actor_user_id BIGINT UNSIGNED NULL',
+			'created_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'KEY idx_pub_events_article (article_id, created_at)',
+			'KEY idx_pub_events_batch (batch_id, created_at)',
+			'KEY idx_pub_events_type_created (event_type, created_at)',
+			'KEY idx_pub_events_result_created (result, created_at)',
+		);
+	}
+
+	/**
+	 * Schema v7 definition for `seo_analyses` (Stage 7 SEO analysis snapshots).
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v7_seo_analyses(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'post_id BIGINT UNSIGNED NOT NULL',
+			'user_id BIGINT UNSIGNED NOT NULL DEFAULT 0',
+			'analysis_version VARCHAR(32) NOT NULL',
+			'content_hash CHAR(64) NOT NULL',
+			'overall_score DECIMAL(5,2) NULL',
+			'status VARCHAR(20) NOT NULL',
+			'results_json LONGTEXT NOT NULL',
+			'recommendations_json LONGTEXT NULL',
+			'created_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'KEY idx_seo_post_created (post_id, created_at)',
+			'KEY idx_seo_user_created (user_id, created_at)',
+			'KEY idx_seo_content_hash (content_hash)',
+		);
+	}
+
+	/**
+	 * Keep `install_schema_v1()` idempotent when called on an already-v4 database
+	 * without downgrading `research_sources.article_id` back to NOT NULL.
+	 */
+	private static function research_article_id_column_v1(): string {
+		global $wpdb;
+		if ( isset( $wpdb ) && Database::table_exists( 'research_sources' ) ) {
+			$table = Database::table_name( 'research_sources' );
+			$rows  = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT COLUMN_NAME, IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME IN ('article_id', 'research_token')", // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+					$table
+				),
+				ARRAY_A
+			);
+			if ( is_array( $rows ) ) {
+				foreach ( $rows as $row ) {
+					if ( ( $row['COLUMN_NAME'] ?? '' ) === 'research_token' ) {
+						return 'article_id BIGINT UNSIGNED NULL';
+					}
+					if ( ( $row['COLUMN_NAME'] ?? '' ) === 'article_id' && strtoupper( (string) ( $row['IS_NULLABLE'] ?? '' ) ) === 'YES' ) {
+						return 'article_id BIGINT UNSIGNED NULL';
+					}
+				}
+			}
+		}
+		return 'article_id BIGINT UNSIGNED NOT NULL';
 	}
 }

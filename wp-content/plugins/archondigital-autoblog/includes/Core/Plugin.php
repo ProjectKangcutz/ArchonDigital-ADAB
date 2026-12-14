@@ -9,7 +9,11 @@
 namespace ArchonDigital\AutoBlog\Core;
 
 use ArchonDigital\AutoBlog\Admin\Admin;
+use ArchonDigital\AutoBlog\Bulk\BatchCronDispatcher;
+use ArchonDigital\AutoBlog\License\LicenseCronScheduler;
+use ArchonDigital\AutoBlog\License\UpdateGuard;
 use ArchonDigital\AutoBlog\Logging\Logger;
+use ArchonDigital\AutoBlog\Publishing\PublishingHooks;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -24,6 +28,10 @@ final class Plugin {
 		self::$booted = true;
 
 		add_action( 'init', array( self::class, 'load_textdomain' ) );
+		BatchCronDispatcher::register();
+		PublishingHooks::register();
+		UpdateGuard::register();
+		LicenseCronScheduler::register();
 
 		if ( is_admin() ) {
 			Admin::register();
@@ -36,9 +44,11 @@ final class Plugin {
 
 	/**
 	 * Deactivation deliberately preserves every table, option, and
-	 * capability. It only records an informational log entry.
+	 * capability. It clears pending batch and license cron schedules and logs.
 	 */
 	public static function deactivate(): void {
-		Logger::info( 'core', 'Plugin deactivated; data preserved.' );
+		BatchCronDispatcher::clear_all();
+		LicenseCronScheduler::clear_all();
+		Logger::info( 'core', 'Plugin deactivated; data preserved and cron hooks cleared.' );
 	}
 }
