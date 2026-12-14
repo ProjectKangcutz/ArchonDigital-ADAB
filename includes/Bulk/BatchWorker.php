@@ -1115,9 +1115,11 @@ final class BatchWorker {
 				'message'         => $e->getMessage(),
 			);
 		} finally {
-			if ( ! BatchTxExecutor::is_connection_poisoned( $conn ) ) {
+			try {
 				$conn->last_error = '';
 				$conn->query( $conn->prepare( 'SELECT RELEASE_LOCK( %s )', $lock_name ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			} catch ( \Throwable $e ) {
+				$conn->last_error = '';
 			}
 		}
 	}
@@ -1192,9 +1194,11 @@ final class BatchWorker {
 				'shutdown_worker' => true,
 			);
 		} finally {
-			if ( ! BatchTxExecutor::is_connection_poisoned( $conn ) ) {
+			try {
 				$conn->last_error = '';
 				$conn->query( $conn->prepare( 'SELECT RELEASE_LOCK( %s )', $lock_name ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			} catch ( \Throwable $e ) {
+				$conn->last_error = '';
 			}
 		}
 	}

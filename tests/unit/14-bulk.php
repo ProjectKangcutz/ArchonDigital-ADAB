@@ -1045,6 +1045,7 @@ try {
 	// Separate healthy connection ($wpdb) reconciles indeterminate state.
 	$c1_rec = $job_repo->reconcile_indeterminate_state( $c1_bid, $c1_job_id, $articles_repo, $wpdb );
 	$runner->assert( ! empty( $c1_rec['committed'] ) && ( $c1_rec['status'] ?? '' ) === 'already_committed_verified', '2-Conn Case 1: Healthy connection verifies server COMMIT succeeded' );
+	$runner->assert( BatchTxExecutor::is_connection_poisoned( $c1_gate_proxy ), '2-Conn Case 1: Poisoned connection stays poisoned after releasing advisory lock' );
 	BatchTxExecutor::reset_connection_poison_for_test( $c1_gate_proxy );
 
 	// --- Scenario 10: 2-Connection COMMIT Ambiguity Case 2 (Commit Rolled Back After Draft Created) ---
@@ -1517,8 +1518,15 @@ try {
 	$runner->assert_same( BatchRepository::STATUS_RUNNING, $pr_after_resume['status'] ?? '', 'Resumed batch persists status=running while all jobs remain queued' );
 	BatchCronDispatcher::clear_batch_cron_events( $pr_bid );
 
-	// 22d. Authorization: non-owner Editor denied access to Admin batch.
+	// 22d. Authorization: non-owner Editor denied access to Admin batch; explicit $user_id respected when current_user=0.
+	wp_set_current_user( 0 );
+	$auth_anon = $prem_service->authorize_batch_access( $e2e_bid, 0 );
+	$runner->assert( is_array( $auth_anon ) && ( $auth_anon['error_code'] ?? '' ) === 'forbidden', 'Anonymous caller (user_id=0, current_user=0) is denied batch access' );
+	$auth_admin_explicit = $prem_service->authorize_batch_access( $e2e_bid, $admin_id );
+	$runner->assert( $auth_admin_explicit === null, 'Admin user_id is authorized via user_can() even when global current_user is 0' );
 	if ( $editor_id > 0 && $editor_id !== $admin_id ) {
+		$auth_editor_explicit = $prem_service->authorize_batch_access( $e2e_bid, $editor_id );
+		$runner->assert( is_array( $auth_editor_explicit ) && ( $auth_editor_explicit['error_code'] ?? '' ) === 'forbidden', 'Non-owner Editor user_id is denied batch access even when global current_user is 0' );
 		wp_set_current_user( $editor_id );
 		$auth_denied = $prem_service->authorize_batch_access( $e2e_bid, $editor_id );
 		$runner->assert( is_array( $auth_denied ) && ( $auth_denied['error_code'] ?? '' ) === 'forbidden', 'Editor cannot access another user batch' );

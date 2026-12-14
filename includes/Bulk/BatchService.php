@@ -695,10 +695,15 @@ final class BatchService {
 			);
 		}
 
-		if ( Capabilities::can( Capabilities::MANAGE_SETTINGS ) ) {
+		$can_manage_settings = Capabilities::can( Capabilities::MANAGE_SETTINGS )
+			|| ( $user_id > 0 && function_exists( 'user_can' ) && user_can( $user_id, Capabilities::MANAGE_SETTINGS ) );
+		if ( $can_manage_settings ) {
 			return null;
 		}
-		if ( Capabilities::can( Capabilities::MANAGE_CONTENT ) && $user_id > 0 && (int) ( $batch['user_id'] ?? 0 ) === $user_id ) {
+
+		$can_manage_content = Capabilities::can( Capabilities::MANAGE_CONTENT )
+			|| ( $user_id > 0 && function_exists( 'user_can' ) && user_can( $user_id, Capabilities::MANAGE_CONTENT ) );
+		if ( $can_manage_content && $user_id > 0 && (int) ( $batch['user_id'] ?? 0 ) === $user_id ) {
 			return null;
 		}
 
