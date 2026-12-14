@@ -750,12 +750,9 @@ final class PublishingService {
 			$article_id = (int) $resolved['article_id'];
 			$batch_id   = (int) $resolved['batch_id'];
 
-			// Allocate tentative unique slot before locking; re-verified inside lock.
-			$slot = ScheduleCalculator::allocate_next_unique_slot( $next_base_ts, $interval_secs, $tz, $occupied );
-
 			$res = $this->with_article_lock(
 				$article_id,
-				function () use ( $article_id, $batch_id, $slot, $user_id, $tz, $interval_secs, &$occupied ): array {
+				function () use ( $article_id, $batch_id, $next_base_ts, $user_id, $tz, $interval_secs, &$occupied ): array {
 					$article = $this->articles->find_by_id( $article_id );
 					if ( $article === null ) {
 						return $this->error_result( 'article_not_found', __( 'Article record missing.', 'archondigital-autoblog' ) );
@@ -793,7 +790,6 @@ final class PublishingService {
 								'event_type'      => 'quality_gate_failed',
 								'previous_status' => $prev_status,
 								'new_status'      => $prev_status,
-								'scheduled_at'    => $slot['utc_mysql'],
 								'result'          => PublicationEventRepository::RESULT_BLOCKED,
 								'error_code'      => $qg->first_error_code(),
 								'error_message'   => $qg->summary_message(),
@@ -808,22 +804,21 @@ final class PublishingService {
 						);
 					}
 
-					// Re-check live DB occupied slots at exact write moment so parallel WP posts cannot collide.
-					$live_occupied = ScheduleCalculator::get_occupied_future_timestamps( $post_id, $this->db );
+					// Allocate slot only after post eligibility & Quality Gate pass, verifying live DB occupied slots
+					// inside the lock without polluting shared $occupied before apply_wp_schedule() succeeds.
+					$live_occupied    = ScheduleCalculator::get_occupied_future_timestamps( $post_id, $this->db );
+					$working_occupied = $occupied;
 					foreach ( $live_occupied as $ts => $flag ) {
-						$occupied[ $ts ] = true;
+						$working_occupied[ $ts ] = true;
 					}
-					$final_slot = $slot;
-					if ( ScheduleCalculator::has_slot_collision( $slot['utc_timestamp'], $live_occupied ) ) {
-						$final_slot = ScheduleCalculator::allocate_next_unique_slot(
-							$slot['utc_timestamp'] + $interval_secs,
-							$interval_secs,
-							$tz,
-							$occupied
-						);
-					}
+					$final_slot = ScheduleCalculator::allocate_next_unique_slot(
+						$next_base_ts,
+						$interval_secs,
+						$tz,
+						$working_occupied
+					);
 
-					return $this->apply_wp_schedule(
+					$applied = $this->apply_wp_schedule(
 						$article_id,
 						$post_id,
 						$prev_status,
@@ -833,12 +828,19 @@ final class PublishingService {
 						$batch_id > 0 ? $batch_id : null,
 						$qg
 					);
+					if ( ! empty( $applied['ok'] ) ) {
+						$used_ts = isset( $applied['utc_timestamp'] ) ? (int) $applied['utc_timestamp'] : $final_slot['utc_timestamp'];
+						$occupied[ $used_ts ]                              = true;
+						$occupied[ (int) ( floor( $used_ts / 60 ) * 60 ) ] = true;
+					}
+
+					return $applied;
 				}
 			);
 
 			if ( ! empty( $res['ok'] ) ) {
 				$scheduled_count++;
-				$used_ts      = isset( $res['utc_timestamp'] ) ? (int) $res['utc_timestamp'] : $slot['utc_timestamp'];
+				$used_ts      = isset( $res['utc_timestamp'] ) ? (int) $res['utc_timestamp'] : (int) strtotime( (string) ( $res['scheduled_utc'] ?? '' ) . ' UTC' );
 				$next_base_ts = $used_ts + $interval_secs;
 			} else {
 				$failed_count++;

@@ -592,6 +592,78 @@ try {
 	$dup_bulk = $pub_service->schedule_bulk_articles( array( $bulk_job_ids[0] ), '2030-07-02T09:00', 60, null, $admin_id, $fixed_now );
 	$runner->assert_same( 0, (int) $dup_bulk['scheduled_count'], 'duplicate bulk scheduling of already-scheduled job is rejected' );
 
+	// Regression: apply_wp_schedule() failure must not consume a slot, and existing future slot collisions are skipped cleanly.
+	$existing_future_pid = wp_insert_post(
+		array(
+			'post_type'     => 'post',
+			'post_status'   => 'future',
+			'post_title'    => 'Pre-existing Occupied Future Slot',
+			'post_content'  => '<p>Existing scheduled content.</p>',
+			'post_date'     => '2030-09-01 11:00:00',
+			'post_date_gmt' => '2030-09-01 04:00:00',
+			'edit_date'     => true,
+			'post_author'   => $admin_id,
+		)
+	);
+	$created_posts[] = $existing_future_pid;
+
+	$r1 = $create_draft_article( array( 'title' => 'Slot Regression One Valid Guide' ) );
+	$r2 = $create_draft_article( array( 'title' => 'Slot Regression Two Fail Apply' ) );
+	$r3 = $create_draft_article( array( 'title' => 'Slot Regression Three Valid Guide' ) );
+	$r4 = $create_draft_article( array( 'title' => 'Slot Regression Four Collide Skip' ) );
+
+	$reg_job_ids = array();
+	foreach ( array( $r1, $r2, $r3, $r4 ) as $idx => $rref ) {
+		$wpdb->insert(
+			$jobs_table,
+			array(
+				'batch_id'        => $bulk_batch_id,
+				'article_id'      => $rref['article_id'],
+				'idempotency_key' => hash( 'sha256', 'stage6-slot-reg-' . $idx . '-' . bin2hex( random_bytes( 4 ) ) ),
+				'status'          => JobRepository::STATUS_COMPLETED,
+				'priority'        => 0,
+				'attempts'        => 1,
+				'max_attempts'    => 1,
+				'payload_json'    => '{}',
+				'created_at'      => $now,
+				'updated_at'      => $now,
+			)
+		); // phpcs:ignore
+		$rjid          = (int) $wpdb->insert_id;
+		$reg_job_ids[] = $rjid;
+		$wpdb->update( $articles_table, array( 'job_id' => $rjid ), array( 'id' => $rref['article_id'] ) ); // phpcs:ignore
+	}
+
+	$fail_apply_pid    = $r2['post_id'];
+	$fail_apply_filter = static function ( $maybe_empty, $postarr ) use ( $fail_apply_pid ) {
+		if ( isset( $postarr['ID'] ) && (int) $postarr['ID'] === $fail_apply_pid ) {
+			return true;
+		}
+		return $maybe_empty;
+	};
+	add_filter( 'wp_insert_post_empty_content', $fail_apply_filter, 10, 2 );
+	try {
+		$reg_run = $pub_service->schedule_bulk_articles( $reg_job_ids, '2030-09-01T09:00', 60, null, $admin_id, $fixed_now );
+	} finally {
+		remove_filter( 'wp_insert_post_empty_content', $fail_apply_filter, 10 );
+	}
+
+	$runner->assert_same( 3, (int) $reg_run['scheduled_count'], 'bulk slot regression schedules 3 valid articles' );
+	$runner->assert_same( 1, (int) $reg_run['failed_count'], 'bulk slot regression counts 1 apply_wp_schedule failure' );
+	$runner->assert_same( 'draft', get_post_status( $r2['post_id'] ), 'failed apply_wp_schedule article remains Draft' );
+
+	$rp1 = get_post( $r1['post_id'] );
+	$rp3 = get_post( $r3['post_id'] );
+	$rp4 = get_post( $r4['post_id'] );
+	$runner->assert_same( '2030-09-01 02:00:00', is_object( $rp1 ) ? (string) $rp1->post_date_gmt : '', 'regression article 1 uses 02:00:00 UTC' );
+	$runner->assert_same( '2030-09-01 03:00:00', is_object( $rp3 ) ? (string) $rp3->post_date_gmt : '', 'failed apply_wp_schedule never consumes 03:00:00 UTC slot' );
+	$runner->assert_same( '2030-09-01 05:00:00', is_object( $rp4 ) ? (string) $rp4->post_date_gmt : '', 'regression article 4 skips occupied 04:00:00 UTC collision to 05:00:00 UTC' );
+	$runner->assert(
+		is_object( $rp1 ) && is_object( $rp3 ) && is_object( $rp4 )
+			&& count( array_unique( array( (string) $rp1->post_date_gmt, (string) $rp3->post_date_gmt, (string) $rp4->post_date_gmt ) ) ) === 3,
+		'all successfully scheduled bulk articles receive distinct UTC timestamps'
+	);
+
 	// --- 10. Ownership check & PublishingPage UI rendering ----------------
 	$other_uid = wp_insert_user(
 		array(
