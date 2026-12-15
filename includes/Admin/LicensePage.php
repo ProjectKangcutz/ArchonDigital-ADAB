@@ -35,10 +35,21 @@ defined( 'ABSPATH' ) || exit;
 final class LicensePage {
 
 	/**
-	 * Render the License & Edition management screen.
-	 * Optional dependency overrides are strictly restricted to CLI test execution.
+	 * WordPress admin submenu callback for the License & Edition screen.
+	 *
+	 * Accepts zero declared parameters so WordPress hook dispatch
+	 * (`WP_Hook::do_action` passing `''`) never triggers a TypeError.
 	 */
-	public static function render(
+	public static function render(): void {
+		self::render_with_dependencies();
+	}
+
+	/**
+	 * Render the License & Edition management screen with optional test overrides.
+	 *
+	 * Dependency overrides are strictly restricted to CLI test execution.
+	 */
+	public static function render_with_dependencies(
 		?FreemiusLicenseProvider $fm_override = null,
 		?ArchonDigitalLicenseProvider $ad_override = null,
 		?int $now_override = null,
@@ -53,29 +64,23 @@ final class LicensePage {
 			return;
 		}
 
-		$is_test_ctx = EntitlementResolver::can_create_test_fixture();
-		$repo        = new LicenseRepository();
-		$state       = $repo->get();
-		$now_ts      = ( $now_override !== null && $is_test_ctx ) ? $now_override : time();
-		$secrets     = ( $secrets_override !== null && $is_test_ctx ) ? $secrets_override : SecretManager::from_config();
-		$verifier    = ( $verifier_override !== null && $is_test_ctx ) ? $verifier_override : null;
-		$site_url    = ( $site_url_override !== null && $is_test_ctx ) ? $site_url_override : null;
-
-		$resolver = ( $now_override !== null || $verifier !== null || $site_url !== null ) && $is_test_ctx
-			? EntitlementResolver::for_testing_with_repository(
-				$repo,
-				static function () use ( $now_ts ): int {
-					return $now_ts;
-				},
-				$verifier,
-				$site_url
-			)
-			: null;
-
-		$features   = new FeatureManager( $resolver );
-		$summary    = $features->entitlement_summary();
-		$fm_prov    = ( $fm_override !== null && $is_test_ctx ) ? $fm_override : new FreemiusLicenseProvider();
-		$ad_prov    = ( $ad_override !== null && $is_test_ctx ) ? $ad_override : new ArchonDigitalLicenseProvider();
+		$deps     = self::resolve_dependencies(
+			$fm_override,
+			$ad_override,
+			$now_override,
+			$secrets_override,
+			$verifier_override,
+			$site_url_override
+		);
+		$repo     = $deps['repo'];
+		$state    = $deps['state'];
+		$now_ts   = $deps['now_ts'];
+		$secrets  = $deps['secrets'];
+		$site_url = $deps['site_url'];
+		$features = $deps['features'];
+		$summary  = $deps['summary'];
+		$fm_prov  = $deps['fm_prov'];
+		$ad_prov  = $deps['ad_prov'];
 
 		$raw_provider   = (string) ( $state['provider'] ?? LicenseStatus::PROVIDER_NONE );
 		$raw_status     = (string) ( $state['status'] ?? LicenseStatus::FREE );
@@ -443,5 +448,62 @@ final class LicensePage {
 			</section>
 		</div>
 		<?php
+	}
+
+	/**
+	 * Resolve production dependencies (or CLI-only test overrides) for the License screen.
+	 *
+	 * @return array{
+	 *     repo: LicenseRepository,
+	 *     state: array<string,mixed>,
+	 *     now_ts: int,
+	 *     secrets: SecretManager,
+	 *     site_url: ?string,
+	 *     features: FeatureManager,
+	 *     summary: array<string,mixed>,
+	 *     fm_prov: FreemiusLicenseProvider,
+	 *     ad_prov: ArchonDigitalLicenseProvider
+	 * }
+	 */
+	private static function resolve_dependencies(
+		?FreemiusLicenseProvider $fm_override = null,
+		?ArchonDigitalLicenseProvider $ad_override = null,
+		?int $now_override = null,
+		?SecretManager $secrets_override = null,
+		?LicenseSignatureVerifier $verifier_override = null,
+		?string $site_url_override = null
+	): array {
+		$is_test_ctx = EntitlementResolver::can_create_test_fixture();
+		$repo        = new LicenseRepository();
+		$state       = $repo->get();
+		$now_ts      = ( $now_override !== null && $is_test_ctx ) ? $now_override : time();
+		$secrets     = ( $secrets_override !== null && $is_test_ctx ) ? $secrets_override : SecretManager::from_config();
+		$verifier    = ( $verifier_override !== null && $is_test_ctx ) ? $verifier_override : null;
+		$site_url    = ( $site_url_override !== null && $is_test_ctx ) ? $site_url_override : null;
+
+		$resolver = ( $now_override !== null || $verifier !== null || $site_url !== null ) && $is_test_ctx
+			? EntitlementResolver::for_testing_with_repository(
+				$repo,
+				static function () use ( $now_ts ): int {
+					return $now_ts;
+				},
+				$verifier,
+				$site_url
+			)
+			: null;
+
+		$features = new FeatureManager( $resolver );
+
+		return array(
+			'repo'     => $repo,
+			'state'    => $state,
+			'now_ts'   => $now_ts,
+			'secrets'  => $secrets,
+			'site_url' => $site_url,
+			'features' => $features,
+			'summary'  => $features->entitlement_summary(),
+			'fm_prov'  => ( $fm_override !== null && $is_test_ctx ) ? $fm_override : new FreemiusLicenseProvider(),
+			'ad_prov'  => ( $ad_override !== null && $is_test_ctx ) ? $ad_override : new ArchonDigitalLicenseProvider(),
+		);
 	}
 }

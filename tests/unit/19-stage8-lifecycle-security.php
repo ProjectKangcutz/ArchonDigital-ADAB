@@ -545,7 +545,7 @@ try {
 		$repo->save_instance_token( 'inst_ui_secret_xyz', 'act_test_001', $site_hash, $test_secrets );
 
 		ob_start();
-		LicensePage::render( new FreemiusLicenseProvider(), $ad_provider, $fixed_now + 3600, $test_secrets, $kp['verifier'] );
+		LicensePage::render_with_dependencies( new FreemiusLicenseProvider(), $ad_provider, $fixed_now + 3600, $test_secrets, $kp['verifier'] );
 		$html_grace = ob_get_clean();
 
 		$runner->assert( strpos( $html_grace, 'License Grace Period Active' ) !== false, 'LicensePage renders Grace Period warning banner' );
@@ -564,7 +564,7 @@ try {
 			)
 		);
 		ob_start();
-		LicensePage::render( new FreemiusLicenseProvider(), $ad_provider, $fixed_now, $test_secrets, $kp['verifier'] );
+		LicensePage::render_with_dependencies( new FreemiusLicenseProvider(), $ad_provider, $fixed_now, $test_secrets, $kp['verifier'] );
 		$html_pend = ob_get_clean();
 		$runner->assert(
 			strpos( $html_pend, 'Server Deactivation Pending' ) !== false

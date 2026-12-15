@@ -510,15 +510,47 @@ try {
 	);
 
 	// --- 8. LicensePage Rendering & Admin Security Probes --------------------
+	$render_ref = new \ReflectionMethod( LicensePage::class, 'render' );
+	$runner->assert_same( 0, $render_ref->getNumberOfParameters(), 'LicensePage::render() declares 0 parameters so WordPress empty-string callback args never throw TypeError' );
+
 	wp_set_current_user( 0 );
 	ob_start();
 	LicensePage::render();
 	$lic_anon = ob_get_clean();
 	$runner->assert( strpos( $lic_anon, 'do not have permission' ) !== false, 'LicensePage denies anonymous user' );
 
-	$admins = get_users( array( 'role' => 'administrator', 'number' => 1 ) );
-	if ( $admins ) {
+	// Exact WordPress WP_Hook simulation: do_action invokes callback with '' as Argument #1.
+	$wp_hook_tag = 'adab_test_autoblog_page_' . Admin::LICENSE_SLUG;
+	add_action( $wp_hook_tag, array( LicensePage::class, 'render' ) );
+	try {
+		ob_start();
+		do_action( $wp_hook_tag );
+		$lic_hook_anon = ob_get_clean();
+		$runner->assert( strpos( $lic_hook_anon, 'do not have permission' ) !== false, 'WordPress hook callback with empty-string arg denies unauthorized user without TypeError' );
+
+		$admins = get_users( array( 'role' => 'administrator', 'number' => 1 ) );
+		if ( $admins ) {
+			wp_set_current_user( $admins[0]->ID );
+
+			// Production callback rendering with unconfigured providers & Free state (must not fatal or grant Premium).
+			$repo->clear( true );
+			ob_start();
+			do_action( $wp_hook_tag );
+			$lic_prod_unconfigured = ob_get_clean();
+			$runner->assert(
+				strpos( $lic_prod_unconfigured, 'License &amp; Edition' ) !== false
+					&& strpos( $lic_prod_unconfigured, 'FREE' ) !== false
+					&& ! ( new FeatureManager() )->is_premium(),
+				'Production callback renders LicensePage cleanly via WordPress hook when providers are unconfigured and stays fail-closed Free'
+			);
+		}
+	} finally {
+		remove_action( $wp_hook_tag, array( LicensePage::class, 'render' ) );
+	}
+
+	if ( ! empty( $admins ) ) {
 		wp_set_current_user( $admins[0]->ID );
+
 		$trial_state = LicenseTestHelper::signed_archondigital_state(
 			array(
 				'checkout_channel' => 'fluentcart',
@@ -537,7 +569,7 @@ try {
 		$repo->save_instance_token( 'inst_page_secret_9900', 'act_test_001', LicenseRepository::current_site_hash(), $test_secrets );
 
 		ob_start();
-		LicensePage::render( $fs_adapter, $ad_default, $fixed_now, $test_secrets, $kp['verifier'] );
+		LicensePage::render_with_dependencies( $fs_adapter, $ad_default, $fixed_now, $test_secrets, $kp['verifier'] );
 		$lic_html = ob_get_clean();
 
 		$runner->assert( strpos( $lic_html, 'License &amp; Edition' ) !== false, 'LicensePage renders heading for authorized admin' );
@@ -554,7 +586,7 @@ try {
 		// Honest missing ADAB_MASTER_KEY state: Background Validation reports Inactive + warning banner.
 		$no_key_secrets = new SecretManager( '' );
 		ob_start();
-		LicensePage::render( $fs_adapter, $ad_default, $fixed_now, $no_key_secrets, $kp['verifier'] );
+		LicensePage::render_with_dependencies( $fs_adapter, $ad_default, $fixed_now, $no_key_secrets, $kp['verifier'] );
 		$lic_no_key_html = ob_get_clean();
 		$runner->assert(
 			strpos( $lic_no_key_html, 'Master Key Unavailable (ADAB_MASTER_KEY)' ) !== false
