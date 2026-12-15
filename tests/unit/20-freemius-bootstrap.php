@@ -18,6 +18,7 @@
  * @package ArchonDigital\AutoBlog
  */
 
+use ArchonDigital\AutoBlog\License\EntitlementResolver;
 use ArchonDigital\AutoBlog\License\FreemiusBootstrap;
 use ArchonDigital\AutoBlog\License\UpdateGuard;
 
@@ -187,17 +188,65 @@ try {
 		'Real Freemius SDK 2.13.5 integration probe passes when SDK present (or skips cleanly when absent)'
 	);
 
-	// 6. Enforce LogicException guard on test-only helpers when ADAB_RUNNING_TESTS is not defined.
-	$guard_code = sprintf(
-		'define("ABSPATH", %s); require_once %s; \ArchonDigital\AutoBlog\Autoloader::register(); $caught = 0; foreach (array("reset_for_testing", "boot_for_testing") as $m) { try { \ArchonDigital\AutoBlog\License\FreemiusBootstrap::$m(); } catch (\LogicException $e) { $caught++; } } echo "GUARD_OK=" . ($caught === 2 ? "1" : "0");',
-		var_export( $plugin_dir . '/', true ),
-		var_export( $plugin_dir . '/includes/Autoloader.php', true )
-	);
-	$guard_out = (string) shell_exec( escapeshellarg( $php_bin ) . ' -r ' . escapeshellarg( $guard_code ) . ' 2>&1' );
+	// 6. Enforce LogicException guard on test-only helpers outside CLI + ADAB_RUNNING_TESTS === true.
 	$runner->assert(
-		strpos( $guard_out, 'GUARD_OK=1' ) !== false,
-		'reset_for_testing() and boot_for_testing() throw LogicException outside ADAB_RUNNING_TESTS context'
+		EntitlementResolver::can_create_test_fixture( 'cli', true )
+			&& ! EntitlementResolver::can_create_test_fixture( 'cli', false )
+			&& ! EntitlementResolver::can_create_test_fixture( 'fpm-fcgi', true )
+			&& ! EntitlementResolver::can_create_test_fixture( 'apache2handler', true )
+			&& ! EntitlementResolver::can_create_test_fixture( 'cgi-fcgi', true ),
+		'EntitlementResolver::can_create_test_fixture() requires both PHP_SAPI === cli and ADAB_RUNNING_TESTS === true'
 	);
+
+	$guard_script = tempnam( sys_get_temp_dir(), 'adab_fs_guard_' );
+	$runner->assert( is_string( $guard_script ) && $guard_script !== '', 'Allocated isolated temporary script for LogicException guard subprocess' );
+
+	if ( is_string( $guard_script ) && $guard_script !== '' ) {
+		try {
+			$script_src = "<?php\n"
+				. 'define( \'ABSPATH\', ' . var_export( rtrim( $plugin_dir, '/\\' ) . DIRECTORY_SEPARATOR, true ) . " );\n"
+				. "\$mode = \$argv[1] ?? 'undefined';\n"
+				. "if ( \$mode === 'false' ) {\n"
+				. "\tdefine( 'ADAB_RUNNING_TESTS', false );\n"
+				. "} elseif ( \$mode === 'string_true' ) {\n"
+				. "\tdefine( 'ADAB_RUNNING_TESTS', 'true' );\n"
+				. "}\n"
+				. 'require_once ' . var_export( $plugin_dir . '/includes/Autoloader.php', true ) . ";\n"
+				. "\\ArchonDigital\\AutoBlog\\Autoloader::register();\n"
+				. "\$caught_reset = false;\n"
+				. "\$caught_boot  = false;\n"
+				. "try {\n"
+				. "\t\\ArchonDigital\\AutoBlog\\License\\FreemiusBootstrap::reset_for_testing();\n"
+				. "} catch ( \\LogicException \$e ) {\n"
+				. "\t\$caught_reset = true;\n"
+				. "}\n"
+				. "try {\n"
+				. "\t\\ArchonDigital\\AutoBlog\\License\\FreemiusBootstrap::boot_for_testing();\n"
+				. "} catch ( \\LogicException \$e ) {\n"
+				. "\t\$caught_boot = true;\n"
+				. "}\n"
+				. "echo ( \$caught_reset && \$caught_boot ) ? \"GUARD_OK=1\\n\" : \"GUARD_OK=0\\n\";\n";
+
+			file_put_contents( $guard_script, $script_src );
+
+			foreach ( array( 'undefined', 'false', 'string_true' ) as $guard_mode ) {
+				$guard_out = (string) shell_exec(
+					escapeshellarg( $php_bin )
+					. ' ' . escapeshellarg( $guard_script )
+					. ' ' . escapeshellarg( $guard_mode )
+					. ' 2>&1'
+				);
+				$runner->assert(
+					strpos( $guard_out, 'GUARD_OK=1' ) !== false,
+					"reset_for_testing() and boot_for_testing() throw LogicException in isolated subprocess when ADAB_RUNNING_TESTS is {$guard_mode}"
+				);
+			}
+		} finally {
+			if ( file_exists( $guard_script ) ) {
+				unlink( $guard_script );
+			}
+		}
+	}
 } finally {
 	FreemiusBootstrap::reset_for_testing();
 	FreemiusBootstrap::boot();
