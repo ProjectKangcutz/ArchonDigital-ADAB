@@ -57,12 +57,12 @@ final class ProvidersPage {
 
 		?>
 		<div class="wrap adab-wrap">
-			<header class="adab-hero">
-				<h1><?php echo esc_html__( 'AI Providers (BYOK)', 'archondigital-autoblog' ); ?></h1>
-				<p class="adab-hero-sub">
-					<?php echo esc_html__( 'Server-side Bring Your Own Key configuration · Stage 2 Foundation', 'archondigital-autoblog' ); ?>
-				</p>
-			</header>
+			<?php
+			Admin::render_hero(
+				__( 'AI Providers (BYOK)', 'archondigital-autoblog' ),
+				__( 'Server-side Bring Your Own Key configuration · Stage 2 Foundation', 'archondigital-autoblog' )
+			);
+			?>
 
 			<?php if ( is_array( $notice ) && ! empty( $notice['message'] ) ) : ?>
 				<?php

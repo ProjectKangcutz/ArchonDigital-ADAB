@@ -15,6 +15,12 @@ publishing, and automation arrive in later stages.
 
 == Description ==
 
+ArchonDigital AutoBlog is developed by ArchonDigital (`https://archondigital.web.id/`).
+
+* Official Website: https://archondigital.web.id/
+* Author: ArchonDigital
+* Text Domain: archondigital-autoblog
+
 This release builds the plugin foundation only:
 
 * 10 plugin database tables (InnoDB, dynamic table prefix) created by

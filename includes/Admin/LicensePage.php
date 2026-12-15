@@ -172,12 +172,12 @@ final class LicensePage {
 
 		?>
 		<div class="wrap adab-wrap">
-			<header class="adab-hero">
-				<h1><?php echo esc_html__( 'License & Edition', 'archondigital-autoblog' ); ?></h1>
-				<p class="adab-hero-sub">
-					<?php echo esc_html__( 'Dual-Channel Licensing · Global (Freemius USD) & Indonesia (ArchonDigital IDR)', 'archondigital-autoblog' ); ?>
-				</p>
-			</header>
+			<?php
+			Admin::render_hero(
+				__( 'License & Edition', 'archondigital-autoblog' ),
+				__( 'Dual-Channel Licensing · Global (Freemius USD) & Indonesia (ArchonDigital IDR)', 'archondigital-autoblog' )
+			);
+			?>
 
 			<?php if ( is_array( $notice ) && ! empty( $notice['message'] ) ) : ?>
 				<?php

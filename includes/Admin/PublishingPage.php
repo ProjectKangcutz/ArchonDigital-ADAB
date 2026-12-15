@@ -48,12 +48,12 @@ final class PublishingPage {
 		if ( ! $pub_active ) {
 			?>
 			<div class="wrap adab-wrap">
-				<header class="adab-hero">
-					<h1><?php echo esc_html__( 'Publishing & Scheduling Engine', 'archondigital-autoblog' ); ?></h1>
-					<p class="adab-hero-sub">
-						<?php echo esc_html__( 'Stage 6 Premium Feature · Manual WordPress Draft remains default on Free', 'archondigital-autoblog' ); ?>
-					</p>
-				</header>
+				<?php
+				Admin::render_hero(
+					__( 'Publishing & Scheduling Engine', 'archondigital-autoblog' ),
+					__( 'Stage 6 Premium Feature · Manual WordPress Draft remains default on Free', 'archondigital-autoblog' )
+				);
+				?>
 				<section class="adab-card adab-card--wide">
 					<h2>
 						<?php echo esc_html__( 'Premium Feature Locked', 'archondigital-autoblog' ); ?>
@@ -130,19 +130,17 @@ final class PublishingPage {
 
 		?>
 		<div class="wrap adab-wrap">
-			<header class="adab-hero">
-				<h1><?php echo esc_html__( 'Publishing & Scheduling Engine', 'archondigital-autoblog' ); ?></h1>
-				<p class="adab-hero-sub">
-					<?php
-					printf(
-						/* translators: %s: active WordPress timezone */
-						esc_html__( 'Stage 6 · Native WordPress Status & Scheduling · Quality Gate Policy v%1$s · Timezone: %2$s', 'archondigital-autoblog' ),
-						esc_html( (string) $settings['policy_version'] ),
-						esc_html( $cron_diag['timezone'] )
-					);
-					?>
-				</p>
-			</header>
+			<?php
+			Admin::render_hero(
+				__( 'Publishing & Scheduling Engine', 'archondigital-autoblog' ),
+				sprintf(
+					/* translators: 1: policy version, 2: active WordPress timezone */
+					__( 'Stage 6 · Native WordPress Status & Scheduling · Quality Gate Policy v%1$s · Timezone: %2$s', 'archondigital-autoblog' ),
+					(string) $settings['policy_version'],
+					$cron_diag['timezone']
+				)
+			);
+			?>
 
 			<?php if ( is_array( $notice ) && ! empty( $notice['message'] ) ) : ?>
 				<?php

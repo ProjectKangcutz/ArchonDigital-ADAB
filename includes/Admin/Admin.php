@@ -100,16 +100,131 @@ final class Admin {
 		add_action( 'wp_ajax_adab_bulk_process_step', array( self::class, 'ajax_bulk_process_step' ) );
 		add_action( 'add_meta_boxes_post', array( self::class, 'register_draft_meta_box' ) );
 		add_action( 'admin_notices', array( self::class, 'show_diagnostics_notice' ) );
+
+		if ( defined( 'ADAB_PLUGIN_FILE' ) && function_exists( 'plugin_basename' ) ) {
+			$basename = plugin_basename( ADAB_PLUGIN_FILE );
+			add_filter( 'plugin_action_links_' . $basename, array( self::class, 'filter_plugin_action_links' ) );
+			add_filter( 'plugin_row_meta', array( self::class, 'filter_plugin_row_meta' ), 10, 2 );
+		}
+		add_action( 'admin_head', array( self::class, 'render_menu_icon_style' ) );
+	}
+
+	public static function render_menu_icon_style(): void {
+		echo '<style>#adminmenu .toplevel_page_' . esc_attr( self::MENU_SLUG ) . ' .wp-menu-image img{width:20px;height:20px;padding:7px 0;border-radius:4px;opacity:.92;}</style>';
+	}
+
+	public static function website_url(): string {
+		return defined( 'ADAB_WEBSITE_URL' ) && is_string( ADAB_WEBSITE_URL ) && ADAB_WEBSITE_URL !== ''
+			? ADAB_WEBSITE_URL
+			: 'https://archondigital.web.id/';
+	}
+
+	public static function support_url(): string {
+		return defined( 'ADAB_SUPPORT_URL' ) && is_string( ADAB_SUPPORT_URL ) && ADAB_SUPPORT_URL !== ''
+			? ADAB_SUPPORT_URL
+			: self::website_url();
+	}
+
+	public static function documentation_url(): string {
+		return defined( 'ADAB_DOCUMENTATION_URL' ) && is_string( ADAB_DOCUMENTATION_URL ) && ADAB_DOCUMENTATION_URL !== ''
+			? ADAB_DOCUMENTATION_URL
+			: self::website_url();
+	}
+
+	public static function icon_url( int $size = 128 ): string {
+		if ( ! function_exists( 'plugins_url' ) || ! defined( 'ADAB_PLUGIN_FILE' ) ) {
+			return '';
+		}
+		$filename = $size >= 256 ? 'assets/icon-256x256.png' : 'assets/icon-128x128.png';
+		return (string) plugins_url( $filename, ADAB_PLUGIN_FILE );
+	}
+
+	public static function render_hero( string $title, string $subtitle ): void {
+		$icon_url = self::icon_url( 128 );
+		$site_url = self::website_url();
+		?>
+		<header class="adab-hero">
+			<div class="adab-hero-brand">
+				<?php if ( $icon_url !== '' ) : ?>
+					<img
+						src="<?php echo esc_url( $icon_url ); ?>"
+						alt="<?php echo esc_attr__( 'ArchonDigital AutoBlog', 'archondigital-autoblog' ); ?>"
+						class="adab-hero-icon"
+						width="48"
+						height="48"
+					/>
+				<?php endif; ?>
+				<div class="adab-hero-copy">
+					<h1><?php echo esc_html( $title ); ?></h1>
+					<p class="adab-hero-sub"><?php echo esc_html( $subtitle ); ?></p>
+				</div>
+			</div>
+			<div class="adab-hero-meta">
+				<a href="<?php echo esc_url( $site_url ); ?>" class="adab-hero-link" target="_blank" rel="noopener noreferrer">
+					<?php echo esc_html__( 'ArchonDigital Website', 'archondigital-autoblog' ); ?> &nearr;
+				</a>
+			</div>
+		</header>
+		<?php
+	}
+
+	/**
+	 * @param mixed $links
+	 * @return array<int|string,string>
+	 */
+	public static function filter_plugin_action_links( $links ): array {
+		if ( ! is_array( $links ) ) {
+			$links = array();
+		}
+		if ( ! Capabilities::can( Capabilities::MANAGE_SETTINGS ) ) {
+			return $links;
+		}
+		$dashboard_link = sprintf(
+			'<a href="%s">%s</a>',
+			esc_url( admin_url( 'admin.php?page=' . self::MENU_SLUG ) ),
+			esc_html__( 'Dashboard', 'archondigital-autoblog' )
+		);
+		array_unshift( $links, $dashboard_link );
+		return $links;
+	}
+
+	/**
+	 * @param mixed $links
+	 * @param mixed $plugin_file
+	 * @return array<int|string,string>
+	 */
+	public static function filter_plugin_row_meta( $links, $plugin_file = '' ): array {
+		if ( ! is_array( $links ) ) {
+			$links = array();
+		}
+		if ( ! is_string( $plugin_file ) || ! defined( 'ADAB_PLUGIN_FILE' ) || ! function_exists( 'plugin_basename' ) ) {
+			return $links;
+		}
+		if ( $plugin_file !== plugin_basename( ADAB_PLUGIN_FILE ) ) {
+			return $links;
+		}
+		$links[] = sprintf(
+			'<a href="%s" target="_blank" rel="noopener noreferrer">%s</a>',
+			esc_url( self::documentation_url() ),
+			esc_html__( 'Documentation', 'archondigital-autoblog' )
+		);
+		$links[] = sprintf(
+			'<a href="%s" target="_blank" rel="noopener noreferrer">%s</a>',
+			esc_url( self::support_url() ),
+			esc_html__( 'Support', 'archondigital-autoblog' )
+		);
+		return $links;
 	}
 
 	public static function register_menu(): void {
+		$menu_icon = self::icon_url( 128 );
 		add_menu_page(
 			__( 'ArchonDigital AutoBlog', 'archondigital-autoblog' ),
 			__( 'AutoBlog', 'archondigital-autoblog' ),
 			Capabilities::MANAGE_SETTINGS,
 			self::MENU_SLUG,
 			array( Dashboard::class, 'render' ),
-			'dashicons-edit-page',
+			$menu_icon !== '' ? $menu_icon : 'dashicons-edit-page',
 			58
 		);
 

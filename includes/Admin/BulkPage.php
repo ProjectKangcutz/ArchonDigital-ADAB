@@ -48,12 +48,12 @@ final class BulkPage {
 		if ( ! $bulk_enabled ) {
 			?>
 			<div class="wrap adab-wrap">
-				<header class="adab-hero">
-					<h1><?php echo esc_html__( 'Bulk Generation & Batch Processing', 'archondigital-autoblog' ); ?></h1>
-					<p class="adab-hero-sub">
-						<?php echo esc_html__( 'Stage 5 Premium Feature · Draft-Only Queue Engine', 'archondigital-autoblog' ); ?>
-					</p>
-				</header>
+				<?php
+				Admin::render_hero(
+					__( 'Bulk Generation & Batch Processing', 'archondigital-autoblog' ),
+					__( 'Stage 5 Premium Feature · Draft-Only Queue Engine', 'archondigital-autoblog' )
+				);
+				?>
 				<section class="adab-card adab-card--wide">
 					<h2>
 						<?php echo esc_html__( 'Premium Feature Locked', 'archondigital-autoblog' ); ?>
@@ -150,12 +150,12 @@ final class BulkPage {
 
 		?>
 		<div class="wrap adab-wrap">
-			<header class="adab-hero">
-				<h1><?php echo esc_html__( 'Bulk Generation & Batch Queue', 'archondigital-autoblog' ); ?></h1>
-				<p class="adab-hero-sub">
-					<?php echo esc_html__( 'Stage 5 Premium Batch Engine · Draft-Only · 0 Auto-Retries · InnoDB Transaction Safety', 'archondigital-autoblog' ); ?>
-				</p>
-			</header>
+			<?php
+			Admin::render_hero(
+				__( 'Bulk Generation & Batch Queue', 'archondigital-autoblog' ),
+				__( 'Stage 5 Premium Batch Engine · Draft-Only · 0 Auto-Retries · InnoDB Transaction Safety', 'archondigital-autoblog' )
+			);
+			?>
 
 			<?php if ( is_array( $notice ) && ! empty( $notice['message'] ) ) : ?>
 				<?php

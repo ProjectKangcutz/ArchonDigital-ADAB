@@ -85,12 +85,12 @@ final class GeneratePage {
 
 		?>
 		<div class="wrap adab-wrap">
-			<header class="adab-hero">
-				<h1><?php echo esc_html__( 'Article Generator', 'archondigital-autoblog' ); ?></h1>
-				<p class="adab-hero-sub">
-					<?php echo esc_html__( 'Single WordPress Draft Generation · Stage 4 AI & Web Research Engine', 'archondigital-autoblog' ); ?>
-				</p>
-			</header>
+			<?php
+			Admin::render_hero(
+				__( 'Article Generator', 'archondigital-autoblog' ),
+				__( 'Single WordPress Draft Generation · Stage 4 AI & Web Research Engine', 'archondigital-autoblog' )
+			);
+			?>
 
 			<?php if ( is_array( $notice ) && ! empty( $notice['message'] ) ) : ?>
 				<?php

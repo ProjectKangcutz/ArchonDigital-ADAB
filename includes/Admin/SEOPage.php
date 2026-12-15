@@ -147,12 +147,12 @@ final class SEOPage {
 
 		?>
 		<div class="wrap adab-wrap">
-			<header class="adab-hero">
-				<h1><?php echo esc_html__( 'SEO Optimization & Content Intelligence', 'archondigital-autoblog' ); ?></h1>
-				<p class="adab-hero-sub">
-					<?php echo esc_html__( 'Stage 7 · Deterministic SEO Checks, Language-Aware Readability, Weighted Scoring & Safe Metadata Integration', 'archondigital-autoblog' ); ?>
-				</p>
-			</header>
+			<?php
+			Admin::render_hero(
+				__( 'SEO Optimization & Content Intelligence', 'archondigital-autoblog' ),
+				__( 'Stage 7 · Deterministic SEO Checks, Language-Aware Readability, Weighted Scoring & Safe Metadata Integration', 'archondigital-autoblog' )
+			);
+			?>
 
 			<?php if ( is_array( $notice ) && ! empty( $notice['message'] ) ) : ?>
 				<?php

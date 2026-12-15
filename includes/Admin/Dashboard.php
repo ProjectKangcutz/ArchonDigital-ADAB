@@ -71,18 +71,16 @@ final class Dashboard {
 
 		?>
 		<div class="wrap adab-wrap">
-			<header class="adab-hero">
-				<h1><?php echo esc_html__( 'ArchonDigital AutoBlog', 'archondigital-autoblog' ); ?></h1>
-				<p class="adab-hero-sub">
-					<?php
-					printf(
-						/* translators: %s: plugin version */
-						esc_html__( 'AI, Web Research, Bulk, Publishing & SEO Intelligence Engine (Stage 7) · Version %s', 'archondigital-autoblog' ),
-						esc_html( ADAB_VERSION )
-					);
-					?>
-				</p>
-			</header>
+			<?php
+			Admin::render_hero(
+				__( 'ArchonDigital AutoBlog', 'archondigital-autoblog' ),
+				sprintf(
+					/* translators: %s: plugin version */
+					__( 'AI, Web Research, Bulk, Publishing & SEO Intelligence Engine (Stage 7) · Version %s', 'archondigital-autoblog' ),
+					ADAB_VERSION
+				)
+			);
+			?>
 
 			<div class="notice adab-notice">
 				<p>
@@ -117,6 +115,20 @@ final class Dashboard {
 							<span class="adab-badge adab-badge--<?php echo $features->is_premium() ? 'ok' : 'edition'; ?>">
 								<?php echo esc_html( str_replace( '_', ' ', $features->license_status() ) ); ?>
 							</span>
+						</dd>
+						<dt><?php echo esc_html__( 'Author & Website', 'archondigital-autoblog' ); ?></dt>
+						<dd>
+							<a href="<?php echo esc_url( Admin::website_url() ); ?>" target="_blank" rel="noopener noreferrer">
+								<?php echo esc_html__( 'ArchonDigital', 'archondigital-autoblog' ); ?>
+							</a>
+							·
+							<a href="<?php echo esc_url( Admin::documentation_url() ); ?>" target="_blank" rel="noopener noreferrer">
+								<?php echo esc_html__( 'Documentation', 'archondigital-autoblog' ); ?>
+							</a>
+							·
+							<a href="<?php echo esc_url( Admin::support_url() ); ?>" target="_blank" rel="noopener noreferrer">
+								<?php echo esc_html__( 'Support', 'archondigital-autoblog' ); ?>
+							</a>
 						</dd>
 					</dl>
 					<p>

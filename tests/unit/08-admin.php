@@ -68,6 +68,16 @@ if ( $admins ) {
 		Dashboard::render();
 		$html = ob_get_clean();
 		$runner->assert( strpos( $html, 'ArchonDigital AutoBlog' ) !== false, 'dashboard shows plugin name' );
+		$runner->assert( strpos( $html, 'https://archondigital.web.id/' ) !== false, 'dashboard links to official ArchonDigital website' );
+		$runner->assert( strpos( $html, 'assets/icon-128x128.png' ) !== false, 'dashboard hero renders official 128x128 plugin icon' );
+		$runner->assert_same( 'https://archondigital.web.id/', defined( 'ADAB_WEBSITE_URL' ) ? ADAB_WEBSITE_URL : '', 'ADAB_WEBSITE_URL matches official website' );
+		$runner->assert_same( 'https://archondigital.web.id/', defined( 'ADAB_SUPPORT_URL' ) ? ADAB_SUPPORT_URL : '', 'ADAB_SUPPORT_URL defaults to official website' );
+		$runner->assert_same( 'https://archondigital.web.id/', defined( 'ADAB_DOCUMENTATION_URL' ) ? ADAB_DOCUMENTATION_URL : '', 'ADAB_DOCUMENTATION_URL defaults to official website' );
+		$runner->assert(
+			file_exists( ADAB_PLUGIN_DIR . 'assets/icon-128x128.png' )
+				&& file_exists( ADAB_PLUGIN_DIR . 'assets/icon-256x256.png' ),
+			'official WordPress.org PNG icons exist in assets/'
+		);
 		$runner->assert( strpos( $html, '12 of 12 present' ) !== false, 'dashboard shows 12 of 12 tables' );
 		$runner->assert( strpos( $html, 'Not configured' ) !== false, 'dashboard states providers not configured (Stage 2)' );
 		$runner->assert( strpos( $html, 'Web Research (Stage 4)' ) !== false, 'dashboard renders Web Research (Stage 4) card' );
