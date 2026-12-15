@@ -34,7 +34,16 @@ defined( 'ABSPATH' ) || exit;
 
 final class BulkPage {
 
-	public static function render( ?FeatureManager $features = null ): void {
+	/**
+	 * Render the Bulk Generation & Batch Processing screen.
+	 *
+	 * Accepts an untyped optional parameter so WordPress hook dispatch
+	 * (`WP_Hook::do_action` passing `''` as Argument #1) never triggers a
+	 * PHP 8+ TypeError, while preserving test-only `FeatureManager` injection.
+	 *
+	 * @param FeatureManager|mixed|null $features Optional FeatureManager override for tests.
+	 */
+	public static function render( $features = null ): void {
 		if ( ! Capabilities::can( Capabilities::MANAGE_CONTENT ) ) {
 			echo '<div class="wrap"><p>'
 				. esc_html__( 'You do not have permission to view this page.', 'archondigital-autoblog' )
@@ -42,7 +51,7 @@ final class BulkPage {
 			return;
 		}
 
-		$features     = $features ?? new FeatureManager();
+		$features     = ( $features instanceof FeatureManager ) ? $features : new FeatureManager();
 		$bulk_enabled = $features->is_available( 'bulk_generation' ) && $features->is_available( 'batch_processing' );
 
 		if ( ! $bulk_enabled ) {

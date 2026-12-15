@@ -1557,6 +1557,34 @@ try {
 	$runner->assert( strpos( $bulk_html, 'Create Bulk Draft Batch' ) !== false && strpos( $bulk_html, 'adab-bulk-monitor' ) !== false, 'BulkPage renders creation form and live monitor on Premium' );
 	$runner->assert( strpos( $bulk_html, $fake_gem_key ) === false && strpos( $bulk_html, $fake_tav_key ) === false, 'BulkPage HTML never leaks API keys' );
 
+	// 22e.1 WordPress WP_Hook simulation: do_action invokes callback with '' as Argument #1 (must not TypeError).
+	$bulk_hook_tag = 'adab_test_autoblog_page_' . Admin::BULK_SLUG;
+	add_action( $bulk_hook_tag, array( BulkPage::class, 'render' ) );
+	try {
+		wp_set_current_user( 0 );
+		ob_start();
+		do_action( $bulk_hook_tag );
+		$bulk_hook_anon = ob_get_clean();
+		$runner->assert( strpos( $bulk_hook_anon, 'do not have permission' ) !== false, 'BulkPage WordPress hook callback with empty-string arg denies unauthorized user without TypeError' );
+
+		wp_set_current_user( $admin_id );
+		ob_start();
+		do_action( $bulk_hook_tag );
+		$bulk_hook_admin = ob_get_clean();
+		$runner->assert(
+			strpos( $bulk_hook_admin, 'adab-wrap' ) !== false
+				&& ( strpos( $bulk_hook_admin, 'Create Bulk Draft Batch' ) !== false || strpos( $bulk_hook_admin, 'Premium Feature Locked' ) !== false ),
+			'BulkPage WordPress hook callback renders cleanly for authorized admin without TypeError'
+		);
+
+		ob_start();
+		BulkPage::render( '' );
+		$bulk_str_arg = ob_get_clean();
+		$runner->assert( strpos( $bulk_str_arg, 'adab-wrap' ) !== false, 'BulkPage::render(\'\') safely ignores empty-string argument' );
+	} finally {
+		remove_action( $bulk_hook_tag, array( BulkPage::class, 'render' ) );
+	}
+
 	// 22f. Subprocess capability / nonce / HTTP 405 probes.
 	$php_bin = PHP_BINARY;
 	$run_php = dirname( __DIR__ ) . '/run.php';

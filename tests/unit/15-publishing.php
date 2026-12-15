@@ -719,6 +719,34 @@ try {
 	);
 	$runner->assert( strpos( $pub_html, $fake_gem_key ) === false, 'PublishingPage HTML never leaks API keys' );
 
+	// WordPress WP_Hook simulation: do_action invokes callback with '' as Argument #1 (must not TypeError).
+	$pub_hook_tag = 'adab_test_autoblog_page_' . Admin::PUBLISHING_SLUG;
+	add_action( $pub_hook_tag, array( PublishingPage::class, 'render' ) );
+	try {
+		wp_set_current_user( 0 );
+		ob_start();
+		do_action( $pub_hook_tag );
+		$pub_hook_anon = ob_get_clean();
+		$runner->assert( strpos( $pub_hook_anon, 'do not have permission' ) !== false, 'PublishingPage WordPress hook callback with empty-string arg denies unauthorized user without TypeError' );
+
+		wp_set_current_user( $admin_id );
+		ob_start();
+		do_action( $pub_hook_tag );
+		$pub_hook_admin = ob_get_clean();
+		$runner->assert(
+			strpos( $pub_hook_admin, 'Publishing &amp; Scheduling Engine' ) !== false
+				&& ( strpos( $pub_hook_admin, 'Publication Audit Log' ) !== false || strpos( $pub_hook_admin, 'Premium Feature Locked' ) !== false ),
+			'PublishingPage WordPress hook callback renders cleanly for authorized admin without TypeError'
+		);
+
+		ob_start();
+		PublishingPage::render( '' );
+		$pub_str_arg = ob_get_clean();
+		$runner->assert( strpos( $pub_str_arg, 'Publishing &amp; Scheduling Engine' ) !== false, 'PublishingPage::render(\'\') safely ignores empty-string argument' );
+	} finally {
+		remove_action( $pub_hook_tag, array( PublishingPage::class, 'render' ) );
+	}
+
 	// --- 11. Subprocess capability / editor / nonce probes ------------------
 	$php_bin = PHP_BINARY;
 	$run_php = dirname( __DIR__ ) . '/run.php';
