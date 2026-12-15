@@ -39,10 +39,6 @@ if ( ! defined( 'ADAB_DISTRIBUTION_CHANNEL' ) ) {
 	define( 'ADAB_DISTRIBUTION_CHANNEL', 'wp_org_free' );
 }
 
-require_once ADAB_PLUGIN_DIR . 'includes/Autoloader.php';
-
-\ArchonDigital\AutoBlog\Autoloader::register();
-
 if ( PHP_VERSION_ID < 80200 ) {
 	add_action(
 		'admin_notices',
@@ -68,7 +64,12 @@ if ( isset( $wp_version ) && version_compare( $wp_version, '6.8', '<' ) ) {
 	return;
 }
 
+require_once ADAB_PLUGIN_DIR . 'includes/Autoloader.php';
+
+\ArchonDigital\AutoBlog\Autoloader::register();
+
 register_activation_hook( __FILE__, array( 'ArchonDigital\\AutoBlog\\Core\\Activator', 'activate' ) );
 register_deactivation_hook( __FILE__, array( 'ArchonDigital\\AutoBlog\\Core\\Plugin', 'deactivate' ) );
 
+\ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot();
 \ArchonDigital\AutoBlog\Core\Plugin::boot();

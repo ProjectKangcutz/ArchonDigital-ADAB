@@ -322,6 +322,215 @@ function run_probe( string $probe ): void {
 		return;
 	}
 
+	if ( $probe === 'freemius-bootstrap-single-init' ) {
+		$booted_during_wp_load = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::is_initialized();
+		$was_non_admin         = ! is_admin();
+
+		$GLOBALS['adab_test_bs_calls']              = 0;
+		$GLOBALS['adab_test_bs_args']               = array();
+		$GLOBALS['adab_test_bs_start_trial_called'] = false;
+		$GLOBALS['adab_test_bs_delete_acct_called'] = false;
+
+		$using_stub = ! function_exists( 'fs_dynamic_init' );
+		if ( $using_stub ) {
+			function fs_dynamic_init( array $args ) {
+				$GLOBALS['adab_test_bs_calls']++;
+				$GLOBALS['adab_test_bs_args'][] = $args;
+				return new class {
+					public function is_registered(): bool { return false; }
+					public function is_paying(): bool { return false; }
+					public function is_trial(): bool { return false; }
+					public function can_use_premium_code(): bool { return false; }
+					public function start_trial(): void {
+						$GLOBALS['adab_test_bs_start_trial_called'] = true;
+					}
+					public function delete_account_event(): void {
+						$GLOBALS['adab_test_bs_delete_acct_called'] = true;
+					}
+				};
+			}
+		}
+
+		$loaded_count = 0;
+		add_action(
+			\ArchonDigital\AutoBlog\License\FreemiusBootstrap::LOADED_ACTION,
+			static function () use ( &$loaded_count ): void {
+				$loaded_count++;
+			}
+		);
+
+		$inst1 = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot_for_testing( 'wp_org_free', 'pk_test_1234567890abcdef' );
+		$inst2 = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot();
+		$inst3 = ada_fs();
+		$inst4 = ada_fs();
+		\ArchonDigital\AutoBlog\Core\Plugin::boot();
+
+		$calls_free   = $using_stub ? (int) $GLOBALS['adab_test_bs_calls'] : 1;
+		$count_free   = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::init_count();
+		$args_free    = $using_stub
+			? ( $GLOBALS['adab_test_bs_args'][0] ?? array() )
+			: ( \ArchonDigital\AutoBlog\License\FreemiusBootstrap::sdk_config( 'wp_org_free', 'pk_test_1234567890abcdef' ) ?? array() );
+		$global_match = isset( $GLOBALS['ada_fs'] ) && $GLOBALS['ada_fs'] === $inst1;
+
+		$free_ok = $booted_during_wp_load
+			&& $was_non_admin
+			&& is_object( $inst1 )
+			&& $inst1 === $inst2
+			&& $inst2 === $inst3
+			&& $inst3 === $inst4
+			&& $global_match
+			&& $calls_free === 1
+			&& $count_free === 1
+			&& $loaded_count === 1
+			&& ! $GLOBALS['adab_test_bs_start_trial_called']
+			&& ! $GLOBALS['adab_test_bs_delete_acct_called']
+			&& ( $args_free['id'] ?? '' ) === '49149'
+			&& ( $args_free['slug'] ?? '' ) === 'archon-digital-autoblog'
+			&& ( $args_free['type'] ?? '' ) === 'plugin'
+			&& ( $args_free['public_key'] ?? '' ) === 'pk_test_1234567890abcdef'
+			&& ( $args_free['is_premium'] ?? true ) === false
+			&& ( $args_free['premium_suffix'] ?? '' ) === 'Premium'
+			&& ( $args_free['has_premium_version'] ?? false ) === true
+			&& ( $args_free['has_addons'] ?? true ) === false
+			&& ( $args_free['has_paid_plans'] ?? false ) === true
+			&& ( $args_free['is_org_compliant'] ?? false ) === true
+			&& ( $args_free['trial']['days'] ?? 0 ) === 30
+			&& ( $args_free['trial']['is_require_payment'] ?? true ) === false
+			&& ( $args_free['menu']['slug'] ?? '' ) === 'archondigital-autoblog'
+			&& ( $args_free['menu']['support'] ?? true ) === false
+			&& ! array_key_exists( 'secret_key', $args_free );
+
+		$inst_pro  = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot_for_testing( 'global_pro', 'pk_test_1234567890abcdef' );
+		$inst_pro2 = ada_fs();
+		$args_pro  = $using_stub
+			? ( $GLOBALS['adab_test_bs_args'][1] ?? array() )
+			: ( \ArchonDigital\AutoBlog\License\FreemiusBootstrap::sdk_config( 'global_pro', 'pk_test_1234567890abcdef' ) ?? array() );
+		$pro_ok    = is_object( $inst_pro )
+			&& $inst_pro === $inst_pro2
+			&& ( ! $using_stub || (int) $GLOBALS['adab_test_bs_calls'] === 2 )
+			&& \ArchonDigital\AutoBlog\License\FreemiusBootstrap::init_count() === 1
+			&& $loaded_count === 2
+			&& ( $args_pro['is_premium'] ?? false ) === true
+			&& ! array_key_exists( 'secret_key', $args_pro );
+
+		if ( $free_ok && $pro_ok ) {
+			echo "FREEMIUS_BOOTSTRAP_SINGLE_INIT_OK=1\n";
+		} else {
+			echo "FREEMIUS_BOOTSTRAP_SINGLE_INIT_FAIL\n";
+		}
+		return;
+	}
+
+	if ( $probe === 'freemius-bootstrap-isolation' ) {
+		$GLOBALS['adab_test_iso_mode']  = 'normal';
+		$GLOBALS['adab_test_iso_calls'] = 0;
+
+		$using_stub = ! function_exists( 'fs_dynamic_init' );
+		if ( $using_stub ) {
+			function fs_dynamic_init( array $args ) {
+				$GLOBALS['adab_test_iso_calls']++;
+				if ( $GLOBALS['adab_test_iso_mode'] === 'throw' ) {
+					throw new \RuntimeException( 'Simulated SDK failure with pk_test_1234567890abcdef' );
+				}
+				if ( $GLOBALS['adab_test_iso_mode'] === 'null' ) {
+					return null;
+				}
+				return new \stdClass();
+			}
+		}
+
+		$loaded_count = 0;
+		add_action(
+			\ArchonDigital\AutoBlog\License\FreemiusBootstrap::LOADED_ACTION,
+			static function () use ( &$loaded_count ): void {
+				$loaded_count++;
+			}
+		);
+
+		$captured_logs = array();
+		\ArchonDigital\AutoBlog\Logging\Logger::set_sink(
+			static function ( array $entry ) use ( &$captured_logs ): void {
+				$captured_logs[] = $entry;
+			}
+		);
+
+		$id_res = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot_for_testing( 'indonesia_pro', 'pk_test_1234567890abcdef' );
+		$id_ok  = $id_res === null
+			&& ada_fs() === null
+			&& (int) $GLOBALS['adab_test_iso_calls'] === 0
+			&& \ArchonDigital\AutoBlog\License\FreemiusBootstrap::init_count() === 0
+			&& $loaded_count === 0
+			&& \ArchonDigital\AutoBlog\License\FreemiusBootstrap::unavailable_reason() === 'channel_indonesia_pro_isolated';
+
+		$ex_ok   = true;
+		$null_ok = true;
+		if ( $using_stub ) {
+			$GLOBALS['adab_test_iso_mode'] = 'throw';
+			$ex_res                        = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot_for_testing( 'wp_org_free', 'pk_test_1234567890abcdef' );
+			$log_blob                      = (string) wp_json_encode( $captured_logs );
+			$ex_ok                         = $ex_res === null
+				&& ada_fs() === null
+				&& $loaded_count === 0
+				&& \ArchonDigital\AutoBlog\License\FreemiusBootstrap::unavailable_reason() === 'sdk_init_exception'
+				&& strpos( $log_blob, 'pk_test_1234567890abcdef' ) === false;
+
+			$GLOBALS['adab_test_iso_mode'] = 'null';
+			$null_res                      = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot_for_testing( 'wp_org_free', 'pk_test_1234567890abcdef' );
+			$null_ok                       = $null_res === null
+				&& ada_fs() === null
+				&& $loaded_count === 0
+				&& \ArchonDigital\AutoBlog\License\FreemiusBootstrap::unavailable_reason() === 'sdk_returned_non_object';
+		}
+
+		\ArchonDigital\AutoBlog\Logging\Logger::set_sink( null );
+
+		if ( $id_ok && $ex_ok && $null_ok ) {
+			echo "FREEMIUS_BOOTSTRAP_ISOLATION_OK=1\n";
+		} else {
+			echo "FREEMIUS_BOOTSTRAP_ISOLATION_FAIL\n";
+		}
+		return;
+	}
+
+	if ( $probe === 'freemius-bootstrap-real-sdk' ) {
+		$candidates = array();
+		$env_sdk    = getenv( 'ADAB_TEST_FREEMIUS_SDK_PATH' );
+		if ( is_string( $env_sdk ) && $env_sdk !== '' ) {
+			$candidates[] = $env_sdk;
+		}
+		$candidates[] = ADAB_PLUGIN_DIR . 'vendor/freemius/start.php';
+
+		$real_sdk_path = null;
+		foreach ( $candidates as $cand ) {
+			if ( is_file( $cand ) && is_readable( $cand ) ) {
+				$real_sdk_path = $cand;
+				break;
+			}
+		}
+
+		if ( $real_sdk_path === null ) {
+			echo "FREEMIUS_BOOTSTRAP_REAL_SDK_SKIPPED=1\n";
+			return;
+		}
+
+		$sdk = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot_for_testing(
+			'wp_org_free',
+			'pk_test_1234567890abcdef',
+			$real_sdk_path
+		);
+		$sdk2 = ada_fs();
+
+		$ok = is_object( $sdk )
+			&& $sdk === $sdk2
+			&& \ArchonDigital\AutoBlog\License\FreemiusBootstrap::init_count() === 1
+			&& method_exists( $sdk, 'is_trial' )
+			&& method_exists( $sdk, 'is_paying' )
+			&& ! $sdk->is_trial();
+
+		echo $ok ? "FREEMIUS_BOOTSTRAP_REAL_SDK_OK=1\n" : "FREEMIUS_BOOTSTRAP_REAL_SDK_FAIL\n";
+		return;
+	}
+
 	if ( $probe === 'license-config-public-key' ) {
 		$kp       = sodium_crypto_sign_keypair();
 		$pk_b64   = base64_encode( sodium_crypto_sign_publickey( $kp ) );

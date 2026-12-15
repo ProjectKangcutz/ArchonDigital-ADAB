@@ -34,6 +34,7 @@ $classes = array(
 	'ArchonDigital\\AutoBlog\\License\\LicenseManager',
 	'ArchonDigital\\AutoBlog\\License\\LicenseCronScheduler',
 	'ArchonDigital\\AutoBlog\\License\\UpdateGuard',
+	'ArchonDigital\\AutoBlog\\License\\FreemiusBootstrap',
 	'ArchonDigital\\AutoBlog\\License\\Providers\\ArchonDigitalLicenseProvider',
 	'ArchonDigital\\AutoBlog\\License\\Providers\\FreemiusLicenseProvider',
 	'ArchonDigital\\AutoBlog\\License\\Providers\\WooCommerceLicenseProvider',
