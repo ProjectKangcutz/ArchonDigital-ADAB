@@ -594,19 +594,35 @@ final class LicenseManager {
 		$deactivated_state['legacy_woocommerce'] = $current['legacy_woocommerce'] ?? null;
 		$saved                                   = $this->repository->save( $deactivated_state );
 
+		$remote_slot_released = array_key_exists( 'remote_slot_released', $response )
+			? (bool) $response['remote_slot_released']
+			: true;
+		$deact_message        = (
+			! $remote_slot_released
+			&& isset( $response['message'] )
+			&& is_string( $response['message'] )
+			&& $response['message'] !== ''
+		)
+			? $response['message']
+			: __( 'License deactivated. Plugin reverted to Free edition.', 'archondigital-autoblog' );
+
 		Logger::info(
 			'license',
 			'License deactivated cleanly.',
-			array( 'previous_provider' => $provider->id() )
+			array(
+				'previous_provider'    => $provider->id(),
+				'remote_slot_released' => $remote_slot_released,
+			)
 		);
 
 		return array(
-			'ok'          => true,
-			'status'      => $saved['status'],
-			'error_code'  => LicenseStatus::ERROR_NONE,
-			'message'     => __( 'License deactivated. Plugin reverted to Free edition.', 'archondigital-autoblog' ),
-			'state'       => $saved,
-			'entitlement' => $this->resolver->resolve(),
+			'ok'                   => true,
+			'status'               => $saved['status'],
+			'error_code'           => LicenseStatus::ERROR_NONE,
+			'remote_slot_released' => $remote_slot_released,
+			'message'              => $deact_message,
+			'state'                => $saved,
+			'entitlement'          => $this->resolver->resolve(),
 		);
 	}
 

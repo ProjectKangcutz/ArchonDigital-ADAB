@@ -285,36 +285,48 @@ function run_probe( string $probe ): void {
 	}
 
 	if ( $probe === 'freemius-single-init' ) {
-		if ( ! defined( 'ADAB_FREEMIUS_PRODUCT_ID' ) ) {
-			define( 'ADAB_FREEMIUS_PRODUCT_ID', '12345' );
-		}
-		if ( ! defined( 'ADAB_FREEMIUS_PUBLIC_KEY' ) ) {
-			define( 'ADAB_FREEMIUS_PUBLIC_KEY', 'pk_test_1234567890abcdef' );
-		}
 		$GLOBALS['adab_test_fs_init_calls'] = 0;
-		if ( ! function_exists( 'fs_dynamic_init' ) ) {
+		$using_stub                         = ! function_exists( 'fs_dynamic_init' );
+		if ( $using_stub ) {
 			function fs_dynamic_init( array $args ) {
 				$GLOBALS['adab_test_fs_init_calls']++;
 				return new class {
-					public function is_registered(): bool { return false; }
+					public function get_id(): string { return '49149'; }
+					public function is_anonymous(): bool { return false; }
+					public function is_pending_activation(): bool { return false; }
+					public function is_registered( bool $ignore_anon = false ): bool { return false; }
 					public function is_paying(): bool { return false; }
+					public function is_free_plan(): bool { return true; }
 					public function is_trial(): bool { return false; }
+					public function is_trial_utilized(): bool { return false; }
+					public function has_active_valid_license( bool $check_expiration = true ): bool { return false; }
 					public function can_use_premium_code(): bool { return false; }
+					public function get_site() { return null; }
+					public function _get_license() { return null; }
+					public function get_user() { return null; }
 					public function get_upgrade_url(): string { return 'https://checkout.freemius.example/upgrade'; }
 					public function get_account_url(): string { return 'https://wp.example/wp-admin/admin.php?page=archondigital-autoblog-account'; }
 				};
 			}
 		}
-		\ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider::reset_singleton_for_testing();
-		$p1 = new \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider();
-		$p2 = new \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider();
-		$r1 = $p1->is_ready();
-		$r2 = $p2->is_ready();
-		unset( $GLOBALS['adab_fs'] );
-		$p2->get_status();
-		$calls = (int) $GLOBALS['adab_test_fs_init_calls'];
-		$count = \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider::init_count();
-		if ( $r1 && $r2 && $calls === 1 && $count === 1 ) {
+
+		\ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot_for_testing(
+			\ArchonDigital\AutoBlog\License\UpdateGuard::CHANNEL_WP_ORG_FREE,
+			'pk_test_1234567890abcdef'
+		);
+		$p1     = new \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider();
+		$p2     = new \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider();
+		$r1     = $p1->is_ready();
+		$r2     = $p2->is_ready();
+		$s1     = $p1->get_status();
+		$s2     = $p2->get_status();
+		$calls  = $using_stub ? (int) $GLOBALS['adab_test_fs_init_calls'] : 1;
+		$count  = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::init_count();
+		$ok_res = ! empty( $s1['ok'] ) && ! empty( $s2['ok'] )
+			&& ( $s1['status'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::FREE
+			&& ( $s2['status'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::FREE;
+
+		if ( $r1 && $r2 && $ok_res && $calls === 1 && $count === 1 ) {
 			echo "FREEMIUS_SINGLE_INIT_OK=1\n";
 		} else {
 			echo "FREEMIUS_SINGLE_INIT_FAIL calls={$calls} count={$count}\n";
@@ -528,6 +540,133 @@ function run_probe( string $probe ): void {
 			&& ! $sdk->is_trial();
 
 		echo $ok ? "FREEMIUS_BOOTSTRAP_REAL_SDK_OK=1\n" : "FREEMIUS_BOOTSTRAP_REAL_SDK_FAIL\n";
+		return;
+	}
+
+	if ( $probe === 'freemius-provider-real-sdk' ) {
+		$candidates = array();
+		$env_sdk    = getenv( 'ADAB_TEST_FREEMIUS_SDK_PATH' );
+		if ( is_string( $env_sdk ) && $env_sdk !== '' ) {
+			$candidates[] = $env_sdk;
+		}
+		$candidates[] = ADAB_PLUGIN_DIR . 'vendor/freemius/start.php';
+
+		$real_sdk_path = null;
+		foreach ( $candidates as $cand ) {
+			if ( is_file( $cand ) && is_readable( $cand ) ) {
+				$real_sdk_path = $cand;
+				break;
+			}
+		}
+
+		if ( $real_sdk_path === null ) {
+			echo "FREEMIUS_PROVIDER_REAL_SDK_SKIPPED=1\n";
+			return;
+		}
+
+		$sdk = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot_for_testing(
+			\ArchonDigital\AutoBlog\License\UpdateGuard::CHANNEL_WP_ORG_FREE,
+			'pk_test_1234567890abcdef',
+			$real_sdk_path
+		);
+
+		if ( ! is_object( $sdk ) || ! class_exists( 'Freemius' ) || ! class_exists( 'FS_Site' ) || ! class_exists( 'FS_Plugin_License' ) ) {
+			echo "FREEMIUS_PROVIDER_REAL_SDK_FAIL missing_classes\n";
+			return;
+		}
+
+		$public_fs_methods = array(
+			'get_id',
+			'is_anonymous',
+			'is_pending_activation',
+			'get_site',
+			'_get_license',
+			'is_registered',
+			'is_trial',
+			'is_trial_utilized',
+			'is_paying',
+			'is_free_plan',
+			'has_active_valid_license',
+			'can_use_premium_code',
+			'_sync_licenses',
+			'get_user',
+			'get_upgrade_url',
+			'get_account_url',
+		);
+		foreach ( $public_fs_methods as $m ) {
+			if ( ! method_exists( 'Freemius', $m ) || ! ( new \ReflectionMethod( 'Freemius', $m ) )->isPublic() ) {
+				echo "FREEMIUS_PROVIDER_REAL_SDK_FAIL fs_method={$m}\n";
+				return;
+			}
+		}
+
+		$public_lic_methods = array(
+			'is_lifetime',
+			'is_expired',
+			'is_valid',
+			'is_active',
+			'is_features_enabled',
+			'is_unlimited',
+			'total_activations',
+		);
+		foreach ( $public_lic_methods as $m ) {
+			if ( ! method_exists( 'FS_Plugin_License', $m ) || ! ( new \ReflectionMethod( 'FS_Plugin_License', $m ) )->isPublic() ) {
+				echo "FREEMIUS_PROVIDER_REAL_SDK_FAIL lic_method={$m}\n";
+				return;
+			}
+		}
+
+		$act_ref   = new \ReflectionMethod( 'Freemius', 'activate_license' );
+		$deact_ref = new \ReflectionMethod( 'Freemius', '_deactivate_license' );
+		if ( ! $act_ref->isPrivate() || ! $deact_ref->isProtected() ) {
+			echo "FREEMIUS_PROVIDER_REAL_SDK_FAIL unexpected_visibility\n";
+			return;
+		}
+		if ( method_exists( 'Freemius', '_get_site' ) || method_exists( 'Freemius', 'deactivate_license' ) ) {
+			echo "FREEMIUS_PROVIDER_REAL_SDK_FAIL unexpected_phantom_methods\n";
+			return;
+		}
+
+		$provider = new \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider();
+		$status   = $provider->get_status();
+		$validate = $provider->validate();
+		$act_key  = $provider->activate( array( 'license_key' => 'sk_test_12345678' ) );
+		$deact    = $provider->deactivate();
+
+		$real_now      = time();
+		$tamper_filter = static function () use ( $real_now ): array {
+			return array(
+				'provider'            => \ArchonDigital\AutoBlog\License\LicenseStatus::PROVIDER_FREEMIUS,
+				'checkout_channel'    => 'freemius',
+				'status'              => \ArchonDigital\AutoBlog\License\LicenseStatus::ACTIVE,
+				'license_type'        => \ArchonDigital\AutoBlog\License\LicenseStatus::TYPE_ANNUAL,
+				'plan'                => \ArchonDigital\AutoBlog\License\LicenseStatus::PLAN_PRO_ANNUAL,
+				'server_issued'       => true,
+				'expires_at'          => gmdate( 'Y-m-d H:i:s', $real_now + 86400 * 120 ),
+				'offline_ttl_seconds' => 604800,
+				'verified_at'         => gmdate( 'Y-m-d H:i:s', $real_now - 60 ),
+				'site_hash'           => \ArchonDigital\AutoBlog\License\LicenseRepository::current_site_hash(),
+			);
+		};
+		add_filter( 'pre_option_' . \ArchonDigital\AutoBlog\License\LicenseRepository::OPTION_KEY, $tamper_filter );
+		$tamper_decision = \ArchonDigital\AutoBlog\License\EntitlementResolver::from_repository()->resolve();
+		remove_filter( 'pre_option_' . \ArchonDigital\AutoBlog\License\LicenseRepository::OPTION_KEY, $tamper_filter );
+
+		$provider_ok = $provider->is_ready()
+			&& ! empty( $status['ok'] )
+			&& ( $status['status'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::FREE
+			&& ( $status['plan'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::PLAN_FREE
+			&& ! empty( $validate['ok'] )
+			&& ( $validate['status'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::FREE
+			&& empty( $act_key['ok'] )
+			&& ( $act_key['error_code'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::ERROR_INVALID_LICENSE
+			&& ! empty( $deact['ok'] )
+			&& ( $deact['status'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::DEACTIVATED
+			&& ( $deact['remote_slot_released'] ?? true ) === false
+			&& empty( $tamper_decision['is_premium'] )
+			&& ( $tamper_decision['reason'] ?? '' ) === 'freemius_sdk_not_entitled';
+
+		echo $provider_ok ? "FREEMIUS_PROVIDER_REAL_SDK_OK=1\n" : "FREEMIUS_PROVIDER_REAL_SDK_FAIL provider_behavior\n";
 		return;
 	}
 

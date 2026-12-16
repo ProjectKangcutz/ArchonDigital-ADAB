@@ -24,9 +24,11 @@ use ArchonDigital\AutoBlog\Database\Database;
 use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Features\FeatureManager;
 use ArchonDigital\AutoBlog\License\EntitlementResolver;
+use ArchonDigital\AutoBlog\License\FreemiusBootstrap;
 use ArchonDigital\AutoBlog\License\LicenseManager;
 use ArchonDigital\AutoBlog\License\LicenseRepository;
 use ArchonDigital\AutoBlog\License\LicenseStatus;
+use ArchonDigital\AutoBlog\License\Contracts\LicenseProviderInterface;
 use ArchonDigital\AutoBlog\License\Providers\ArchonDigitalLicenseProvider;
 use ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider;
 use ArchonDigital\AutoBlog\License\Providers\WooCommerceLicenseProvider;
@@ -76,62 +78,89 @@ try {
 	$runner->assert_same( LicenseStatus::PROVIDER_ARCHONDIGITAL, LicenseStatus::migrate_legacy_provider( LicenseStatus::PROVIDER_ARCHONDIGITAL ), 'archondigital stays archondigital' );
 
 	// --- 1. Freemius Default Fails Closed Without Bundled SDK / Credentials ---
+	FreemiusBootstrap::boot_for_testing( UpdateGuard::CHANNEL_WP_ORG_FREE, '' );
 	$fs_default = new FreemiusLicenseProvider( null, array(), $clock_fn );
 	$runner->assert_same( LicenseStatus::PROVIDER_FREEMIUS, $fs_default->id(), 'Freemius adapter id is freemius' );
 	$runner->assert( ! $fs_default->is_ready(), 'Freemius adapter reports not ready without configured SDK/credentials' );
 	$fs_unavail = $fs_default->activate( array() );
 	$runner->assert( ! $fs_unavail['ok'] && $fs_unavail['error_code'] === LicenseStatus::ERROR_PROVIDER_UNAVAILABLE, 'Freemius without SDK fails closed with provider_unavailable' );
 
-	// --- 2. Freemius SDK Normalization & Explicit Plan Allowlist --------------
-	$fs_plan_map = array(
-		'1001' => LicenseStatus::PLAN_PRO_ANNUAL,
-		'1002' => LicenseStatus::PLAN_PRO_LIFETIME,
-		'1003' => LicenseStatus::PLAN_TRIAL_30D,
-	);
-	$fs_norm = new FreemiusLicenseProvider( null, $fs_plan_map, $clock_fn );
+	// --- 2. Freemius SDK Normalization & Explicit Product/Plan/Pricing Allowlist ---
+	$fs_norm = new FreemiusLicenseProvider( null, array(), $clock_fn );
 	$runner->assert(
-		$fs_norm->map_plan( '1001' ) === LicenseStatus::PLAN_PRO_ANNUAL
-			&& $fs_norm->map_plan( '1002' ) === LicenseStatus::PLAN_PRO_LIFETIME
-			&& $fs_norm->map_plan( '1003' ) === LicenseStatus::PLAN_TRIAL_30D,
-		'Freemius plan_map preserves numeric plan IDs 1001/1002/1003 without reindexing'
+		$fs_norm->map_plan( '86810' ) === LicenseStatus::PLAN_FREE
+			&& $fs_norm->map_plan( '86806' ) === LicenseStatus::PLAN_PRO_ANNUAL
+			&& $fs_norm->map_plan( '9999' ) === null,
+		'Freemius plan_map maps official plan IDs 86810/86806 and rejects unknown plan IDs'
 	);
 
 	// 2a. Unmapped Freemius plan ID rejected fail-closed.
 	$unmapped_fs = $fs_norm->normalize_sdk_snapshot(
 		array(
+			'plugin_id'          => '49149',
 			'is_registered'      => true,
 			'is_paying'          => true,
+			'can_use_premium'    => true,
 			'has_license_object' => true,
 			'plan_id'            => '9999',
+			'license_plan_id'    => '9999',
+			'pricing_id'         => '136458',
+			'quota'              => 1,
 			'expiration'         => $future_utc,
 		)
 	);
 	$runner->assert( ! $unmapped_fs['ok'] && $unmapped_fs['error_code'] === LicenseStatus::ERROR_INVALID_RESPONSE, 'Freemius unmapped plan ID fails closed' );
 
-	// 2b. Freemius Pro Annual & Lifetime normalization + zero secret_key leakage.
+	// 2b. Freemius Pro Annual & Lifetime normalization + zero secret_key leakage (SDK 2.13.5 contract).
 	$fs_sdk_double = new class( $future_utc ) {
-		public $deactivated = 0;
 		private $exp;
 		public function __construct( string $exp ) { $this->exp = $exp; }
-		public function is_registered(): bool { return true; }
+		public function get_id(): string { return '49149'; }
+		public function is_anonymous(): bool { return false; }
+		public function is_pending_activation(): bool { return false; }
+		public function is_registered( bool $ignore_anon = false ): bool { return true; }
 		public function is_paying(): bool { return true; }
+		public function is_free_plan(): bool { return false; }
 		public function is_trial(): bool { return false; }
+		public function is_trial_utilized(): bool { return false; }
+		public function has_active_valid_license( bool $check_expiration = true ): bool { return true; }
 		public function can_use_premium_code(): bool { return true; }
-		public function is_plan( string $plan ): bool { return $plan === '1001'; }
 		public function get_upgrade_url(): string { return 'https://checkout.freemius.example/upgrade'; }
 		public function get_account_url(): string { return 'https://example.org/wp-admin/admin.php?page=archondigital-autoblog-account'; }
 		public function _get_license(): object {
+			$exp = $this->exp;
+			return new class( $exp ) {
+				public $plugin_id         = 49149;
+				public $plan_id           = 86806;
+				public $pricing_id        = 136458;
+				public $quota             = 1;
+				public $activated         = 1;
+				public $activated_local   = 0;
+				public $expiration;
+				public $is_cancelled      = false;
+				public $is_block_features = true;
+				public $secret_key        = 'sk_live_freemius_9988AABB';
+				public function __construct( string $exp ) { $this->expiration = $exp; }
+				public function is_lifetime(): bool { return false; }
+				public function is_expired(): bool { return false; }
+				public function is_valid(): bool { return true; }
+				public function is_active(): bool { return true; }
+				public function is_features_enabled(): bool { return true; }
+				public function is_unlimited(): bool { return false; }
+				public function total_activations(): int { return 1; }
+			};
+		}
+		public function get_site(): object {
 			return (object) array(
-				'plan_id'     => 1001,
-				'expiration'  => $this->exp,
-				'is_lifetime' => false,
-				'secret_key'  => 'sk_live_freemius_9988AABB',
+				'id'             => 77,
+				'plugin_id'      => 49149,
+				'plan_id'        => 86806,
+				'is_active'      => true,
+				'is_uninstalled' => false,
 			);
 		}
-		public function _get_site(): object { return (object) array( 'id' => 77 ); }
-		public function deactivate_license() { $this->deactivated++; return true; }
 	};
-	$fs_adapter = new FreemiusLicenseProvider( $fs_sdk_double, $fs_plan_map, $clock_fn );
+	$fs_adapter = new FreemiusLicenseProvider( $fs_sdk_double, array(), $clock_fn );
 	$mgr_fs     = new LicenseManager( $repo, array( $fs_adapter ), null, $clock_fn, $test_secrets );
 	$fs_act     = $mgr_fs->activate( LicenseStatus::PROVIDER_FREEMIUS, array() );
 	$runner->assert( $fs_act['ok'] === true && $fs_act['status'] === LicenseStatus::ACTIVE, 'Freemius Pro Annual SDK activation succeeds' );
@@ -141,15 +170,26 @@ try {
 
 	$fs_lifetime = $fs_norm->normalize_sdk_snapshot(
 		array(
+			'plugin_id'          => '49149',
 			'is_registered'      => true,
 			'is_paying'          => true,
+			'can_use_premium'    => true,
 			'has_license_object' => true,
-			'plan_id'            => '1002',
+			'plan_id'            => '86806',
+			'license_plan_id'    => '86806',
+			'pricing_id'         => '136455',
+			'quota'              => 5,
 			'is_lifetime'        => true,
 			'expiration'         => null,
 		)
 	);
-	$runner->assert( $fs_lifetime['ok'] === true && $fs_lifetime['plan'] === LicenseStatus::PLAN_PRO_LIFETIME && $fs_lifetime['license_type'] === LicenseStatus::TYPE_LIFETIME, 'Freemius Pro Lifetime normalizes cleanly' );
+	$runner->assert(
+		$fs_lifetime['ok'] === true
+			&& $fs_lifetime['plan'] === LicenseStatus::PLAN_PRO_LIFETIME
+			&& $fs_lifetime['license_type'] === LicenseStatus::TYPE_LIFETIME
+			&& ( $fs_lifetime['site_quota'] ?? 0 ) === 5,
+		'Freemius Pro Lifetime (pricing_id 136455, quota 5) normalizes cleanly'
+	);
 
 	$fm_fs = new FeatureManager( EntitlementResolver::for_testing_with_repository( $repo, $clock_fn ) );
 	$runner->assert( $fm_fs->is_premium() && $fm_fs->is_available( 'bulk_generation' ), 'Freemius Pro Annual unlocks implemented Premium features' );
@@ -157,35 +197,52 @@ try {
 		$runner->assert( ! $fm_fs->is_available( $unimpl ), "Freemius Pro still locks unimplemented feature '{$unimpl}'" );
 	}
 
-	// 2c. Freemius Trial requires strict server_issued + exact 2592000s window.
+	// 2c. Freemius 30-day cardless trial succeeds without trial_started_at and validates UTC expiry.
 	$fs_trial_ok = $fs_norm->normalize_sdk_snapshot(
 		array(
-			'is_registered'    => true,
-			'is_trial'         => true,
-			'plan_id'          => '1003',
-			'trial_started_at' => $trial_start,
-			'trial_ends'       => $trial_end,
+			'plugin_id'               => '49149',
+			'is_registered'           => true,
+			'is_registered_for_trial' => true,
+			'is_trial'                => true,
+			'is_free_plan'            => true,
+			'can_use_premium'         => true,
+			'trial_plan_id'           => '86806',
+			'trial_ends'              => $trial_end,
 		)
 	);
-	$runner->assert( $fs_trial_ok['ok'] === true && $fs_trial_ok['status'] === LicenseStatus::TRIAL_ACTIVE, 'Freemius valid 30-day trial normalizes cleanly' );
+	$runner->assert(
+		$fs_trial_ok['ok'] === true
+			&& $fs_trial_ok['status'] === LicenseStatus::TRIAL_ACTIVE
+			&& $fs_trial_ok['trial_started_at'] === null,
+		'Freemius valid 30-day cardless trial normalizes cleanly without fabricating trial_started_at'
+	);
 
-	$fs_trial_missing_start = $fs_norm->normalize_sdk_snapshot(
+	$fs_trial_missing_end = $fs_norm->normalize_sdk_snapshot(
 		array(
-			'is_registered' => true,
-			'is_trial'      => true,
-			'plan_id'       => '1003',
-			'trial_ends'    => $trial_end,
+			'plugin_id'               => '49149',
+			'is_registered'           => true,
+			'is_registered_for_trial' => true,
+			'is_trial'                => true,
+			'is_free_plan'            => true,
+			'can_use_premium'         => true,
+			'trial_plan_id'           => '86806',
+			'trial_ends'              => null,
 		)
 	);
-	$runner->assert( ! $fs_trial_missing_start['ok'] && $fs_trial_missing_start['error_code'] === LicenseStatus::ERROR_INVALID_RESPONSE, 'Freemius trial without trial_started_at fails closed' );
+	$runner->assert( ! $fs_trial_missing_end['ok'] && $fs_trial_missing_end['error_code'] === LicenseStatus::ERROR_INVALID_RESPONSE, 'Freemius trial without trial_ends fails closed' );
 
 	// 2d. Freemius cancelled & expired fail closed.
 	$fs_cancelled = $fs_norm->normalize_sdk_snapshot(
 		array(
+			'plugin_id'          => '49149',
 			'is_registered'      => true,
 			'is_paying'          => true,
+			'can_use_premium'    => true,
 			'has_license_object' => true,
-			'plan_id'            => '1001',
+			'plan_id'            => '86806',
+			'license_plan_id'    => '86806',
+			'pricing_id'         => '136458',
+			'quota'              => 1,
 			'is_cancelled'       => true,
 			'expiration'         => $future_utc,
 		)
@@ -194,10 +251,15 @@ try {
 
 	$fs_expired = $fs_norm->normalize_sdk_snapshot(
 		array(
+			'plugin_id'          => '49149',
 			'is_registered'      => true,
-			'is_paying'          => true,
+			'is_paying'          => false,
+			'can_use_premium'    => false,
 			'has_license_object' => true,
-			'plan_id'            => '1001',
+			'plan_id'            => '86806',
+			'license_plan_id'    => '86806',
+			'pricing_id'         => '136458',
+			'quota'              => 1,
 			'is_lifetime'        => false,
 			'expiration'         => $past_utc,
 		)
@@ -294,18 +356,28 @@ try {
 	$switch_err_res   = $mgr_switch_fail->switch_provider( LicenseStatus::PROVIDER_ARCHONDIGITAL, array( 'license_key' => 'ADAB-ID-7788-LIVE' ) );
 	$runner->assert( ! $switch_err_res['ok'] && $switch_err_res['error_code'] === LicenseStatus::ERROR_NETWORK, 'Failed target switch preserves network_error' );
 	$runner->assert_same( LicenseStatus::PROVIDER_FREEMIUS, $repo->get()['provider'], 'Failed switch preserves previous Freemius provider state' );
-	$runner->assert_same( 0, $fs_sdk_double->deactivated, 'Failed target verification NEVER deactivates previous provider' );
 
 	// 4b. Previous provider deactivation failure aborts switch cleanly.
-	$fs_fail_deact = new class( $future_utc ) {
-		private $exp;
-		public function __construct( string $exp ) { $this->exp = $exp; }
-		public function is_registered(): bool { return true; }
-		public function is_paying(): bool { return true; }
-		public function _get_license(): object {
-			return (object) array( 'plan_id' => 1001, 'expiration' => $this->exp, 'is_lifetime' => false );
+	$fs_fail_deact = new class( $fs_adapter ) implements LicenseProviderInterface {
+		private $inner;
+		public function __construct( FreemiusLicenseProvider $inner ) { $this->inner = $inner; }
+		public function id(): string { return $this->inner->id(); }
+		public function label(): string { return $this->inner->label(); }
+		public function activate( array $payload ): array { return $this->inner->activate( $payload ); }
+		public function validate( array $payload = array() ): array { return $this->inner->validate( $payload ); }
+		public function get_status( array $payload = array() ): array { return $this->inner->get_status( $payload ); }
+		public function deactivate( array $payload = array() ): array {
+			return array(
+				'ok'           => false,
+				'status'       => LicenseStatus::UNKNOWN,
+				'license_type' => LicenseStatus::TYPE_UNKNOWN,
+				'provider'     => $this->id(),
+				'plan'         => LicenseStatus::PLAN_FREE,
+				'expires_at'   => null,
+				'error_code'   => LicenseStatus::ERROR_INVALID_RESPONSE,
+				'message'      => 'Simulated previous provider deactivation rejection.',
+			);
 		}
-		public function deactivate_license() { return false; }
 	};
 	$signed_ad_act_body = (string) wp_json_encode(
 		LicenseTestHelper::signed_archondigital_response(
@@ -345,7 +417,7 @@ try {
 	);
 	$mgr_abort_deact = new LicenseManager(
 		$repo,
-		array( new FreemiusLicenseProvider( $fs_fail_deact, $fs_plan_map, $clock_fn ), $ad_provider_ok ),
+		array( $fs_fail_deact, $ad_provider_ok ),
 		$resolver_with_kp,
 		$clock_fn,
 		$test_secrets
@@ -354,11 +426,10 @@ try {
 	$runner->assert( ! $abort_res['ok'], 'Failed previous provider deactivation aborts provider switch' );
 	$runner->assert_same( LicenseStatus::PROVIDER_FREEMIUS, $repo->get()['provider'], 'Aborted switch leaves single Freemius provider intact (never dual active)' );
 
-	// 4c. Freemius -> ArchonDigital success (encrypts instance_token, stores zero raw secrets).
+	// 4c. Freemius -> ArchonDigital success (disconnects Freemius locally, encrypts instance_token, stores zero raw secrets).
 	$mgr_switch_ok = new LicenseManager( $repo, array( $fs_adapter, $ad_provider_ok ), $resolver_with_kp, $clock_fn, $test_secrets );
 	$switch_ok_res = $mgr_switch_ok->switch_provider( LicenseStatus::PROVIDER_ARCHONDIGITAL, array( 'license_key' => 'ADAB-ID-7788-LIVE' ) );
 	$runner->assert( $switch_ok_res['ok'] === true && ! empty( $switch_ok_res['entitlement']['is_premium'] ), 'Valid switch Freemius -> ArchonDigital succeeds with Ed25519 signature' );
-	$runner->assert_same( 1, $fs_sdk_double->deactivated, 'Successful switch deactivated previous Freemius provider once' );
 	$after_switch_state = $repo->get();
 	$runner->assert_same( LicenseStatus::PROVIDER_ARCHONDIGITAL, $after_switch_state['provider'], 'Stored provider switched cleanly to archondigital' );
 	$runner->assert_same( 'woocommerce', $after_switch_state['checkout_channel'], 'Checkout channel recorded distinctly from provider ID' );
@@ -648,4 +719,6 @@ try {
 	} else {
 		delete_option( LicenseRepository::INSTANCE_OPTION_KEY );
 	}
+	FreemiusBootstrap::reset_for_testing();
+	FreemiusBootstrap::boot();
 }

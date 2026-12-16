@@ -24,6 +24,7 @@
 namespace ArchonDigital\AutoBlog\License;
 
 use ArchonDigital\AutoBlog\Features\FeatureManager;
+use ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -208,9 +209,18 @@ final class EntitlementResolver {
 			? $this->in_memory_state
 			: $this->repository->get();
 
-		$now_utc = (int) call_user_func( $this->clock );
+		$now_utc  = (int) call_user_func( $this->clock );
+		$decision = $this->evaluate_state( $raw_state, $now_utc );
 
-		return $this->evaluate_state( $raw_state, $now_utc );
+		if (
+			! $this->is_fixture
+			&& ! empty( $decision['is_premium'] )
+			&& ( $decision['provider'] ?? '' ) === LicenseStatus::PROVIDER_FREEMIUS
+		) {
+			return $this->cross_check_live_freemius( $decision );
+		}
+
+		return $decision;
 	}
 
 	/**
@@ -399,21 +409,34 @@ final class EntitlementResolver {
 			if ( ! isset( $state['server_issued'] ) || $state['server_issued'] !== true ) {
 				return $deny( LicenseStatus::FREE, 'trial_not_server_issued' );
 			}
-			$started_ts = LicenseRepository::parse_utc_timestamp( $state['trial_started_at'] ?? null );
-			if ( $started_ts === null ) {
-				return $deny( LicenseStatus::FREE, 'trial_missing_or_invalid_start' );
-			}
 			if ( $expires_ts === null ) {
 				return $deny( LicenseStatus::FREE, 'trial_missing_or_invalid_expiry' );
 			}
-			if ( $started_ts >= $expires_ts ) {
-				return $deny( LicenseStatus::FREE, 'trial_start_after_expiry' );
-			}
-			if ( ( $expires_ts - $started_ts ) !== self::EXACT_TRIAL_DURATION_SECONDS ) {
-				return $deny( LicenseStatus::FREE, 'trial_duration_invalid' );
-			}
-			if ( $expires_ts <= $now_utc ) {
-				return $deny( LicenseStatus::TRIAL_EXPIRED, 'trial_expired' );
+
+			$started_raw = $state['trial_started_at'] ?? null;
+			$has_started = $started_raw !== null && $started_raw !== '';
+
+			if ( $provider === LicenseStatus::PROVIDER_FREEMIUS && ! $has_started ) {
+				if ( $expires_ts <= $now_utc ) {
+					return $deny( LicenseStatus::TRIAL_EXPIRED, 'trial_expired' );
+				}
+				if ( ( $expires_ts - $now_utc ) > ( self::EXACT_TRIAL_DURATION_SECONDS + LicenseSignatureVerifier::MAX_FUTURE_SKEW_SECONDS ) ) {
+					return $deny( LicenseStatus::FREE, 'trial_duration_invalid' );
+				}
+			} else {
+				$started_ts = LicenseRepository::parse_utc_timestamp( $started_raw );
+				if ( $started_ts === null ) {
+					return $deny( LicenseStatus::FREE, 'trial_missing_or_invalid_start' );
+				}
+				if ( $started_ts >= $expires_ts ) {
+					return $deny( LicenseStatus::FREE, 'trial_start_after_expiry' );
+				}
+				if ( ( $expires_ts - $started_ts ) !== self::EXACT_TRIAL_DURATION_SECONDS ) {
+					return $deny( LicenseStatus::FREE, 'trial_duration_invalid' );
+				}
+				if ( $expires_ts <= $now_utc ) {
+					return $deny( LicenseStatus::TRIAL_EXPIRED, 'trial_expired' );
+				}
 			}
 		} elseif ( $license_type === LicenseStatus::TYPE_ANNUAL ) {
 			if ( $expires_ts === null ) {
@@ -586,6 +609,46 @@ final class EntitlementResolver {
 			'entitled_features'  => $entitled,
 			'reason'             => $reason,
 		);
+	}
+
+	/**
+	 * Cross-check persisted Freemius option state against live `FreemiusBootstrap` SDK
+	 * at runtime so tampered `wp_options` or `indonesia_pro` installs never grant Premium.
+	 *
+	 * @param array<string,mixed> $decision
+	 * @return array<string,mixed>
+	 */
+	private function cross_check_live_freemius( array $decision ): array {
+		if ( UpdateGuard::distribution_channel() === UpdateGuard::CHANNEL_INDONESIA_PRO ) {
+			return $this->fail_closed_free( LicenseStatus::FREE, 'channel_indonesia_pro_isolated' );
+		}
+
+		if ( ! FreemiusBootstrap::is_loaded() ) {
+			return $this->fail_closed_free( LicenseStatus::FREE, 'freemius_sdk_not_loaded' );
+		}
+
+		$live_sdk = FreemiusBootstrap::instance();
+		if ( ! is_object( $live_sdk ) ) {
+			return $this->fail_closed_free( LicenseStatus::FREE, 'freemius_sdk_not_loaded' );
+		}
+
+		$live = ( new FreemiusLicenseProvider() )->normalize_from_sdk( $live_sdk, 'get_status' );
+		if ( empty( $live['ok'] ) || ! LicenseStatus::is_entitling_status( (string) ( $live['status'] ?? '' ) ) ) {
+			return $this->fail_closed_free( LicenseStatus::FREE, 'freemius_sdk_not_entitled' );
+		}
+
+		if (
+			( $live['plan'] ?? '' ) !== ( $decision['plan'] ?? '' )
+			|| ( $live['license_type'] ?? '' ) !== ( $decision['license_type'] ?? '' )
+		) {
+			return $this->fail_closed_free( LicenseStatus::FREE, 'freemius_sdk_state_mismatch' );
+		}
+
+		if ( LicenseRepository::normalize_utc_string( $live['expires_at'] ?? null ) !== ( $decision['expires_at'] ?? null ) ) {
+			return $this->fail_closed_free( LicenseStatus::FREE, 'freemius_sdk_expiry_mismatch' );
+		}
+
+		return $decision;
 	}
 
 	/**
