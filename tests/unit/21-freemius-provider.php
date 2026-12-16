@@ -283,20 +283,32 @@ try {
 			),
 		)
 	);
-	$p_trial  = new FreemiusLicenseProvider( $trial_sdk, array(), $clock_fn, UpdateGuard::CHANNEL_WP_ORG_FREE );
-	$mgr_tr   = new LicenseManager( $repo, array( $p_trial ), null, $clock_fn, $test_secrets );
-	$tr_res   = $mgr_tr->activate( LicenseStatus::PROVIDER_FREEMIUS, array() );
+	$p_trial        = new FreemiusLicenseProvider( $trial_sdk, array(), $clock_fn, UpdateGuard::CHANNEL_WP_ORG_FREE );
+	$p_trial_status = $p_trial->get_status();
+	$runner->assert(
+		! empty( $p_trial_status['ok'] )
+			&& $p_trial_status['status'] === LicenseStatus::TRIAL_ACTIVE
+			&& $p_trial_status['plan'] === LicenseStatus::PLAN_TRIAL_30D
+			&& array_key_exists( 'trial_started_at', $p_trial_status )
+			&& $p_trial_status['trial_started_at'] === null,
+		'FreemiusLicenseProvider::get_status() returns TRIAL_ACTIVE when is_trial=true, is_free_plan=true, is_paying=false, trial_started_at=null'
+	);
+
+	$mgr_tr = new LicenseManager( $repo, array( $p_trial ), null, $clock_fn, $test_secrets );
+	$tr_res = $mgr_tr->activate( LicenseStatus::PROVIDER_FREEMIUS, array() );
 	$runner->assert(
 		! empty( $tr_res['ok'] )
 			&& $tr_res['status'] === LicenseStatus::TRIAL_ACTIVE
 			&& ( $tr_res['state']['plan'] ?? '' ) === LicenseStatus::PLAN_TRIAL_30D
-			&& ( $tr_res['state']['trial_started_at'] ?? 'missing' ) === null
+			&& is_array( $tr_res['state'] ?? null )
+			&& array_key_exists( 'trial_started_at', $tr_res['state'] )
+			&& $tr_res['state']['trial_started_at'] === null
 			&& ! empty( $tr_res['entitlement']['is_premium'] )
 			&& $tr_res['entitlement']['edition'] === FeatureManager::EDITION_PREMIUM,
 		'Valid cardless 30-day Freemius trial succeeds even with is_free_plan()=true and trial_started_at=null'
 	);
 
-	// 7. Expired trial, tampered >30d trial, unregistered trial, wrong trial_plan_id, utilized trial.
+	// 7. Expired trial, invalid/tampered trial_ends, unregistered trial, wrong trial_plan_id, can_use_premium=false, is_trial=false.
 	$expired_tr_sdk = $make_sdk_double(
 		array(
 			'trial'           => true,
@@ -316,6 +328,20 @@ try {
 	$exp_tr = ( new FreemiusLicenseProvider( $expired_tr_sdk, array(), $clock_fn, UpdateGuard::CHANNEL_WP_ORG_FREE ) )->get_status();
 	$runner->assert( empty( $exp_tr['ok'] ) && $exp_tr['status'] === LicenseStatus::TRIAL_EXPIRED && $exp_tr['plan'] === LicenseStatus::PLAN_FREE, 'Expired Freemius trial resolves to TRIAL_EXPIRED / Free' );
 
+	$invalid_tr_end = ( new FreemiusLicenseProvider( null, array(), $clock_fn, UpdateGuard::CHANNEL_WP_ORG_FREE ) )->normalize_sdk_snapshot(
+		array(
+			'plugin_id'               => '49149',
+			'is_registered'           => true,
+			'is_registered_for_trial' => true,
+			'is_trial'                => true,
+			'is_free_plan'            => true,
+			'can_use_premium'         => true,
+			'trial_plan_id'           => '86806',
+			'trial_ends'              => 'not-a-valid-date',
+		)
+	);
+	$runner->assert( empty( $invalid_tr_end['ok'] ) && $invalid_tr_end['plan'] === LicenseStatus::PLAN_FREE && $invalid_tr_end['error_code'] === LicenseStatus::ERROR_INVALID_RESPONSE, 'Trial with invalid trial_ends fails closed to Free' );
+
 	$tampered_tr = ( new FreemiusLicenseProvider( null, array(), $clock_fn, UpdateGuard::CHANNEL_WP_ORG_FREE ) )->normalize_sdk_snapshot(
 		array(
 			'plugin_id'               => '49149',
@@ -325,10 +351,10 @@ try {
 			'is_free_plan'            => true,
 			'can_use_premium'         => true,
 			'trial_plan_id'           => '86806',
-			'trial_ends'              => gmdate( 'Y-m-d H:i:s', $fixed_now + ( 31 * 86400 ) ),
+			'trial_ends'              => gmdate( 'Y-m-d H:i:s', $fixed_now + EntitlementResolver::EXACT_TRIAL_DURATION_SECONDS + 301 ),
 		)
 	);
-	$runner->assert( empty( $tampered_tr['ok'] ) && $tampered_tr['error_code'] === LicenseStatus::ERROR_INVALID_RESPONSE, 'Tampered >30d trial_ends fails closed' );
+	$runner->assert( empty( $tampered_tr['ok'] ) && $tampered_tr['plan'] === LicenseStatus::PLAN_FREE && $tampered_tr['error_code'] === LicenseStatus::ERROR_INVALID_RESPONSE, 'Tampered >30d+300s trial_ends fails closed to Free' );
 
 	$wrong_tr_plan = ( new FreemiusLicenseProvider( null, array(), $clock_fn, UpdateGuard::CHANNEL_WP_ORG_FREE ) )->normalize_sdk_snapshot(
 		array(
@@ -342,7 +368,21 @@ try {
 			'trial_ends'              => $trial_end,
 		)
 	);
-	$runner->assert( empty( $wrong_tr_plan['ok'] ) && $wrong_tr_plan['error_code'] === LicenseStatus::ERROR_INVALID_RESPONSE, 'Trial with wrong trial_plan_id (86810) fails closed' );
+	$runner->assert( empty( $wrong_tr_plan['ok'] ) && $wrong_tr_plan['plan'] === LicenseStatus::PLAN_FREE && $wrong_tr_plan['error_code'] === LicenseStatus::ERROR_INVALID_RESPONSE, 'Trial with wrong trial_plan_id (86810) fails closed to Free' );
+
+	$no_prem_tr = ( new FreemiusLicenseProvider( null, array(), $clock_fn, UpdateGuard::CHANNEL_WP_ORG_FREE ) )->normalize_sdk_snapshot(
+		array(
+			'plugin_id'               => '49149',
+			'is_registered'           => true,
+			'is_registered_for_trial' => true,
+			'is_trial'                => true,
+			'is_free_plan'            => true,
+			'can_use_premium'         => false,
+			'trial_plan_id'           => '86806',
+			'trial_ends'              => $trial_end,
+		)
+	);
+	$runner->assert( empty( $no_prem_tr['ok'] ) && $no_prem_tr['plan'] === LicenseStatus::PLAN_FREE && $no_prem_tr['error_code'] === LicenseStatus::ERROR_TRIAL_NOT_ELIGIBLE, 'Trial with can_use_premium_code()=false does not receive Premium Trial' );
 
 	$unreg_tr = ( new FreemiusLicenseProvider( null, array(), $clock_fn, UpdateGuard::CHANNEL_WP_ORG_FREE ) )->normalize_sdk_snapshot(
 		array(
@@ -358,9 +398,25 @@ try {
 	);
 	$runner->assert( empty( $unreg_tr['ok'] ) && $unreg_tr['error_code'] === LicenseStatus::ERROR_TRIAL_NOT_ELIGIBLE, 'Unregistered trial fails closed' );
 
-	$utilized_tr_sdk = $make_sdk_double( array( 'trial' => false, 'trial_utilized' => true, 'free_plan' => true ) );
-	$util_res        = ( new FreemiusLicenseProvider( $utilized_tr_sdk, array(), $clock_fn, UpdateGuard::CHANNEL_WP_ORG_FREE ) )->get_status();
-	$runner->assert( ! empty( $util_res['ok'] ) && $util_res['status'] === LicenseStatus::FREE && $util_res['plan'] === LicenseStatus::PLAN_FREE, 'Utilized trial without active trial stays Free' );
+	$not_trial_sdk = $make_sdk_double(
+		array(
+			'trial'           => false,
+			'trial_utilized'  => true,
+			'free_plan'       => true,
+			'can_use_premium' => true,
+			'site'            => (object) array(
+				'id'             => 5004,
+				'plugin_id'      => 49149,
+				'plan_id'        => 86810,
+				'trial_plan_id'  => 86806,
+				'trial_ends'     => $trial_end,
+				'is_active'      => true,
+				'is_uninstalled' => false,
+			),
+		)
+	);
+	$not_tr_res = ( new FreemiusLicenseProvider( $not_trial_sdk, array(), $clock_fn, UpdateGuard::CHANNEL_WP_ORG_FREE ) )->get_status();
+	$runner->assert( ! empty( $not_tr_res['ok'] ) && $not_tr_res['status'] === LicenseStatus::FREE && $not_tr_res['plan'] === LicenseStatus::PLAN_FREE, 'is_trial()=false stays Free even if trial_plan_id/trial_ends are present on site' );
 
 	// 8. Paid Annual 1-site (136458) & 5-site (136455) + default is_block_features=true regression guard.
 	$single_lic = $make_license_double( array( 'pricing_id' => 136458, 'quota' => 1, 'is_block_features' => true, 'lifetime' => false ) );
