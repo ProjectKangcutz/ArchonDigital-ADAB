@@ -1,0 +1,832 @@
+<?php
+/**
+ * Stage 8C-3C.3: Freemius Native Cardless Trial Integration Test Suite.
+ *
+ * Covers:
+ * - Part 1 (14 tests): Eligibility checks (`global_pro`, opt-in, anonymous, pending,
+ *   already in trial, trial utilized, paying, site inactive/uninstalled, plan 86806
+ *   not found / no trial / requires payment / wrong period, channel isolation, lock).
+ * - Part 2 (12 tests): User-initiated `request_trial()` workflow, single `start_trial($plan->name, false)`,
+ *   zero retries on false/exception, atomic `add_option(..., false)` lock, expired lock CAS
+ *   recovery, owner-checked release, post-lock TOCTOU re-check, and static re-entrancy guard.
+ * - Part 3 (10 tests): Post-start re-read verification, fail-closed rejections (false trial,
+ *   wrong `trial_plan_id`, invalid/tampered `trial_ends`, `can_use_premium_code=false`,
+ *   `is_paying=true`), never fabricating `trial_started_at`, `FeatureManager` & `LicenseCronScheduler`.
+ * - Part 4 (6 tests): Zero automatic `start_trial()` calls across Activator, Plugin::boot(),
+ *   FreemiusBootstrap::boot(), LicensePage::render(), LicenseCronScheduler::run_sync(), and read-only checks.
+ * - Part 5 (6 tests): LicensePage 5-state UI rendering, `admin_post_adab_start_trial`
+ *   capability/editor/nonce/GET-rejection probes, log secret/email scrubbing, `\LogicException`
+ *   guards, static SDK contract audit, and `--probe=freemius-trial-real-sdk`.
+ *
+ * @var TestRunner $runner
+ * @package ArchonDigital\AutoBlog
+ */
+
+use ArchonDigital\AutoBlog\Admin\Admin;
+use ArchonDigital\AutoBlog\Admin\LicensePage;
+use ArchonDigital\AutoBlog\Core\Activator;
+use ArchonDigital\AutoBlog\Core\Plugin;
+use ArchonDigital\AutoBlog\Features\FeatureManager;
+use ArchonDigital\AutoBlog\License\EntitlementResolver;
+use ArchonDigital\AutoBlog\License\FreemiusBootstrap;
+use ArchonDigital\AutoBlog\License\FreemiusTrialService;
+use ArchonDigital\AutoBlog\License\LicenseCronScheduler;
+use ArchonDigital\AutoBlog\License\LicenseRepository;
+use ArchonDigital\AutoBlog\License\LicenseStatus;
+use ArchonDigital\AutoBlog\License\UpdateGuard;
+use ArchonDigital\AutoBlog\Logging\Logger;
+
+$runner->suite( '22 Freemius Native Trial (Stage 8C-3C.3)' );
+
+$plugin_dir = dirname( __DIR__, 2 );
+$fixed_now  = 1780000000;
+$clock_now  = $fixed_now;
+$clock_fn   = static function () use ( &$clock_now ): int {
+	return $clock_now;
+};
+$trial_end  = gmdate( 'Y-m-d H:i:s', $fixed_now + EntitlementResolver::EXACT_TRIAL_DURATION_SECONDS - 600 );
+$past_utc   = gmdate( 'Y-m-d H:i:s', $fixed_now - 300 );
+
+$repo          = new LicenseRepository();
+$orig_opt      = get_option( LicenseRepository::OPTION_KEY, null );
+$orig_inst_opt = get_option( LicenseRepository::INSTANCE_OPTION_KEY, null );
+$lock_key      = FreemiusTrialService::LOCK_OPTION_PREFIX . substr( LicenseRepository::current_site_hash(), 0, 24 );
+$captured_logs = array();
+Logger::set_sink(
+	static function ( array $entry ) use ( &$captured_logs ): void {
+		$captured_logs[] = $entry;
+	}
+);
+
+$make_plan = static function ( array $overrides = array() ): object {
+	$cfg = array_merge(
+		array(
+			'id'                      => '86806',
+			'name'                    => 'premium',
+			'title'                   => 'Premium',
+			'trial_period'            => 30,
+			'is_require_subscription' => false,
+			'free'                    => false,
+			'has_trial'               => true,
+		),
+		$overrides
+	);
+
+	return new class( $cfg ) {
+		public $id;
+		public $name;
+		public $title;
+		public $trial_period;
+		public $is_require_subscription;
+		/** @var array<string,mixed> */
+		private $cfg;
+
+		/** @param array<string,mixed> $cfg */
+		public function __construct( array $cfg ) {
+			$this->cfg                     = $cfg;
+			$this->id                      = $cfg['id'];
+			$this->name                    = $cfg['name'];
+			$this->title                   = $cfg['title'];
+			$this->trial_period            = $cfg['trial_period'];
+			$this->is_require_subscription = $cfg['is_require_subscription'];
+		}
+		public function is_free(): bool { return (bool) $this->cfg['free']; }
+		public function has_trial(): bool { return (bool) $this->cfg['has_trial']; }
+	};
+};
+
+$make_trial_sdk = static function ( array $overrides = array() ) use ( $make_plan, $trial_end ): object {
+	$defaults = array(
+		'plugin_id'              => '49149',
+		'anonymous'              => false,
+		'pending_activation'     => false,
+		'registered'             => true,
+		'registered_ignore_anon' => true,
+		'paying'                 => false,
+		'free_plan'              => true,
+		'trial'                  => false,
+		'trial_utilized'         => false,
+		'has_active_valid_lic'   => false,
+		'can_use_premium'        => false,
+		'user'                   => (object) array( 'id' => 901, 'email' => 'owner@example.org' ),
+		'site'                   => (object) array(
+			'id'             => 5100,
+			'plugin_id'      => 49149,
+			'plan_id'        => 86810,
+			'trial_plan_id'  => null,
+			'trial_ends'     => null,
+			'is_active'      => true,
+			'is_uninstalled' => false,
+		),
+		'license'                => null,
+		'plan_86806'             => $make_plan(),
+		'start_return'           => true,
+		'start_exception'        => null,
+		'on_start_trial'         => null,
+		'post_trial'             => true,
+		'post_paying'            => false,
+		'post_can_use_premium'   => true,
+		'post_trial_plan_id'     => 86806,
+		'post_trial_ends'        => $trial_end,
+		'activation_url'         => 'https://example.org/wp-admin/admin.php?page=archondigital-autoblog',
+		'upgrade_url'            => 'https://checkout.freemius.example/adab',
+		'account_url'            => 'https://example.org/wp-admin/admin.php?page=archondigital-autoblog-account',
+	);
+
+	$cfg = array_merge( $defaults, $overrides );
+
+	return new class( $cfg ) {
+		/** @var array<string,mixed> */
+		public array $cfg;
+		public int $start_trial_calls    = 0;
+		/** @var array<int,array<int,mixed>> */
+		public array $start_trial_args     = array();
+		public int $sync_calls           = 0;
+
+		/** @param array<string,mixed> $cfg */
+		public function __construct( array $cfg ) {
+			$this->cfg = $cfg;
+		}
+		public function get_id(): string { return (string) $this->cfg['plugin_id']; }
+		public function is_anonymous(): bool { return (bool) $this->cfg['anonymous']; }
+		public function is_pending_activation(): bool { return (bool) $this->cfg['pending_activation']; }
+		public function is_registered( bool $ignore_anon = false ): bool {
+			return $ignore_anon ? (bool) $this->cfg['registered_ignore_anon'] : (bool) $this->cfg['registered'];
+		}
+		public function is_paying(): bool { return (bool) $this->cfg['paying']; }
+		public function is_free_plan(): bool { return (bool) $this->cfg['free_plan']; }
+		public function is_trial(): bool { return (bool) $this->cfg['trial']; }
+		public function is_trial_utilized(): bool { return (bool) $this->cfg['trial_utilized']; }
+		public function has_active_valid_license( bool $check_exp = true ): bool {
+			unset( $check_exp );
+			return (bool) $this->cfg['has_active_valid_lic'];
+		}
+		public function can_use_premium_code(): bool { return (bool) $this->cfg['can_use_premium']; }
+		public function get_user() { return $this->cfg['user']; }
+		public function get_site() { return $this->cfg['site']; }
+		public function _get_license() { return $this->cfg['license']; }
+		public function _sync_licenses( $site_license_id = false, $blog_id = null ) {
+			unset( $site_license_id, $blog_id );
+			$this->sync_calls++;
+			return null;
+		}
+		public function _get_plan_by_id( $id, $allow_sync = true ) {
+			unset( $allow_sync );
+			if ( (string) $id === '86806' ) {
+				return $this->cfg['plan_86806'];
+			}
+			return false;
+		}
+		public function start_trial( $plan_name = false, $add_sticky_notice = false ): bool {
+			$this->start_trial_calls++;
+			$this->start_trial_args[] = array( $plan_name, $add_sticky_notice );
+
+			if ( is_callable( $this->cfg['on_start_trial'] ) ) {
+				call_user_func( $this->cfg['on_start_trial'], $this, $plan_name, $add_sticky_notice );
+			}
+			if ( $this->cfg['start_exception'] instanceof \Throwable ) {
+				throw $this->cfg['start_exception'];
+			}
+			if ( $this->cfg['start_return'] === true && is_object( $this->cfg['site'] ) ) {
+				$this->cfg['trial']                 = (bool) $this->cfg['post_trial'];
+				$this->cfg['paying']                = (bool) $this->cfg['post_paying'];
+				$this->cfg['can_use_premium']       = (bool) $this->cfg['post_can_use_premium'];
+				$this->cfg['trial_utilized']        = true;
+				$this->cfg['site']->trial_plan_id   = $this->cfg['post_trial_plan_id'];
+				$this->cfg['site']->trial_ends      = $this->cfg['post_trial_ends'];
+			}
+			return (bool) $this->cfg['start_return'];
+		}
+		public function get_activation_url(): string { return (string) $this->cfg['activation_url']; }
+		public function get_upgrade_url(): string { return (string) $this->cfg['upgrade_url']; }
+		public function get_account_url(): string { return (string) $this->cfg['account_url']; }
+	};
+};
+
+try {
+	delete_option( LicenseRepository::OPTION_KEY );
+	delete_option( LicenseRepository::INSTANCE_OPTION_KEY );
+	delete_option( $lock_key );
+	FreemiusTrialService::reset_for_testing();
+	LicenseCronScheduler::clear_all();
+
+	// --- PART 1: Eligibility Checks (14 tests) -------------------------------
+	$elig_sdk = $make_trial_sdk();
+	$elig_ok  = ( new FreemiusTrialService( $elig_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->check_eligibility();
+	$runner->assert(
+		$elig_ok['eligible'] === true && $elig_ok['reason'] === 'eligible' && $elig_ok['plan_name'] === 'premium',
+		'1. Eligible registered global_pro Free user passes check_eligibility() with plan_name=premium'
+	);
+
+	$not_opt_sdk = $make_trial_sdk( array( 'registered' => false, 'registered_ignore_anon' => false, 'user' => null, 'site' => null ) );
+	$r2 = ( new FreemiusTrialService( $not_opt_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->check_eligibility();
+	$runner->assert( ! $r2['eligible'] && $r2['reason'] === 'not_opted_in', '2. Not opted-in user fails eligibility closed (not_opted_in)' );
+
+	$anon_sdk = $make_trial_sdk( array( 'anonymous' => true, 'registered' => false, 'registered_ignore_anon' => false ) );
+	$r3 = ( new FreemiusTrialService( $anon_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->check_eligibility();
+	$runner->assert( ! $r3['eligible'] && $r3['reason'] === 'anonymous_mode', '3. Anonymous mode user fails eligibility closed (anonymous_mode)' );
+
+	$pend_sdk = $make_trial_sdk( array( 'pending_activation' => true, 'registered' => false ) );
+	$r4 = ( new FreemiusTrialService( $pend_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->check_eligibility();
+	$runner->assert( ! $r4['eligible'] && $r4['reason'] === 'pending_activation', '4. Pending activation user fails eligibility closed (pending_activation)' );
+
+	$in_tr_sdk = $make_trial_sdk( array( 'trial' => true, 'free_plan' => true, 'trial_utilized' => true ) );
+	$r5 = ( new FreemiusTrialService( $in_tr_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->check_eligibility();
+	$runner->assert( ! $r5['eligible'] && $r5['reason'] === 'already_in_trial', '5. Active trial user fails eligibility closed (already_in_trial)' );
+
+	$used_sdk = $make_trial_sdk( array( 'trial' => false, 'trial_utilized' => true ) );
+	$r6 = ( new FreemiusTrialService( $used_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->check_eligibility();
+	$runner->assert( ! $r6['eligible'] && $r6['reason'] === 'trial_already_utilized', '6. Utilized trial fails eligibility closed (trial_already_utilized)' );
+
+	$paid_sdk = $make_trial_sdk( array( 'paying' => true, 'free_plan' => false, 'has_active_valid_lic' => true ) );
+	$r7 = ( new FreemiusTrialService( $paid_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->check_eligibility();
+	$runner->assert( ! $r7['eligible'] && $r7['reason'] === 'already_paid', '7. Paid license fails eligibility closed (already_paid)' );
+
+	$inactive_sdk = $make_trial_sdk( array(
+		'site' => (object) array( 'plugin_id' => 49149, 'is_active' => false, 'is_uninstalled' => true, 'trial_plan_id' => null ),
+	) );
+	$r8 = ( new FreemiusTrialService( $inactive_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->check_eligibility();
+	$runner->assert( ! $r8['eligible'] && $r8['reason'] === 'site_inactive', '8. Inactive or uninstalled site fails eligibility closed (site_inactive)' );
+
+	$no_plan_sdk = $make_trial_sdk( array( 'plan_86806' => false ) );
+	$r9 = ( new FreemiusTrialService( $no_plan_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->check_eligibility();
+	$runner->assert( ! $r9['eligible'] && $r9['reason'] === 'trial_plan_unavailable', '9. Missing Plan 86806 fails eligibility closed (trial_plan_unavailable)' );
+
+	$no_trial_plan_sdk = $make_trial_sdk( array( 'plan_86806' => $make_plan( array( 'has_trial' => false ) ) ) );
+	$r10 = ( new FreemiusTrialService( $no_trial_plan_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->check_eligibility();
+	$runner->assert( ! $r10['eligible'] && $r10['reason'] === 'trial_not_supported_by_plan', '10. Plan 86806 with has_trial=false fails eligibility closed' );
+
+	$pay_req_sdk = $make_trial_sdk( array( 'plan_86806' => $make_plan( array( 'is_require_subscription' => '1' ) ) ) );
+	$r11 = ( new FreemiusTrialService( $pay_req_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->check_eligibility();
+	$runner->assert( ! $r11['eligible'] && $r11['reason'] === 'trial_requires_payment', '11. Plan 86806 requiring payment fails eligibility closed (cardless only)' );
+
+	$wrong_days_sdk = $make_trial_sdk( array( 'plan_86806' => $make_plan( array( 'trial_period' => 14 ) ) ) );
+	$r12 = ( new FreemiusTrialService( $wrong_days_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->check_eligibility();
+	$runner->assert( ! $r12['eligible'] && $r12['reason'] === 'trial_duration_mismatch', '12. Plan 86806 with trial_period != 30 fails eligibility closed' );
+
+	$r13a = ( new FreemiusTrialService( $elig_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_WP_ORG_FREE ) )->check_eligibility();
+	$r13b = ( new FreemiusTrialService( $elig_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_INDONESIA_PRO ) )->check_eligibility();
+	$runner->assert(
+		! $r13a['eligible'] && $r13a['reason'] === 'channel_not_global_pro'
+			&& ! $r13b['eligible'] && $r13b['reason'] === 'channel_indonesia_pro_isolated',
+		'13. Non-global_pro channels (wp_org_free and indonesia_pro) fail eligibility closed'
+	);
+
+	add_option(
+		$lock_key,
+		array( 'owner' => 'other_worker', 'acquired_at' => $clock_now - 5, 'expires_at' => $clock_now + 55 ),
+		'',
+		false
+	);
+	$r14 = ( new FreemiusTrialService( $elig_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->check_eligibility();
+	delete_option( $lock_key );
+	$runner->assert( ! $r14['eligible'] && $r14['reason'] === 'trial_start_in_progress', '14. Active duplicate-start DB lock marks check_eligibility() as in_progress' );
+
+	// --- PART 2: Start Trial Workflow & Concurrency (12 tests) ---------------
+	$lock_autoload_during_call = null;
+	$lock_row_present_during   = false;
+	$happy_sdk = $make_trial_sdk(
+		array(
+			'on_start_trial' => static function () use ( $lock_key, &$lock_autoload_during_call, &$lock_row_present_during ): void {
+				global $wpdb;
+				$row = get_option( $lock_key, null );
+				$lock_row_present_during = is_array( $row ) && ! empty( $row['owner'] );
+				if ( isset( $wpdb ) && is_object( $wpdb ) && isset( $wpdb->options ) ) {
+					$lock_autoload_during_call = $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", $lock_key ) );
+				}
+			},
+		)
+	);
+	$happy_svc = new FreemiusTrialService( $happy_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+	$happy_res = $happy_svc->request_trial();
+
+	$runner->assert(
+		! empty( $happy_res['ok'] )
+			&& ! empty( $happy_res['started'] )
+			&& ( $happy_sdk->start_trial_args[0][0] ?? '' ) === 'premium'
+			&& ( $happy_sdk->start_trial_args[0][1] ?? true ) === false,
+		'15. request_trial() passes $plan->name ("premium", not "86806") and add_sticky_notice=false'
+	);
+	$runner->assert_same( 1, $happy_sdk->start_trial_calls, '16. start_trial() executes strictly once on happy path' );
+	$runner->assert(
+		$lock_row_present_during && in_array( $lock_autoload_during_call, array( 'no', 'off', false, '0', 0 ), true ),
+		'20. Layer-2 atomic DB lock exists during start_trial() with autoload=false'
+	);
+
+	// 17 & 18. Zero retries on false or exception; 24. lock released after exception.
+	$repo->clear( true );
+	$false_sdk = $make_trial_sdk( array( 'start_return' => false ) );
+	$false_res = ( new FreemiusTrialService( $false_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->request_trial();
+	$runner->assert( empty( $false_res['ok'] ) && $false_sdk->start_trial_calls === 1, '17. Returning false from start_trial() fails closed without retry' );
+
+	$ex_sdk = $make_trial_sdk( array( 'start_exception' => new \RuntimeException( 'Timeout pk_test_99887766 owner@example.org' ) ) );
+	$ex_res = ( new FreemiusTrialService( $ex_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->request_trial();
+	$runner->assert( empty( $ex_res['ok'] ) && $ex_sdk->start_trial_calls === 1, '18. Exception from start_trial() fails closed without retry' );
+	$runner->assert_same( null, get_option( $lock_key, null ), '24. DB lock is released cleanly in finally after start_trial() exception' );
+
+	// 19. Ineligible pre-check skips start_trial completely.
+	$inelig_res = ( new FreemiusTrialService( $used_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->request_trial();
+	$runner->assert( empty( $inelig_res['ok'] ) && $used_sdk->start_trial_calls === 0, '19. Ineligible pre-check blocks before calling start_trial()' );
+
+	// 21. Active DB lock blocks concurrent call.
+	add_option(
+		$lock_key,
+		array( 'owner' => 'worker_alpha', 'acquired_at' => $clock_now, 'expires_at' => $clock_now + 60 ),
+		'',
+		false
+	);
+	$fresh_sdk = $make_trial_sdk();
+	$locked_res = ( new FreemiusTrialService( $fresh_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->request_trial();
+	$runner->assert(
+		empty( $locked_res['ok'] ) && $locked_res['reason'] === 'trial_start_in_progress' && $fresh_sdk->start_trial_calls === 0,
+		'21. Active atomic DB lock blocks duplicate request_trial() with trial_start_in_progress'
+	);
+
+	// 23. Owner-checked lock release does not remove another worker's lock.
+	$still_held = get_option( $lock_key, null );
+	$runner->assert(
+		is_array( $still_held ) && ( $still_held['owner'] ?? '' ) === 'worker_alpha',
+		'23. Lock ownership guard preserves active lock owned by another worker'
+	);
+	delete_option( $lock_key );
+
+	// 22. Expired lock CAS recovery allows clean acquisition & start.
+	$repo->clear( true );
+	add_option(
+		$lock_key,
+		array( 'owner' => 'stale_worker', 'acquired_at' => $clock_now - 120, 'expires_at' => $clock_now - 10 ),
+		'',
+		false
+	);
+	$rec_sdk = $make_trial_sdk();
+	$rec_res = ( new FreemiusTrialService( $rec_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->request_trial();
+	$runner->assert(
+		! empty( $rec_res['ok'] ) && $rec_sdk->start_trial_calls === 1 && get_option( $lock_key, null ) === null,
+		'22. Expired stale lock recovers cleanly via CAS delete and completes single trial start'
+	);
+
+	// 25 & 26. Layer-1 re-entrancy guard & post-lock TOCTOU check.
+	$repo->clear( true );
+	$reentrant_res = null;
+	$reentrant_sdk = null;
+	$reentrant_sdk = $make_trial_sdk(
+		array(
+			'on_start_trial' => static function () use ( &$reentrant_sdk, &$reentrant_res, $repo, $clock_fn ): void {
+				$inner         = new FreemiusTrialService( $reentrant_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+				$reentrant_res = $inner->request_trial();
+			},
+		)
+	);
+	$outer_res = ( new FreemiusTrialService( $reentrant_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->request_trial();
+	$runner->assert(
+		! empty( $outer_res['ok'] )
+			&& is_array( $reentrant_res )
+			&& empty( $reentrant_res['ok'] )
+			&& ( $reentrant_res['reason'] ?? '' ) === 'trial_start_in_progress'
+			&& $reentrant_sdk->start_trial_calls === 1,
+		'26. Layer-1 in-flight static guard blocks nested re-entrant request_trial() execution'
+	);
+
+	// Simulated TOCTOU: state changes inside lock before check_eligibility(true).
+	$repo->clear( true );
+	$toctou_sdk = $make_trial_sdk();
+	// Wrapper where first _get_plan_by_id succeeds and on second call flips trial_utilized=true.
+	$toctou_wrapper = new class( $toctou_sdk ) {
+		private object $inner;
+		private int $plan_lookups = 0;
+		public function __construct( object $inner ) { $this->inner = $inner; }
+		public function get_id(): string { return $this->inner->get_id(); }
+		public function is_anonymous(): bool { return $this->inner->is_anonymous(); }
+		public function is_pending_activation(): bool { return $this->inner->is_pending_activation(); }
+		public function is_registered( bool $ignore_anon = false ): bool { return $this->inner->is_registered( $ignore_anon ); }
+		public function is_paying(): bool { return $this->inner->is_paying(); }
+		public function is_free_plan(): bool { return $this->inner->is_free_plan(); }
+		public function is_trial(): bool { return $this->inner->is_trial(); }
+		public function is_trial_utilized(): bool { return $this->inner->is_trial_utilized(); }
+		public function has_active_valid_license(): bool { return $this->inner->has_active_valid_license(); }
+		public function can_use_premium_code(): bool { return $this->inner->can_use_premium_code(); }
+		public function get_user() { return $this->inner->get_user(); }
+		public function get_site() { return $this->inner->get_site(); }
+		public function _get_license() { return $this->inner->_get_license(); }
+		public function _get_plan_by_id( $id ) {
+			$this->plan_lookups++;
+			if ( $this->plan_lookups >= 2 ) {
+				$this->inner->cfg['trial_utilized'] = true;
+			}
+			return $this->inner->_get_plan_by_id( $id );
+		}
+		public function start_trial( $plan_name = false, $add_sticky_notice = false ): bool {
+			return $this->inner->start_trial( $plan_name, $add_sticky_notice );
+		}
+	};
+	$toctou_res = ( new FreemiusTrialService( $toctou_wrapper, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->request_trial();
+	$runner->assert(
+		empty( $toctou_res['ok'] ) && $toctou_res['reason'] === 'trial_already_utilized' && $toctou_sdk->start_trial_calls === 0,
+		'25. Post-lock eligibility re-check aborts TOCTOU race without calling start_trial()'
+	);
+
+	// --- PART 3: Post-Start Verification & Persistence (10 tests) ------------
+	$repo->clear( true );
+	LicenseCronScheduler::clear_all();
+	$ver_sdk = $make_trial_sdk();
+	$ver_res = ( new FreemiusTrialService( $ver_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->request_trial();
+	$persisted = $repo->get();
+
+	$runner->assert(
+		! empty( $ver_res['ok'] )
+			&& $persisted['provider'] === LicenseStatus::PROVIDER_FREEMIUS
+			&& $persisted['checkout_channel'] === 'freemius'
+			&& $persisted['status'] === LicenseStatus::TRIAL_ACTIVE
+			&& $persisted['plan'] === LicenseStatus::PLAN_TRIAL_30D
+			&& $persisted['license_type'] === LicenseStatus::TYPE_TRIAL
+			&& $persisted['server_issued'] === true,
+		'27. Verified trial persists canonical Freemius trial_active state'
+	);
+	$runner->assert(
+		array_key_exists( 'trial_started_at', $persisted ) && $persisted['trial_started_at'] === null,
+		'28. trial_started_at remains null and is never fabricated from trial_ends'
+	);
+
+	$fm_after = new FeatureManager( EntitlementResolver::for_testing_with_repository( $repo, $clock_fn ) );
+	$runner->assert(
+		$fm_after->is_premium()
+			&& $fm_after->is_available( 'bulk_generation' )
+			&& ! $fm_after->is_available( 'image_retrieval' ),
+		'29. Active Freemius trial unlocks implemented Premium features via FeatureManager while unimplemented remain locked'
+	);
+	$runner->assert(
+		LicenseCronScheduler::should_schedule_sync( $repo ),
+		'36. Verified Freemius trial integrates cleanly with LicenseCronScheduler sync eligibility'
+	);
+
+	$fail_post_cases = array(
+		'30. start_trial()=true but post is_trial()=false fails closed' => array(
+			'post_trial' => false,
+		),
+		'31. start_trial()=true but post trial_plan_id=86810 fails closed' => array(
+			'post_trial_plan_id' => 86810,
+		),
+		'32. start_trial()=true but post trial_ends in past fails closed' => array(
+			'post_trial_ends' => $past_utc,
+		),
+		'33. start_trial()=true but post trial_ends > 30d+300s fails closed' => array(
+			'post_trial_ends' => gmdate( 'Y-m-d H:i:s', $fixed_now + EntitlementResolver::EXACT_TRIAL_DURATION_SECONDS + 900 ),
+		),
+		'34. start_trial()=true but post can_use_premium_code=false fails closed' => array(
+			'post_can_use_premium' => false,
+		),
+		'35. start_trial()=true but post is_paying=true fails closed' => array(
+			'post_paying' => true,
+		),
+	);
+	foreach ( $fail_post_cases as $label => $ovr ) {
+		$repo->clear( true );
+		$bad_sdk = $make_trial_sdk( $ovr );
+		$bad_res = ( new FreemiusTrialService( $bad_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->request_trial();
+		$after_st = $repo->get();
+		$runner->assert(
+			empty( $bad_res['ok'] )
+				&& empty( $bad_res['entitlement']['is_premium'] )
+				&& $after_st['status'] === LicenseStatus::FREE,
+			$label
+		);
+	}
+
+	// --- PART 4: Lifecycle & No Auto-Start Invariants (6 tests) --------------
+	$repo->clear( true );
+	$spy_sdk = $make_trial_sdk();
+	$runner->assert_same( 0, $spy_sdk->start_trial_calls, '37-base. Fresh SDK double starts at 0 start_trial calls' );
+
+	// 37. Activator static source contains zero start_trial.
+	$act_src = (string) file_get_contents( $plugin_dir . '/includes/Core/Activator.php' );
+	$runner->assert( strpos( $act_src, 'start_trial' ) === false, '37. Activator.php never calls start_trial() on plugin activation' );
+
+	// 38 & 39. Plugin::boot() and FreemiusBootstrap::boot_for_testing(global_pro) never call start_trial() (isolated subprocess).
+	$php_bin = PHP_BINARY;
+	$run_php = dirname( __DIR__ ) . '/run.php';
+	Plugin::boot();
+	$no_auto_out = (string) shell_exec( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $run_php ) . ' --probe=freemius-trial-no-autostart 2>&1' );
+	$runner->assert(
+		strpos( $no_auto_out, 'FREEMIUS_TRIAL_NO_AUTOSTART_OK=1' ) !== false,
+		'38 & 39. Plugin::boot() and FreemiusBootstrap::boot_for_testing(global_pro) never start trial automatically'
+	);
+
+	// 40. LicensePage render never calls start_trial.
+	$admins = get_users( array( 'role' => 'administrator', 'number' => 1 ) );
+	$runner->assert( ! empty( $admins ), '40-pre. Administrator account exists for LicensePage rendering tests' );
+	if ( $admins ) {
+		wp_set_current_user( $admins[0]->ID );
+		$render_svc = new FreemiusTrialService( $spy_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		ob_start();
+		LicensePage::render_with_dependencies( null, null, $fixed_now, null, null, null, $render_svc );
+		ob_end_clean();
+	}
+	$runner->assert_same( 0, $spy_sdk->start_trial_calls, '40. LicensePage::render_with_dependencies() never triggers start_trial()' );
+
+	// 41. LicenseCronScheduler::run_sync() never triggers start_trial (both free and active Freemius trial sync).
+	$cron_free = LicenseCronScheduler::run_sync( null, $repo, null, $clock_fn );
+	$active_sync_sdk = $make_trial_sdk(
+		array(
+			'trial'           => true,
+			'trial_utilized'  => true,
+			'can_use_premium' => true,
+			'site'            => (object) array(
+				'id'             => 5102,
+				'plugin_id'      => 49149,
+				'plan_id'        => 86810,
+				'trial_plan_id'  => 86806,
+				'trial_ends'     => $trial_end,
+				'is_active'      => true,
+				'is_uninstalled' => false,
+			),
+		)
+	);
+	$repo->save(
+		array(
+			'provider'            => LicenseStatus::PROVIDER_FREEMIUS,
+			'checkout_channel'    => 'freemius',
+			'status'              => LicenseStatus::TRIAL_ACTIVE,
+			'license_type'        => LicenseStatus::TYPE_TRIAL,
+			'plan'                => LicenseStatus::PLAN_TRIAL_30D,
+			'product_id'          => '49149',
+			'server_issued'       => true,
+			'trial_started_at'    => null,
+			'expires_at'          => $trial_end,
+			'offline_ttl_seconds' => EntitlementResolver::DEFAULT_FREEMIUS_OFFLINE_TTL_SECONDS,
+			'verified_at'         => gmdate( 'Y-m-d H:i:s', $fixed_now ),
+			'last_check_at'       => gmdate( 'Y-m-d H:i:s', $fixed_now ),
+			'site_hash'           => LicenseRepository::current_site_hash(),
+		)
+	);
+	$sync_resolver = EntitlementResolver::for_testing_with_repository( $repo, $clock_fn );
+	$sync_mgr      = new \ArchonDigital\AutoBlog\License\LicenseManager(
+		$repo,
+		array(
+			new \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider(
+				$active_sync_sdk,
+				array(),
+				$clock_fn,
+				UpdateGuard::CHANNEL_GLOBAL_PRO
+			),
+		),
+		$sync_resolver,
+		$clock_fn
+	);
+	$cron_active = LicenseCronScheduler::run_sync( $sync_mgr, $repo, null, $clock_fn );
+	$repo->clear( true );
+	$runner->assert(
+		( $cron_free['outcome'] ?? '' ) === 'skipped_no_active_provider'
+			&& ! empty( $cron_active['ok'] )
+			&& ( $cron_active['outcome'] ?? '' ) === 'validated'
+			&& $active_sync_sdk->sync_calls === 1
+			&& $active_sync_sdk->start_trial_calls === 0
+			&& $spy_sdk->start_trial_calls === 0,
+		'41. LicenseCronScheduler::run_sync() never triggers start_trial() across free or active trial syncs'
+	);
+
+	// 42. Read-only methods never call start_trial or mutate adab_license_state.
+	$before_ro = $repo->get();
+	$ro_svc    = new FreemiusTrialService( $spy_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+	$ro_svc->check_eligibility();
+	$ro_svc->get_status_summary();
+	$after_ro = $repo->get();
+	$runner->assert(
+		$spy_sdk->start_trial_calls === 0 && $before_ro === $after_ro,
+		'42. check_eligibility() and get_status_summary() never invoke start_trial() or mutate persisted license state'
+	);
+
+	// --- PART 5: Security, UI, & Static Contract Checks (6 tests) ------------
+	if ( $admins ) {
+		wp_set_current_user( $admins[0]->ID );
+
+		// 43a. Eligible UI.
+		ob_start();
+		LicensePage::render_with_dependencies(
+			null,
+			null,
+			$fixed_now,
+			null,
+			null,
+			null,
+			new FreemiusTrialService( $make_trial_sdk(), $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO )
+		);
+		$html_elig = (string) ob_get_clean();
+
+		// 43b. Trial Active UI.
+		$active_trial_sdk = $make_trial_sdk(
+			array(
+				'trial'           => true,
+				'trial_utilized'  => true,
+				'can_use_premium' => true,
+				'site'            => (object) array(
+					'id'             => 5101,
+					'plugin_id'      => 49149,
+					'plan_id'        => 86810,
+					'trial_plan_id'  => 86806,
+					'trial_ends'     => $trial_end,
+					'is_active'      => true,
+					'is_uninstalled' => false,
+				),
+			)
+		);
+		ob_start();
+		LicensePage::render_with_dependencies(
+			null,
+			null,
+			$fixed_now,
+			null,
+			null,
+			null,
+			new FreemiusTrialService( $active_trial_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO )
+		);
+		$html_active = (string) ob_get_clean();
+
+		// 43c. Not Opted-In UI.
+		ob_start();
+		LicensePage::render_with_dependencies(
+			null,
+			null,
+			$fixed_now,
+			null,
+			null,
+			null,
+			new FreemiusTrialService( $not_opt_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO )
+		);
+		$html_not_opt = (string) ob_get_clean();
+
+		// 43d. Utilized / Ineligible UI.
+		ob_start();
+		LicensePage::render_with_dependencies(
+			null,
+			null,
+			$fixed_now,
+			null,
+			null,
+			null,
+			new FreemiusTrialService( $used_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO )
+		);
+		$html_used = (string) ob_get_clean();
+
+		// 43e. indonesia_pro isolated UI.
+		ob_start();
+		LicensePage::render_with_dependencies(
+			null,
+			null,
+			$fixed_now,
+			null,
+			null,
+			null,
+			new FreemiusTrialService( $elig_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_INDONESIA_PRO )
+		);
+		$html_id = (string) ob_get_clean();
+
+		// 43f. wp_org_free UI.
+		ob_start();
+		LicensePage::render_with_dependencies(
+			null,
+			null,
+			$fixed_now,
+			null,
+			null,
+			null,
+			new FreemiusTrialService( $elig_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_WP_ORG_FREE )
+		);
+		$html_wp_free = (string) ob_get_clean();
+
+		$runner->assert(
+			strpos( $html_elig, 'value="adab_start_trial"' ) !== false
+				&& strpos( $html_elig, 'Start 30-Day Premium Trial' ) !== false
+				&& strpos( $html_active, 'Trial Active' ) !== false
+				&& strpos( $html_active, '86806' ) !== false
+				&& strpos( $html_active, $trial_end . ' UTC' ) !== false
+				&& strpos( $html_active, 'Start 30-Day Premium Trial' ) === false
+				&& strpos( $html_not_opt, 'Complete Freemius Opt-In' ) !== false
+				&& strpos( $html_not_opt, 'Start 30-Day Premium Trial' ) === false
+				&& strpos( $html_used, 'Start 30-Day Premium Trial' ) === false
+				&& strpos( $html_id, 'adab-trial-card' ) === false
+				&& strpos( $html_wp_free, 'adab-trial-card' ) !== false
+				&& strpos( $html_wp_free, 'Start 30-Day Premium Trial' ) === false,
+			'43. LicensePage renders all Global Pro, wp_org_free, and indonesia_pro trial UI states safely without showing Start button when ineligible/isolated'
+		);
+	} else {
+		$runner->assert( false, '43. Administrator account missing for LicensePage UI assertions' );
+	}
+
+	// 44. Subprocess admin-post probes.
+	$php_bin = PHP_BINARY;
+	$run_php = dirname( __DIR__ ) . '/run.php';
+
+	foreach ( array( 'license-start-trial-cap-denied', 'license-start-trial-editor-denied' ) as $probe_403 ) {
+		$out = (string) shell_exec( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $run_php ) . ' --probe=' . escapeshellarg( $probe_403 ) . ' 2>&1' );
+		$runner->assert(
+			strpos( $out, 'WP_DIE_STATUS=403' ) !== false && strpos( $out, 'HANDLER_RETURNED_WITHOUT_DYING' ) === false,
+			"44a. {$probe_403} denies access with HTTP 403"
+		);
+	}
+	$get_out = (string) shell_exec( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $run_php ) . ' --probe=license-start-trial-get-rejected 2>&1' );
+	$runner->assert(
+		strpos( $get_out, 'WP_DIE_STATUS=405' ) !== false && strpos( $get_out, 'HANDLER_RETURNED_WITHOUT_DYING' ) === false,
+		'44b. license-start-trial-get-rejected rejects GET even with valid nonce using HTTP 405'
+	);
+	$nonce_out = (string) shell_exec( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $run_php ) . ' --probe=license-start-trial-nonce-invalid 2>&1' );
+	$runner->assert(
+		strpos( $nonce_out, 'HANDLER_RETURNED_WITHOUT_DYING' ) === false,
+		'44c. license-start-trial-nonce-invalid rejects missing/invalid nonce cleanly'
+	);
+
+	// 45. Admin::handle_start_trial signature + action constant.
+	$hst_ref = new \ReflectionMethod( Admin::class, 'handle_start_trial' );
+	$runner->assert(
+		$hst_ref->getNumberOfParameters() === 0
+			&& Admin::LICENSE_START_TRIAL_NONCE === 'adab_start_trial'
+			&& has_action( 'admin_post_adab_start_trial', array( Admin::class, 'handle_start_trial' ) ) !== false,
+		'45. Admin::handle_start_trial() declares 0 parameters and is registered on admin_post_adab_start_trial'
+	);
+
+	// 46. Logs never leak pk_test_* or sk_* secrets.
+	$logs_json = (string) wp_json_encode( $captured_logs );
+	$runner->assert(
+		strpos( $logs_json, 'pk_test_99887766' ) === false
+			&& strpos( $logs_json, 'pk_test_1234567890abcdef' ) === false,
+		'46. Captured logs redact Freemius keys/secrets cleanly'
+	);
+
+	// 47. Subprocess LogicException guard outside ADAB_RUNNING_TESTS=true.
+	$guard_script = tempnam( sys_get_temp_dir(), 'adab_fst_guard_' );
+	if ( is_string( $guard_script ) && $guard_script !== '' ) {
+		try {
+			$g_src = "<?php\n"
+				. 'define( \'ABSPATH\', ' . var_export( rtrim( $plugin_dir, '/\\' ) . DIRECTORY_SEPARATOR, true ) . " );\n"
+				. "define( 'ADAB_RUNNING_TESTS', false );\n"
+				. 'require_once ' . var_export( $plugin_dir . '/includes/Autoloader.php', true ) . ";\n"
+				. "\\ArchonDigital\\AutoBlog\\Autoloader::register();\n"
+				. "\$c1 = false; \$c2 = false;\n"
+				. "try { new \\ArchonDigital\\AutoBlog\\License\\FreemiusTrialService( new \\stdClass() ); } catch ( \\LogicException \$e ) { \$c1 = true; }\n"
+				. "try { \\ArchonDigital\\AutoBlog\\License\\FreemiusTrialService::reset_for_testing(); } catch ( \\LogicException \$e ) { \$c2 = true; }\n"
+				. "echo ( \$c1 && \$c2 ) ? \"TRIAL_GUARD_OK=1\\n\" : \"TRIAL_GUARD_OK=0\\n\";\n";
+			file_put_contents( $guard_script, $g_src );
+			$g_out = (string) shell_exec( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $guard_script ) . ' 2>&1' );
+			$runner->assert( strpos( $g_out, 'TRIAL_GUARD_OK=1' ) !== false, '47. FreemiusTrialService test overrides & reset throw LogicException outside ADAB_RUNNING_TESTS=true' );
+		} finally {
+			if ( file_exists( $guard_script ) ) {
+				unlink( $guard_script );
+			}
+		}
+	}
+
+	// 48. Static contract check & real SDK probe.
+	$trial_src = (string) file_get_contents( $plugin_dir . '/includes/License/FreemiusTrialService.php' );
+	$code_only = '';
+	foreach ( token_get_all( $trial_src ) as $tok ) {
+		if ( is_array( $tok ) ) {
+			if ( $tok[0] === T_COMMENT || $tok[0] === T_DOC_COMMENT ) {
+				continue;
+			}
+			$code_only .= $tok[1];
+		} else {
+			$code_only .= $tok;
+		}
+	}
+	$forbidden = array(
+		'/\bfs_dynamic_init\s*\(/',
+		'/vendor\/freemius\/start\.php/',
+		'/->\s*get_plan_by_name\s*\(/',
+		'/->\s*_sync_license\s*\(/',
+		'/->\s*activate_license\s*\(/',
+		'/->\s*_deactivate_license\s*\(/',
+		'/delete_account_event/',
+		'/\b(?:get|set|delete)_transient\s*\(/',
+	);
+	$hits = array();
+	foreach ( $forbidden as $pat ) {
+		if ( preg_match( $pat, $code_only ) === 1 ) {
+			$hits[] = $pat;
+		}
+	}
+	$real_probe_out = (string) shell_exec( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $run_php ) . ' --probe=freemius-trial-real-sdk 2>&1' );
+	$runner->assert(
+		$hits === array()
+			&& strpos( $real_probe_out, 'FREEMIUS_TRIAL_REAL_SDK_FAIL' ) === false
+			&& ( strpos( $real_probe_out, 'FREEMIUS_TRIAL_REAL_SDK_OK=1' ) !== false
+				|| strpos( $real_probe_out, 'FREEMIUS_TRIAL_REAL_SDK_SKIPPED=1' ) !== false ),
+		'48. FreemiusTrialService passes static SDK/lock contract audit and real vendor/freemius trial probe'
+	);
+} finally {
+	wp_set_current_user( 0 );
+	Logger::set_sink( null );
+	delete_option( $lock_key );
+	FreemiusTrialService::reset_for_testing();
+	LicenseCronScheduler::clear_all();
+	if ( $orig_opt !== null ) {
+		update_option( LicenseRepository::OPTION_KEY, $orig_opt, false );
+	} else {
+		delete_option( LicenseRepository::OPTION_KEY );
+	}
+	if ( $orig_inst_opt !== null ) {
+		update_option( LicenseRepository::INSTANCE_OPTION_KEY, $orig_inst_opt, false );
+	} else {
+		delete_option( LicenseRepository::INSTANCE_OPTION_KEY );
+	}
+	FreemiusBootstrap::reset_for_testing();
+	FreemiusBootstrap::boot();
+}

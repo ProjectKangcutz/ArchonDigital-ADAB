@@ -95,6 +95,7 @@ function run_probe( string $probe ): void {
 		'license-activate-cap-denied'   => array( Admin::class, 'handle_activate_license' ),
 		'license-deactivate-cap-denied' => array( Admin::class, 'handle_deactivate_license' ),
 		'license-refresh-cap-denied'    => array( Admin::class, 'handle_refresh_license' ),
+		'license-start-trial-cap-denied'=> array( Admin::class, 'handle_start_trial' ),
 	);
 
 	if ( isset( $cap_denied_probes[ $probe ] ) ) {
@@ -138,6 +139,7 @@ function run_probe( string $probe ): void {
 		$probe === 'publish-settings-editor-denied'
 		|| $probe === 'seo-settings-editor-denied'
 		|| $probe === 'license-activate-editor-denied'
+		|| $probe === 'license-start-trial-editor-denied'
 	) {
 		$editors = get_users( array( 'role' => 'editor', 'number' => 1 ) );
 		if ( $editors ) {
@@ -196,6 +198,8 @@ function run_probe( string $probe ): void {
 			Admin::handle_save_seo_settings();
 		} elseif ( $probe === 'license-activate-editor-denied' ) {
 			Admin::handle_activate_license();
+		} elseif ( $probe === 'license-start-trial-editor-denied' ) {
+			Admin::handle_start_trial();
 		} else {
 			Admin::handle_save_publishing_settings();
 		}
@@ -251,6 +255,40 @@ function run_probe( string $probe ): void {
 		$_POST['nonce']            = 'bad-nonce';
 		$_POST['batch_id']         = '1';
 		Admin::ajax_bulk_process_step();
+		return;
+	}
+
+	if ( $probe === 'license-start-trial-get-rejected' ) {
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+		$nonce                     = wp_create_nonce( Admin::LICENSE_START_TRIAL_NONCE );
+		$_GET                      = array(
+			'action'   => 'adab_start_trial',
+			'_wpnonce' => $nonce,
+		);
+		$_REQUEST                  = $_GET;
+		add_filter(
+			'wp_die_handler',
+			static function () {
+				return static function ( $message, $title = '', $args = array() ) {
+					$status = is_array( $args ) && isset( $args['response'] )
+						? (int) $args['response']
+						: ( is_int( $args ) ? $args : 500 );
+					echo "WP_DIE_STATUS={$status}\n";
+					exit( 0 );
+				};
+			}
+		);
+		Admin::handle_start_trial();
+		echo "HANDLER_RETURNED_WITHOUT_DYING\n";
+		return;
+	}
+
+	if ( $probe === 'license-start-trial-nonce-invalid' ) {
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_POST                     = array( 'action' => 'adab_start_trial' );
+		$_REQUEST                  = $_POST;
+		Admin::handle_start_trial(); // Expected to wp_die() inside.
+		echo "HANDLER_RETURNED_WITHOUT_DYING\n";
 		return;
 	}
 
@@ -667,6 +705,127 @@ function run_probe( string $probe ): void {
 			&& ( $tamper_decision['reason'] ?? '' ) === 'freemius_sdk_not_entitled';
 
 		echo $provider_ok ? "FREEMIUS_PROVIDER_REAL_SDK_OK=1\n" : "FREEMIUS_PROVIDER_REAL_SDK_FAIL provider_behavior\n";
+		return;
+	}
+
+	if ( $probe === 'freemius-trial-real-sdk' ) {
+		$candidates = array();
+		$env_sdk    = getenv( 'ADAB_TEST_FREEMIUS_SDK_PATH' );
+		if ( is_string( $env_sdk ) && $env_sdk !== '' ) {
+			$candidates[] = $env_sdk;
+		}
+		$candidates[] = ADAB_PLUGIN_DIR . 'vendor/freemius/start.php';
+
+		$real_sdk_path = null;
+		foreach ( $candidates as $cand ) {
+			if ( is_file( $cand ) && is_readable( $cand ) ) {
+				$real_sdk_path = $cand;
+				break;
+			}
+		}
+
+		if ( $real_sdk_path === null ) {
+			echo "FREEMIUS_TRIAL_REAL_SDK_SKIPPED=1\n";
+			return;
+		}
+
+		$sdk = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot_for_testing(
+			\ArchonDigital\AutoBlog\License\UpdateGuard::CHANNEL_GLOBAL_PRO,
+			'pk_test_1234567890abcdef',
+			$real_sdk_path
+		);
+
+		if ( ! is_object( $sdk ) || ! class_exists( 'Freemius' ) || ! class_exists( 'FS_Plugin_Plan' ) ) {
+			echo "FREEMIUS_TRIAL_REAL_SDK_FAIL missing_classes\n";
+			return;
+		}
+
+		foreach ( array( '_get_plan_by_id', 'start_trial', 'get_activation_url' ) as $m ) {
+			if ( ! method_exists( 'Freemius', $m ) || ! ( new \ReflectionMethod( 'Freemius', $m ) )->isPublic() ) {
+				echo "FREEMIUS_TRIAL_REAL_SDK_FAIL fs_method={$m}\n";
+				return;
+			}
+		}
+		foreach ( array( 'is_free', 'has_trial' ) as $pm ) {
+			if ( ! method_exists( 'FS_Plugin_Plan', $pm ) || ! ( new \ReflectionMethod( 'FS_Plugin_Plan', $pm ) )->isPublic() ) {
+				echo "FREEMIUS_TRIAL_REAL_SDK_FAIL plan_method={$pm}\n";
+				return;
+			}
+		}
+		$get_plan_name_ref = new \ReflectionMethod( 'Freemius', 'get_plan_by_name' );
+		$sync_lic_ref      = new \ReflectionMethod( 'Freemius', '_sync_license' );
+		if ( ! $get_plan_name_ref->isPrivate() || ! $sync_lic_ref->isPrivate() ) {
+			echo "FREEMIUS_TRIAL_REAL_SDK_FAIL unexpected_private_visibility\n";
+			return;
+		}
+
+		$orig_state = get_option( \ArchonDigital\AutoBlog\License\LicenseRepository::OPTION_KEY, null );
+		delete_option( \ArchonDigital\AutoBlog\License\LicenseRepository::OPTION_KEY );
+
+		try {
+			$trial_service = new \ArchonDigital\AutoBlog\License\FreemiusTrialService();
+			$elig          = $trial_service->check_eligibility();
+			$summary       = $trial_service->get_status_summary();
+			$req           = $trial_service->request_trial();
+			$ent           = \ArchonDigital\AutoBlog\License\EntitlementResolver::from_repository()->resolve();
+
+			$ok = $elig['sdk_ready'] === true
+				&& $elig['eligible'] === false
+				&& $elig['reason'] === 'not_opted_in'
+				&& ( $summary['ui_state'] ?? '' ) === 'not_opted_in'
+				&& ( $summary['trial_active'] ?? true ) === false
+				&& empty( $req['ok'] )
+				&& ( $req['reason'] ?? '' ) === 'not_opted_in'
+				&& empty( $ent['is_premium'] );
+
+			echo $ok ? "FREEMIUS_TRIAL_REAL_SDK_OK=1\n" : "FREEMIUS_TRIAL_REAL_SDK_FAIL trial_service_behavior\n";
+		} finally {
+			if ( $orig_state !== null ) {
+				update_option( \ArchonDigital\AutoBlog\License\LicenseRepository::OPTION_KEY, $orig_state, false );
+			} else {
+				delete_option( \ArchonDigital\AutoBlog\License\LicenseRepository::OPTION_KEY );
+			}
+		}
+		return;
+	}
+
+	if ( $probe === 'freemius-trial-no-autostart' ) {
+		$GLOBALS['adab_test_no_autostart_trial_calls'] = 0;
+
+		if ( ! function_exists( 'fs_dynamic_init' ) ) {
+			function fs_dynamic_init( array $args ) {
+				unset( $args );
+				return new class {
+					public function get_id(): string { return '49149'; }
+					public function is_registered( bool $ignore_anon = false ): bool { unset( $ignore_anon ); return false; }
+					public function is_paying(): bool { return false; }
+					public function is_trial(): bool { return false; }
+					public function can_use_premium_code(): bool { return false; }
+					public function start_trial( $plan_name = false, $add_sticky_notice = false ): bool {
+						unset( $plan_name, $add_sticky_notice );
+						$GLOBALS['adab_test_no_autostart_trial_calls']++;
+						return true;
+					}
+				};
+			}
+		}
+
+		$sdk1 = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot_for_testing(
+			\ArchonDigital\AutoBlog\License\UpdateGuard::CHANNEL_GLOBAL_PRO,
+			'pk_test_1234567890abcdef'
+		);
+		$sdk2 = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot();
+		$sdk3 = ada_fs();
+		\ArchonDigital\AutoBlog\Core\Plugin::boot();
+
+		$ok = is_object( $sdk1 )
+			&& $sdk1 === $sdk2
+			&& $sdk2 === $sdk3
+			&& \ArchonDigital\AutoBlog\License\FreemiusBootstrap::init_count() === 1
+			&& (int) $GLOBALS['adab_test_no_autostart_trial_calls'] === 0
+			&& ! $sdk1->is_trial();
+
+		echo $ok ? "FREEMIUS_TRIAL_NO_AUTOSTART_OK=1\n" : "FREEMIUS_TRIAL_NO_AUTOSTART_FAIL\n";
 		return;
 	}
 

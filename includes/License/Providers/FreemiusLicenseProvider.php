@@ -144,6 +144,23 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 	}
 
 	/**
+	 * Official Freemius Opt-In / Connect URL inside WP Admin when SDK is ready, or empty string.
+	 */
+	public function get_activation_url(): string {
+		$sdk = $this->resolve_sdk();
+		if ( $sdk === null || ! method_exists( $sdk, 'get_activation_url' ) ) {
+			return '';
+		}
+
+		try {
+			$url = $sdk->get_activation_url();
+			return is_string( $url ) ? $url : '';
+		} catch ( \Throwable $e ) {
+			return '';
+		}
+	}
+
+	/**
 	 * Synchronize / verify current Freemius SDK state.
 	 *
 	 * Freemius WordPress SDK 2.13.5 activates paid keys through the official

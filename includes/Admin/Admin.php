@@ -21,6 +21,8 @@ use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Generation\ArticleRepository;
 use ArchonDigital\AutoBlog\Generation\GenerationRequest;
 use ArchonDigital\AutoBlog\Generation\GenerationService;
+use ArchonDigital\AutoBlog\License\EntitlementResolver;
+use ArchonDigital\AutoBlog\License\FreemiusTrialService;
 use ArchonDigital\AutoBlog\License\LicenseCronScheduler;
 use ArchonDigital\AutoBlog\License\LicenseManager;
 use ArchonDigital\AutoBlog\License\LicenseStatus;
@@ -73,6 +75,7 @@ final class Admin {
 	public const LICENSE_ACTIVATE_NONCE    = 'adab_activate_license';
 	public const LICENSE_DEACTIVATE_NONCE  = 'adab_deactivate_license';
 	public const LICENSE_REFRESH_NONCE     = 'adab_refresh_license';
+	public const LICENSE_START_TRIAL_NONCE = 'adab_start_trial';
 
 	public static function register(): void {
 		add_action( 'admin_menu', array( self::class, 'register_menu' ) );
@@ -96,6 +99,7 @@ final class Admin {
 		add_action( 'admin_post_adab_activate_license', array( self::class, 'handle_activate_license' ) );
 		add_action( 'admin_post_adab_deactivate_license', array( self::class, 'handle_deactivate_license' ) );
 		add_action( 'admin_post_adab_refresh_license', array( self::class, 'handle_refresh_license' ) );
+		add_action( 'admin_post_adab_start_trial', array( self::class, 'handle_start_trial' ) );
 		add_action( 'wp_ajax_adab_bulk_batch_status', array( self::class, 'ajax_bulk_batch_status' ) );
 		add_action( 'wp_ajax_adab_bulk_process_step', array( self::class, 'ajax_bulk_process_step' ) );
 		add_action( 'add_meta_boxes_post', array( self::class, 'register_draft_meta_box' ) );
@@ -1542,6 +1546,54 @@ final class Admin {
 		self::store_license_notice(
 			$notice_type,
 			(string) ( $result['message'] ?? __( 'License status refreshed.', 'archondigital-autoblog' ) )
+		);
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
+		exit;
+	}
+
+	/**
+	 * User-initiated POST handler to start the 30-day cardless Freemius Native Trial (`manage_adab_settings` required).
+	 *
+	 * Accepts zero declared parameters so WordPress hook dispatch never triggers a TypeError.
+	 */
+	public static function handle_start_trial(): void {
+		self::dispatch_start_trial();
+	}
+
+	/**
+	 * Execute the trial start POST flow with optional CLI-only test service override.
+	 */
+	public static function dispatch_start_trial( ?FreemiusTrialService $service_override = null ): void {
+		self::require_settings_capability();
+
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : 'GET';
+		if ( $method !== 'POST' ) {
+			wp_die(
+				esc_html__( 'Method not allowed. Use POST.', 'archondigital-autoblog' ),
+				esc_html__( 'Method Not Allowed', 'archondigital-autoblog' ),
+				array( 'response' => 405 )
+			);
+		}
+
+		check_admin_referer( self::LICENSE_START_TRIAL_NONCE );
+
+		$service = ( $service_override !== null && EntitlementResolver::can_create_test_fixture() )
+			? $service_override
+			: new FreemiusTrialService();
+
+		$result = $service->request_trial();
+		if ( ! empty( $result['ok'] ) ) {
+			$notice_type = 'success';
+		} elseif ( (string) ( $result['reason'] ?? '' ) === 'trial_start_in_progress' ) {
+			$notice_type = 'warning';
+		} else {
+			$notice_type = 'error';
+		}
+
+		self::store_license_notice(
+			$notice_type,
+			(string) ( $result['message'] ?? __( 'Trial request finished.', 'archondigital-autoblog' ) )
 		);
 
 		wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );

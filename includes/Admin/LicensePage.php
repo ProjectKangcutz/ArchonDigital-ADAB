@@ -21,6 +21,7 @@ namespace ArchonDigital\AutoBlog\Admin;
 
 use ArchonDigital\AutoBlog\Features\FeatureManager;
 use ArchonDigital\AutoBlog\License\EntitlementResolver;
+use ArchonDigital\AutoBlog\License\FreemiusTrialService;
 use ArchonDigital\AutoBlog\License\LicenseRepository;
 use ArchonDigital\AutoBlog\License\LicenseSignatureVerifier;
 use ArchonDigital\AutoBlog\License\LicenseStatus;
@@ -55,7 +56,8 @@ final class LicensePage {
 		?int $now_override = null,
 		?SecretManager $secrets_override = null,
 		?LicenseSignatureVerifier $verifier_override = null,
-		?string $site_url_override = null
+		?string $site_url_override = null,
+		?FreemiusTrialService $trial_override = null
 	): void {
 		if ( ! Capabilities::can( Capabilities::MANAGE_SETTINGS ) ) {
 			echo '<div class="wrap"><p>'
@@ -64,23 +66,26 @@ final class LicensePage {
 			return;
 		}
 
-		$deps     = self::resolve_dependencies(
+		$deps          = self::resolve_dependencies(
 			$fm_override,
 			$ad_override,
 			$now_override,
 			$secrets_override,
 			$verifier_override,
-			$site_url_override
+			$site_url_override,
+			$trial_override
 		);
-		$repo     = $deps['repo'];
-		$state    = $deps['state'];
-		$now_ts   = $deps['now_ts'];
-		$secrets  = $deps['secrets'];
-		$site_url = $deps['site_url'];
-		$features = $deps['features'];
-		$summary  = $deps['summary'];
-		$fm_prov  = $deps['fm_prov'];
-		$ad_prov  = $deps['ad_prov'];
+		$repo          = $deps['repo'];
+		$state         = $deps['state'];
+		$now_ts        = $deps['now_ts'];
+		$secrets       = $deps['secrets'];
+		$site_url      = $deps['site_url'];
+		$features      = $deps['features'];
+		$summary       = $deps['summary'];
+		$fm_prov       = $deps['fm_prov'];
+		$ad_prov       = $deps['ad_prov'];
+		$trial_service = $deps['trial_service'];
+		$trial_status  = $trial_service->get_status_summary();
 
 		$raw_provider   = (string) ( $state['provider'] ?? LicenseStatus::PROVIDER_NONE );
 		$raw_status     = (string) ( $state['status'] ?? LicenseStatus::FREE );
@@ -326,6 +331,77 @@ final class LicensePage {
 				</section>
 			</div>
 
+			<?php $trial_channel = isset( $trial_status['channel'] ) && is_string( $trial_status['channel'] ) ? $trial_status['channel'] : $channel; ?>
+			<?php if ( $trial_channel !== UpdateGuard::CHANNEL_INDONESIA_PRO ) : ?>
+				<section class="adab-card adab-card--wide adab-trial-card">
+					<h2><?php echo esc_html__( '30-Day Cardless Premium Trial (Freemius Global)', 'archondigital-autoblog' ); ?></h2>
+					<?php if ( $trial_channel !== UpdateGuard::CHANNEL_GLOBAL_PRO ) : ?>
+						<p class="description">
+							<?php echo esc_html__( 'The self-service 30-day cardless Freemius native trial is available exclusively on the Global Pro distribution channel.', 'archondigital-autoblog' ); ?>
+						</p>
+					<?php else : ?>
+						<?php $trial_ui = (string) ( $trial_status['ui_state'] ?? 'sdk_unavailable' ); ?>
+						<?php if ( $trial_ui === 'trial_active' ) : ?>
+							<p>
+								<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Trial Active', 'archondigital-autoblog' ); ?></span>
+								<?php
+								printf(
+									/* translators: 1: Freemius Premium plan ID, 2: UTC trial expiration timestamp */
+									esc_html__( 'Your 30-day cardless Freemius trial (Plan %1$s) is active until %2$s.', 'archondigital-autoblog' ),
+									esc_html( (string) ( $trial_status['trial_plan_id'] ?? FreemiusLicenseProvider::PREMIUM_PLAN_ID ) ),
+									esc_html( (string) ( $trial_status['trial_ends'] ?? '' ) . ' UTC' )
+								);
+								?>
+							</p>
+							<?php if ( ! empty( $trial_status['remaining_display'] ) ) : ?>
+								<p><strong><?php echo esc_html( (string) $trial_status['remaining_display'] ); ?></strong></p>
+							<?php endif; ?>
+						<?php elseif ( $trial_ui === 'eligible' ) : ?>
+							<p class="description">
+								<?php echo esc_html__( 'Try all implemented Premium features free for 30 days via Freemius. No credit card or PayPal account is required.', 'archondigital-autoblog' ); ?>
+							</p>
+							<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="adab-license-form">
+								<input type="hidden" name="action" value="adab_start_trial" />
+								<?php wp_nonce_field( Admin::LICENSE_START_TRIAL_NONCE ); ?>
+								<p class="adab-save-row">
+									<button type="submit" class="button button-primary adab-submit-btn">
+										<?php echo esc_html__( 'Start 30-Day Premium Trial', 'archondigital-autoblog' ); ?>
+									</button>
+								</p>
+							</form>
+						<?php elseif ( $trial_ui === 'not_opted_in' ) : ?>
+							<p class="description">
+								<?php echo esc_html( (string) ( $trial_status['message'] ?? __( 'Complete Freemius Opt-In first before starting your 30-day cardless trial.', 'archondigital-autoblog' ) ) ); ?>
+							</p>
+							<?php if ( ! empty( $trial_status['activation_url'] ) ) : ?>
+								<div class="adab-action-buttons">
+									<a href="<?php echo esc_url( (string) $trial_status['activation_url'] ); ?>" class="button button-secondary">
+										<?php echo esc_html__( 'Complete Freemius Opt-In', 'archondigital-autoblog' ); ?>
+									</a>
+								</div>
+							<?php endif; ?>
+						<?php elseif ( $trial_ui === 'paid_active' || $trial_ui === 'in_progress' || $trial_ui === 'ineligible' ) : ?>
+							<p class="description">
+								<?php echo esc_html( (string) ( $trial_status['message'] ?? __( 'The Freemius 30-day cardless trial is not available for this site.', 'archondigital-autoblog' ) ) ); ?>
+							</p>
+							<?php if ( $trial_ui !== 'paid_active' && ! empty( $trial_status['upgrade_url'] ) ) : ?>
+								<div class="adab-action-buttons">
+									<a href="<?php echo esc_url( (string) $trial_status['upgrade_url'] ); ?>" class="button button-secondary">
+										<?php echo esc_html__( 'View Freemius Upgrade Options', 'archondigital-autoblog' ); ?>
+									</a>
+								</div>
+							<?php endif; ?>
+						<?php else : ?>
+							<div class="notice notice-warning inline adab-notice">
+								<p>
+									<?php echo esc_html( (string) ( $trial_status['message'] ?? __( 'Freemius SDK trial status is currently unavailable. Premium features remain locked.', 'archondigital-autoblog' ) ) ); ?>
+								</p>
+							</div>
+						<?php endif; ?>
+					<?php endif; ?>
+				</section>
+			<?php endif; ?>
+
 			<section class="adab-card adab-card--wide">
 				<h2><?php echo esc_html__( 'Activate or Switch License Provider', 'archondigital-autoblog' ); ?></h2>
 				<p class="description">
@@ -462,7 +538,8 @@ final class LicensePage {
 	 *     features: FeatureManager,
 	 *     summary: array<string,mixed>,
 	 *     fm_prov: FreemiusLicenseProvider,
-	 *     ad_prov: ArchonDigitalLicenseProvider
+	 *     ad_prov: ArchonDigitalLicenseProvider,
+	 *     trial_service: FreemiusTrialService
 	 * }
 	 */
 	private static function resolve_dependencies(
@@ -471,7 +548,8 @@ final class LicensePage {
 		?int $now_override = null,
 		?SecretManager $secrets_override = null,
 		?LicenseSignatureVerifier $verifier_override = null,
-		?string $site_url_override = null
+		?string $site_url_override = null,
+		?FreemiusTrialService $trial_override = null
 	): array {
 		$is_test_ctx = EntitlementResolver::can_create_test_fixture();
 		$repo        = new LicenseRepository();
@@ -495,15 +573,16 @@ final class LicensePage {
 		$features = new FeatureManager( $resolver );
 
 		return array(
-			'repo'     => $repo,
-			'state'    => $state,
-			'now_ts'   => $now_ts,
-			'secrets'  => $secrets,
-			'site_url' => $site_url,
-			'features' => $features,
-			'summary'  => $features->entitlement_summary(),
-			'fm_prov'  => ( $fm_override !== null && $is_test_ctx ) ? $fm_override : new FreemiusLicenseProvider(),
-			'ad_prov'  => ( $ad_override !== null && $is_test_ctx ) ? $ad_override : new ArchonDigitalLicenseProvider(),
+			'repo'          => $repo,
+			'state'         => $state,
+			'now_ts'        => $now_ts,
+			'secrets'       => $secrets,
+			'site_url'      => $site_url,
+			'features'      => $features,
+			'summary'       => $features->entitlement_summary(),
+			'fm_prov'       => ( $fm_override !== null && $is_test_ctx ) ? $fm_override : new FreemiusLicenseProvider(),
+			'ad_prov'       => ( $ad_override !== null && $is_test_ctx ) ? $ad_override : new ArchonDigitalLicenseProvider(),
+			'trial_service' => ( $trial_override !== null && $is_test_ctx ) ? $trial_override : new FreemiusTrialService(),
 		);
 	}
 }
