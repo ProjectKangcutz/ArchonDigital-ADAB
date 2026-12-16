@@ -736,7 +736,8 @@ final class FreemiusTrialService {
 			|| ( $normalized['plan'] ?? '' ) !== LicenseStatus::PLAN_TRIAL_30D
 			|| ( $normalized['license_type'] ?? '' ) !== LicenseStatus::TYPE_TRIAL
 			|| empty( $normalized['server_issued'] )
-			|| ( $normalized['trial_started_at'] ?? 'non-null' ) !== null
+			|| ! array_key_exists( 'trial_started_at', $normalized )
+			|| $normalized['trial_started_at'] !== null
 		) {
 			return array(
 				'ok'         => false,

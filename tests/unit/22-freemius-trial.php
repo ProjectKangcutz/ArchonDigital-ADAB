@@ -387,10 +387,10 @@ try {
 		'26. Layer-1 in-flight static guard blocks nested re-entrant request_trial() execution'
 	);
 
-	// Simulated TOCTOU: state changes inside lock before check_eligibility(true).
+	// 25. Simulated TOCTOU: state changes after pre-lock is_trial_utilized() check and before post-lock check_eligibility(true).
 	$repo->clear( true );
 	$toctou_sdk = $make_trial_sdk();
-	// Wrapper where first _get_plan_by_id succeeds and on second call flips trial_utilized=true.
+	// Wrapper flips trial_utilized=true on the 1st _get_plan_by_id() call (end of pre-lock check, after pre-lock is_trial_utilized() already ran).
 	$toctou_wrapper = new class( $toctou_sdk ) {
 		private object $inner;
 		private int $plan_lookups = 0;
@@ -410,10 +410,11 @@ try {
 		public function _get_license() { return $this->inner->_get_license(); }
 		public function _get_plan_by_id( $id ) {
 			$this->plan_lookups++;
-			if ( $this->plan_lookups >= 2 ) {
+			$plan = $this->inner->_get_plan_by_id( $id );
+			if ( $this->plan_lookups === 1 ) {
 				$this->inner->cfg['trial_utilized'] = true;
 			}
-			return $this->inner->_get_plan_by_id( $id );
+			return $plan;
 		}
 		public function start_trial( $plan_name = false, $add_sticky_notice = false ): bool {
 			return $this->inner->start_trial( $plan_name, $add_sticky_notice );
@@ -421,8 +422,53 @@ try {
 	};
 	$toctou_res = ( new FreemiusTrialService( $toctou_wrapper, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->request_trial();
 	$runner->assert(
-		empty( $toctou_res['ok'] ) && $toctou_res['reason'] === 'trial_already_utilized' && $toctou_sdk->start_trial_calls === 0,
+		empty( $toctou_res['ok'] ) && $toctou_res['reason'] === 'trial_already_utilized' && $toctou_sdk->start_trial_calls === 0 && get_option( $lock_key, null ) === null,
 		'25. Post-lock eligibility re-check aborts TOCTOU race without calling start_trial()'
+	);
+
+	// R3. Regression: true lock-acquisition TOCTOU race via WordPress added_option hook between pre-check and post-lock re-check.
+	$repo->clear( true );
+	$hook_toctou_sdk = $make_trial_sdk();
+	$toctou_hook_cb  = static function ( string $option ) use ( $lock_key, $hook_toctou_sdk ): void {
+		if ( $option === $lock_key ) {
+			$hook_toctou_sdk->cfg['trial_utilized'] = true;
+		}
+	};
+	add_action( 'added_option', $toctou_hook_cb );
+	try {
+		$hook_toctou_res = ( new FreemiusTrialService( $hook_toctou_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->request_trial();
+	} finally {
+		remove_action( 'added_option', $toctou_hook_cb );
+	}
+	$runner->assert(
+		empty( $hook_toctou_res['ok'] )
+			&& ( $hook_toctou_res['reason'] ?? '' ) === 'trial_already_utilized'
+			&& $hook_toctou_sdk->start_trial_calls === 0
+			&& get_option( $lock_key, null ) === null,
+		'R3. Regression: added_option race during DB lock acquisition is caught by post-lock eligibility re-check and releases lock'
+	);
+
+	// R2. Regression: corrupt lock CAS recovery and CAS mismatch safety (never deletes newer owner lock).
+	$repo->clear( true );
+	add_option( $lock_key, 'corrupt-lock-payload', '', false );
+	$corrupt_sdk = $make_trial_sdk();
+	$corrupt_res = ( new FreemiusTrialService( $corrupt_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->request_trial();
+	$cas_svc     = new FreemiusTrialService( $make_trial_sdk(), $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+	$cas_ref     = new \ReflectionMethod( FreemiusTrialService::class, 'cas_delete_option' );
+	$cas_ref->setAccessible( true );
+	$stale_val   = array( 'owner' => 'stale_worker', 'acquired_at' => $clock_now - 120, 'expires_at' => $clock_now - 10 );
+	$newer_val   = array( 'owner' => 'newer_worker', 'acquired_at' => $clock_now, 'expires_at' => $clock_now + 60 );
+	add_option( $lock_key, $newer_val, '', false );
+	$cas_mismatch_del = $cas_ref->invoke( $cas_svc, $lock_key, $stale_val );
+	$cas_preserved    = get_option( $lock_key, null );
+	delete_option( $lock_key );
+	$runner->assert(
+		! empty( $corrupt_res['ok'] )
+			&& $corrupt_sdk->start_trial_calls === 1
+			&& $cas_mismatch_del === false
+			&& is_array( $cas_preserved )
+			&& ( $cas_preserved['owner'] ?? '' ) === 'newer_worker',
+		'R2. Regression: corrupt lock recovers via CAS delete while CAS mismatch preserves newer worker lock'
 	);
 
 	// --- PART 3: Post-Start Verification & Persistence (10 tests) ------------
@@ -457,6 +503,41 @@ try {
 	$runner->assert(
 		LicenseCronScheduler::should_schedule_sync( $repo ),
 		'36. Verified Freemius trial integrates cleanly with LicenseCronScheduler sync eligibility'
+	);
+
+	// R1 & R4. Regression: verify_active_trial_state() accepts null trial_started_at, FeatureManager unlocks all implemented Premium features only, and LicenseCronScheduler runs sync on persisted state.
+	$verify_ref = new \ReflectionMethod( FreemiusTrialService::class, 'verify_active_trial_state' );
+	$verify_ref->setAccessible( true );
+	$verify_svc_r1 = new FreemiusTrialService( $ver_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+	$verify_r1_res = $verify_ref->invoke( $verify_svc_r1, $ver_sdk );
+	$r4_cron_mgr   = new \ArchonDigital\AutoBlog\License\LicenseManager(
+		$repo,
+		array(
+			new \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider(
+				$ver_sdk,
+				array(),
+				$clock_fn,
+				UpdateGuard::CHANNEL_GLOBAL_PRO
+			),
+		),
+		EntitlementResolver::for_testing_with_repository( $repo, $clock_fn ),
+		$clock_fn
+	);
+	$r4_cron_res = LicenseCronScheduler::run_sync( $r4_cron_mgr, $repo, null, $clock_fn );
+	$runner->assert(
+		! empty( $verify_r1_res['ok'] )
+			&& array_key_exists( 'trial_started_at', $verify_r1_res['normalized'] )
+			&& $verify_r1_res['normalized']['trial_started_at'] === null
+			&& $fm_after->is_available( 'keyword_research' )
+			&& $fm_after->is_available( 'publishing_workflow' )
+			&& $fm_after->is_available( 'scheduling_automation' )
+			&& $fm_after->is_available( 'ai_seo_recommendations' )
+			&& ! $fm_after->is_available( 'ai_image_generation' )
+			&& ! $fm_after->is_available( 'adsense_optimization' )
+			&& ! empty( $r4_cron_res['ok'] )
+			&& ( $r4_cron_res['outcome'] ?? '' ) === 'validated'
+			&& $ver_sdk->start_trial_calls === 1,
+		'R1 & R4. Regression: verify_active_trial_state accepts null trial_started_at, unlocks implemented Premium features only, and syncs via LicenseCronScheduler'
 	);
 
 	$fail_post_cases = array(
