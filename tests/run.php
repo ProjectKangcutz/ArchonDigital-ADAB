@@ -283,6 +283,31 @@ function run_probe( string $probe ): void {
 		return;
 	}
 
+	if ( $probe === 'license-activate-get-rejected' ) {
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+		$nonce                     = wp_create_nonce( Admin::LICENSE_ACTIVATE_NONCE );
+		$_GET                      = array(
+			'action'   => 'adab_activate_license',
+			'_wpnonce' => $nonce,
+		);
+		$_REQUEST                  = $_GET;
+		add_filter(
+			'wp_die_handler',
+			static function () {
+				return static function ( $message, $title = '', $args = array() ) {
+					$status = is_array( $args ) && isset( $args['response'] )
+						? (int) $args['response']
+						: ( is_int( $args ) ? $args : 500 );
+					echo "WP_DIE_STATUS={$status}\n";
+					exit( 0 );
+				};
+			}
+		);
+		Admin::handle_activate_license();
+		echo "HANDLER_RETURNED_WITHOUT_DYING\n";
+		return;
+	}
+
 	if ( $probe === 'license-start-trial-nonce-invalid' ) {
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$_POST                     = array( 'action' => 'adab_start_trial' );
@@ -875,6 +900,55 @@ function run_probe( string $probe ): void {
 			&& ! empty( $res['ok'] );
 
 		echo $ok ? "LICENSE_CONFIG_PUBLIC_KEY_OK=1\n" : "LICENSE_CONFIG_PUBLIC_KEY_FAIL\n";
+		return;
+	}
+
+	if ( $probe === 'freemius-sync-listener-real-sdk' ) {
+		$sdk_path = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::sdk_path();
+		if ( ! is_file( $sdk_path ) || ! is_readable( $sdk_path ) ) {
+			echo "FREEMIUS_SYNC_REAL_SDK_SKIPPED=1 reason=sdk_missing\n";
+			return;
+		}
+
+		\ArchonDigital\AutoBlog\License\FreemiusSyncListener::reset_for_testing();
+		\ArchonDigital\AutoBlog\License\FreemiusSyncListener::register();
+
+		$sdk = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot_for_testing(
+			\ArchonDigital\AutoBlog\License\UpdateGuard::CHANNEL_GLOBAL_PRO,
+			'pk_test_1234567890abcdef'
+		);
+
+		if ( ! is_object( $sdk ) ) {
+			echo "FREEMIUS_SYNC_REAL_SDK_FAIL sdk_not_loaded\n";
+			return;
+		}
+
+		// Calling register() again must remain idempotent (still 1 attached SDK).
+		\ArchonDigital\AutoBlog\License\FreemiusSyncListener::register();
+
+		$lic_tag = method_exists( $sdk, 'get_action_tag' ) ? $sdk->get_action_tag( 'after_license_change' ) : '';
+		$acc_tag = method_exists( $sdk, 'get_action_tag' ) ? $sdk->get_action_tag( 'after_account_connection' ) : '';
+
+		$attached_ok = \ArchonDigital\AutoBlog\License\FreemiusSyncListener::attached_count_for_testing() === 1
+			&& $lic_tag !== ''
+			&& has_action( $lic_tag, array( \ArchonDigital\AutoBlog\License\FreemiusSyncListener::class, 'on_after_license_change' ) ) !== false
+			&& $acc_tag !== ''
+			&& has_action( $acc_tag, array( \ArchonDigital\AutoBlog\License\FreemiusSyncListener::class, 'on_after_account_connection' ) ) !== false
+			&& \ArchonDigital\AutoBlog\License\FreemiusBootstrap::init_count() === 1;
+
+		$sync_wp_org = \ArchonDigital\AutoBlog\License\FreemiusSyncListener::sync_from_event(
+			'after_account_connection',
+			null,
+			null,
+			\ArchonDigital\AutoBlog\License\UpdateGuard::CHANNEL_WP_ORG_FREE
+		);
+
+		$ok = $attached_ok
+			&& empty( $sync_wp_org['ok'] )
+			&& ( $sync_wp_org['reason'] ?? '' ) === 'channel_not_global_pro'
+			&& \ArchonDigital\AutoBlog\License\FreemiusBootstrap::init_count() === 1;
+
+		echo $ok ? "FREEMIUS_SYNC_REAL_SDK_OK=1\n" : "FREEMIUS_SYNC_REAL_SDK_FAIL\n";
 		return;
 	}
 

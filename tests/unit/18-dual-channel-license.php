@@ -640,7 +640,7 @@ try {
 		$repo->save_instance_token( 'inst_page_secret_9900', 'act_test_001', LicenseRepository::current_site_hash(), $test_secrets );
 
 		ob_start();
-		LicensePage::render_with_dependencies( $fs_adapter, $ad_default, $fixed_now, $test_secrets, $kp['verifier'] );
+		LicensePage::render_with_dependencies( $fs_adapter, $ad_default, $fixed_now, $test_secrets, $kp['verifier'], null, null, UpdateGuard::CHANNEL_GLOBAL_PRO );
 		$lic_html = ob_get_clean();
 
 		$runner->assert( strpos( $lic_html, 'License &amp; Edition' ) !== false, 'LicensePage renders heading for authorized admin' );
@@ -657,7 +657,7 @@ try {
 		// Honest missing ADAB_MASTER_KEY state: Background Validation reports Inactive + warning banner.
 		$no_key_secrets = new SecretManager( '' );
 		ob_start();
-		LicensePage::render_with_dependencies( $fs_adapter, $ad_default, $fixed_now, $no_key_secrets, $kp['verifier'] );
+		LicensePage::render_with_dependencies( $fs_adapter, $ad_default, $fixed_now, $no_key_secrets, $kp['verifier'], null, null, UpdateGuard::CHANNEL_GLOBAL_PRO );
 		$lic_no_key_html = ob_get_clean();
 		$runner->assert(
 			strpos( $lic_no_key_html, 'Master Key Unavailable (ADAB_MASTER_KEY)' ) !== false

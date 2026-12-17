@@ -139,6 +139,49 @@ namespace ArchonDigital\AutoBlog\License {
 			return self::$unavailable_reason;
 		}
 
+		/**
+		 * Return an accurate, non-secret diagnostic message explaining why Freemius SDK
+		 * is unavailable (or empty string when the SDK instance is loaded).
+		 */
+		public static function unavailable_message(): string {
+			if ( self::$instance !== null && self::$unavailable_reason === null ) {
+				return '';
+			}
+
+			if ( ! self::$initialized && self::$unavailable_reason === null ) {
+				return __( 'Freemius SDK has not been initialized yet.', 'archondigital-autoblog' );
+			}
+
+			switch ( self::$unavailable_reason ) {
+				case 'channel_indonesia_pro_isolated':
+					return __( 'Freemius SDK is isolated on the Indonesia Pro channel.', 'archondigital-autoblog' );
+
+				case 'public_key_missing':
+					return __( 'ADAB_FREEMIUS_PUBLIC_KEY is missing. Define ADAB_FREEMIUS_PUBLIC_KEY in wp-config.php or environment configuration.', 'archondigital-autoblog' );
+
+				case 'public_key_invalid':
+					return __( 'ADAB_FREEMIUS_PUBLIC_KEY format is invalid (expected a pk_... Freemius public key).', 'archondigital-autoblog' );
+
+				case 'sdk_file_missing':
+					return __( 'Freemius SDK bootstrap file (vendor/freemius/start.php) is missing or unreadable.', 'archondigital-autoblog' );
+
+				case 'sdk_load_failed':
+					return __( 'Freemius SDK bootstrap file failed to load cleanly.', 'archondigital-autoblog' );
+
+				case 'fs_dynamic_init_missing':
+					return __( 'Freemius SDK loaded, but fs_dynamic_init() is unavailable.', 'archondigital-autoblog' );
+
+				case 'sdk_init_exception':
+					return __( 'Freemius SDK initialization threw an exception and failed closed.', 'archondigital-autoblog' );
+
+				case 'sdk_returned_non_object':
+					return __( 'Freemius SDK initialization returned an invalid non-object handle.', 'archondigital-autoblog' );
+
+				default:
+					return __( 'Freemius SDK is currently unavailable.', 'archondigital-autoblog' );
+			}
+		}
+
 		public static function resolve_channel( ?string $channel_override = null ): string {
 			$effective_override = null;
 			if ( EntitlementResolver::can_create_test_fixture() ) {

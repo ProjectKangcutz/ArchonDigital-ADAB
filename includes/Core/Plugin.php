@@ -10,6 +10,7 @@ namespace ArchonDigital\AutoBlog\Core;
 
 use ArchonDigital\AutoBlog\Admin\Admin;
 use ArchonDigital\AutoBlog\Bulk\BatchCronDispatcher;
+use ArchonDigital\AutoBlog\License\FreemiusSyncListener;
 use ArchonDigital\AutoBlog\License\LicenseCronScheduler;
 use ArchonDigital\AutoBlog\License\UpdateGuard;
 use ArchonDigital\AutoBlog\Logging\Logger;
@@ -32,6 +33,7 @@ final class Plugin {
 		PublishingHooks::register();
 		UpdateGuard::register();
 		LicenseCronScheduler::register();
+		FreemiusSyncListener::register();
 
 		if ( is_admin() ) {
 			Admin::register();

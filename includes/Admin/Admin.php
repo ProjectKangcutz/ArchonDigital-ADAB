@@ -26,6 +26,7 @@ use ArchonDigital\AutoBlog\License\FreemiusTrialService;
 use ArchonDigital\AutoBlog\License\LicenseCronScheduler;
 use ArchonDigital\AutoBlog\License\LicenseManager;
 use ArchonDigital\AutoBlog\License\LicenseStatus;
+use ArchonDigital\AutoBlog\License\UpdateGuard;
 use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
@@ -1439,63 +1440,147 @@ final class Admin {
 	}
 
 	/**
-	 * Activate or atomically switch Dual-Channel license provider (`manage_adab_settings` required).
+	 * Activate, sync, or atomically switch Dual-Channel license provider (`manage_adab_settings` required).
 	 * Never logs or persists plaintext license keys or redirects with keys in URL.
+	 *
+	 * Accepts zero declared parameters so WordPress hook dispatch never triggers a TypeError.
 	 */
 	public static function handle_activate_license(): void {
+		self::dispatch_activate_license();
+	}
+
+	/**
+	 * Execute the POST-only license activation / Freemius sync handler with optional CLI test overrides.
+	 *
+	 * @return array<string,mixed>|null Notice summary returned only when CLI tests request no exit.
+	 * @throws \LogicException Outside CLI test execution when test overrides are supplied.
+	 */
+	public static function dispatch_activate_license(
+		?LicenseManager $manager_override = null,
+		?string $channel_override = null,
+		bool $exit_after_redirect = true
+	): ?array {
+		$is_test_ctx = EntitlementResolver::can_create_test_fixture();
+		if ( ( $manager_override !== null || $channel_override !== null || ! $exit_after_redirect ) && ! $is_test_ctx ) {
+			throw new \LogicException( 'License activation test overrides are restricted to CLI test execution.' );
+		}
+
 		self::require_settings_capability();
 		check_admin_referer( self::LICENSE_ACTIVATE_NONCE );
+
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : 'GET';
+		if ( $method !== 'POST' ) {
+			wp_die(
+				esc_html__( 'Method not allowed. Use POST.', 'archondigital-autoblog' ),
+				esc_html__( 'Method Not Allowed', 'archondigital-autoblog' ),
+				array( 'response' => 405 )
+			);
+		}
 
 		$provider = isset( $_POST['provider'] ) ? sanitize_key( wp_unslash( $_POST['provider'] ) ) : '';
 		$provider = LicenseStatus::migrate_legacy_provider( $provider );
 		$raw_key  = isset( $_POST['license_key'] ) && is_string( $_POST['license_key'] )
-			? sanitize_text_field( (string) wp_unslash( $_POST['license_key'] ) )
+			? trim( sanitize_text_field( (string) wp_unslash( $_POST['license_key'] ) ) )
 			: '';
+
+		$channel = ( $channel_override !== null && $is_test_ctx )
+			? UpdateGuard::distribution_channel( $channel_override )
+			: UpdateGuard::distribution_channel();
+
+		$notice_type    = 'error';
+		$notice_message = '';
+		$result         = null;
 
 		try {
 			if ( ! in_array( $provider, LicenseStatus::ACTIVE_PROVIDERS, true ) ) {
-				self::store_license_notice(
-					'error',
-					__( 'Unsupported license provider selected.', 'archondigital-autoblog' )
+				$notice_message = __( 'Unsupported license provider selected.', 'archondigital-autoblog' );
+			} elseif ( $provider === LicenseStatus::PROVIDER_FREEMIUS ) {
+				if ( $channel === UpdateGuard::CHANNEL_INDONESIA_PRO ) {
+					$notice_message = __( 'Freemius provider is isolated on the Indonesia Pro channel. Use an ArchonDigital license key instead.', 'archondigital-autoblog' );
+				} elseif ( $channel !== UpdateGuard::CHANNEL_GLOBAL_PRO ) {
+					$notice_message = __( 'Freemius license activation and sync are only available on the Global Pro distribution channel.', 'archondigital-autoblog' );
+				} elseif ( $raw_key !== '' ) {
+					$notice_message = __( 'Freemius license keys cannot be activated through the raw key form. Use Freemius Connect or Freemius Account on this page to activate natively, then click Sync Freemius License Status.', 'archondigital-autoblog' );
+				} else {
+					$manager       = ( $manager_override !== null && $is_test_ctx )
+						? $manager_override
+						: LicenseManager::create_default();
+					$prev_state    = $manager->current_state();
+					$prev_provider = LicenseStatus::migrate_legacy_provider( (string) ( $prev_state['provider'] ?? LicenseStatus::PROVIDER_NONE ) );
+					$prev_status   = LicenseStatus::normalize_status( (string) ( $prev_state['status'] ?? LicenseStatus::FREE ) );
+
+					if (
+						$prev_provider === LicenseStatus::PROVIDER_WOOCOMMERCE
+						|| (
+							$prev_provider !== LicenseStatus::PROVIDER_FREEMIUS
+							&& $prev_provider !== LicenseStatus::PROVIDER_NONE
+							&& LicenseStatus::is_entitling_status( $prev_status )
+						)
+					) {
+						$result = $manager->switch_provider( LicenseStatus::PROVIDER_FREEMIUS, array() );
+					} else {
+						$result = $manager->validate( LicenseStatus::PROVIDER_FREEMIUS );
+					}
+
+					$res_status = LicenseStatus::normalize_status( (string) ( $result['status'] ?? LicenseStatus::FREE ) );
+					if (
+						! empty( $result['ok'] )
+						&& LicenseStatus::is_entitling_status( $res_status )
+						&& ! empty( $result['background_validation_active'] )
+					) {
+						LicenseCronScheduler::ensure_scheduled();
+					}
+
+					if ( ! empty( $result['ok'] ) ) {
+						if ( LicenseStatus::is_entitling_status( $res_status ) ) {
+							$notice_type    = ! empty( $result['token_storage_warning'] ) ? 'warning' : 'success';
+							$notice_message = (string) ( $result['message'] ?? __( 'Freemius license synchronized.', 'archondigital-autoblog' ) );
+						} else {
+							$notice_type    = 'info';
+							$notice_message = __( 'Freemius sync complete: site is currently on the Free plan (no active paid license or trial found). Use Freemius Connect / Account to activate a license or start the 30-day cardless trial.', 'archondigital-autoblog' );
+						}
+					} else {
+						$notice_type    = 'error';
+						$notice_message = (string) ( $result['message'] ?? __( 'Freemius license synchronization failed.', 'archondigital-autoblog' ) );
+					}
+				}
+			} elseif ( $provider === LicenseStatus::PROVIDER_ARCHONDIGITAL && $raw_key === '' ) {
+				$notice_message = __( 'Please enter an ArchonDigital license key.', 'archondigital-autoblog' );
+			} else {
+				$manager = ( $manager_override !== null && $is_test_ctx )
+					? $manager_override
+					: LicenseManager::create_default();
+				$result  = $manager->switch_provider(
+					$provider,
+					array(
+						'license_key' => $raw_key,
+					)
 				);
-				wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
-				exit;
+
+				if ( ! empty( $result['ok'] ) && ! empty( $result['background_validation_active'] ) ) {
+					LicenseCronScheduler::ensure_scheduled();
+				}
+
+				$notice_type = 'error';
+				if ( ! empty( $result['ok'] ) ) {
+					$notice_type = ! empty( $result['token_storage_warning'] ) ? 'warning' : 'success';
+				}
+				$notice_message = (string) ( $result['message'] ?? __( 'License check completed.', 'archondigital-autoblog' ) );
 			}
-
-			if ( $provider === LicenseStatus::PROVIDER_ARCHONDIGITAL && $raw_key === '' ) {
-				self::store_license_notice(
-					'error',
-					__( 'Please enter an ArchonDigital license key.', 'archondigital-autoblog' )
-				);
-				wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
-				exit;
-			}
-
-			$manager = LicenseManager::create_default();
-			$result  = $manager->switch_provider(
-				$provider,
-				array(
-					'license_key' => $raw_key,
-				)
-			);
-
-			if ( ! empty( $result['ok'] ) && ! empty( $result['background_validation_active'] ) ) {
-				LicenseCronScheduler::ensure_scheduled();
-			}
-
-			$notice_type = 'error';
-			if ( ! empty( $result['ok'] ) ) {
-				$notice_type = ! empty( $result['token_storage_warning'] ) ? 'warning' : 'success';
-			}
-
-			self::store_license_notice(
-				$notice_type,
-				(string) ( $result['message'] ?? __( 'License check completed.', 'archondigital-autoblog' ) )
-			);
 		} finally {
 			if ( $raw_key !== '' && function_exists( 'sodium_memzero' ) ) {
 				sodium_memzero( $raw_key );
 			}
+		}
+
+		self::store_license_notice( $notice_type, $notice_message );
+
+		if ( ! $exit_after_redirect && $is_test_ctx ) {
+			return array(
+				'notice_type' => $notice_type,
+				'message'     => $notice_message,
+				'result'      => $result,
+			);
 		}
 
 		wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );

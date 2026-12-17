@@ -4,3 +4,5 @@ docs/
 .gitignore
 .distignore
 .DS_Store
+package.json
+dev-server.mjs

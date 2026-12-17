@@ -57,7 +57,8 @@ final class LicensePage {
 		?SecretManager $secrets_override = null,
 		?LicenseSignatureVerifier $verifier_override = null,
 		?string $site_url_override = null,
-		?FreemiusTrialService $trial_override = null
+		?FreemiusTrialService $trial_override = null,
+		?string $channel_override = null
 	): void {
 		if ( ! Capabilities::can( Capabilities::MANAGE_SETTINGS ) ) {
 			echo '<div class="wrap"><p>'
@@ -73,7 +74,8 @@ final class LicensePage {
 			$secrets_override,
 			$verifier_override,
 			$site_url_override,
-			$trial_override
+			$trial_override,
+			$channel_override
 		);
 		$repo          = $deps['repo'];
 		$state         = $deps['state'];
@@ -85,7 +87,10 @@ final class LicensePage {
 		$fm_prov       = $deps['fm_prov'];
 		$ad_prov       = $deps['ad_prov'];
 		$trial_service = $deps['trial_service'];
-		$trial_status  = $trial_service->get_status_summary();
+		$channel       = $deps['channel'];
+		$is_indonesia  = ( $channel === UpdateGuard::CHANNEL_INDONESIA_PRO );
+		$is_global_pro = ( $channel === UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$trial_status  = $is_indonesia ? array() : $trial_service->get_status_summary();
 
 		$raw_provider   = (string) ( $state['provider'] ?? LicenseStatus::PROVIDER_NONE );
 		$raw_status     = (string) ( $state['status'] ?? LicenseStatus::FREE );
@@ -106,7 +111,6 @@ final class LicensePage {
 		$is_legacy_wc   = ( $raw_provider === LicenseStatus::PROVIDER_WOOCOMMERCE ) || ( $legacy_wc !== null );
 		$edition        = $features->edition();
 		$is_premium     = $features->is_premium();
-		$channel        = UpdateGuard::distribution_channel();
 
 		$site_hash             = LicenseRepository::current_site_hash( $site_url );
 		$master_key_ready      = $secrets->is_available();
@@ -114,13 +118,9 @@ final class LicensePage {
 		$background_sync_ready = false;
 		if ( $raw_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL ) {
 			$background_sync_ready = $master_key_ready && $has_encrypted_token;
-		} elseif ( $raw_provider === LicenseStatus::PROVIDER_FREEMIUS ) {
-			$background_sync_ready = $fm_prov->is_ready();
+		} elseif ( $raw_provider === LicenseStatus::PROVIDER_FREEMIUS && ! $is_indonesia ) {
+			$background_sync_ready = $is_global_pro && $fm_prov->is_ready();
 		}
-
-		$selected_provider = in_array( $raw_provider, LicenseStatus::ACTIVE_PROVIDERS, true )
-			? $raw_provider
-			: LicenseStatus::PROVIDER_ARCHONDIGITAL;
 
 		$notice_key = Admin::license_notice_key();
 		$notice     = function_exists( 'get_transient' ) ? get_transient( $notice_key ) : false;
@@ -169,10 +169,14 @@ final class LicensePage {
 			}
 		}
 
-		$fm_upgrade_url = $fm_prov->get_upgrade_url();
-		$fm_account_url = $fm_prov->get_account_url();
-		$can_refresh    = in_array( $raw_provider, LicenseStatus::ACTIVE_PROVIDERS, true );
-		$can_deactivate = in_array( $raw_provider, LicenseStatus::ACTIVE_PROVIDERS, true )
+		$fm_ready          = ! $is_indonesia && $fm_prov->is_ready();
+		$fm_registered     = $fm_ready && $is_global_pro && $fm_prov->is_sdk_registered();
+		$fm_upgrade_url    = ( $is_global_pro && $fm_ready ) ? $fm_prov->get_upgrade_url() : '';
+		$fm_activation_url = ( $is_global_pro && $fm_ready && ! $fm_registered ) ? $fm_prov->get_activation_url() : '';
+		$fm_account_url    = ( $is_global_pro && $fm_ready && $fm_registered ) ? $fm_prov->get_account_url() : '';
+		$fm_diag_reason    = ( $is_global_pro && ! $fm_ready ) ? $fm_prov->unavailable_diagnostic_reason() : '';
+		$can_refresh       = in_array( $raw_provider, LicenseStatus::ACTIVE_PROVIDERS, true );
+		$can_deactivate    = in_array( $raw_provider, LicenseStatus::ACTIVE_PROVIDERS, true )
 			&& ( LicenseStatus::is_entitling_status( $raw_status ) || $raw_status === LicenseStatus::DEACTIVATION_PENDING );
 
 		?>
@@ -332,7 +336,7 @@ final class LicensePage {
 			</div>
 
 			<?php $trial_channel = isset( $trial_status['channel'] ) && is_string( $trial_status['channel'] ) ? $trial_status['channel'] : $channel; ?>
-			<?php if ( $trial_channel !== UpdateGuard::CHANNEL_INDONESIA_PRO ) : ?>
+			<?php if ( ! $is_indonesia && $trial_channel !== UpdateGuard::CHANNEL_INDONESIA_PRO ) : ?>
 				<section class="adab-card adab-card--wide adab-trial-card">
 					<h2><?php echo esc_html__( '30-Day Cardless Premium Trial (Freemius Global)', 'archondigital-autoblog' ); ?></h2>
 					<?php if ( $trial_channel !== UpdateGuard::CHANNEL_GLOBAL_PRO ) : ?>
@@ -402,50 +406,81 @@ final class LicensePage {
 				</section>
 			<?php endif; ?>
 
+			<?php if ( $is_global_pro ) : ?>
+				<section class="adab-card adab-card--wide adab-freemius-card">
+					<h2><?php echo esc_html__( 'Freemius Global License Activation (Native SDK)', 'archondigital-autoblog' ); ?></h2>
+					<p class="description">
+						<?php echo esc_html__( 'Freemius Global Pro licenses are activated directly inside the native Freemius Connect / Account screen rather than pasting a raw key here. After activating or changing your license in Freemius, click Sync Freemius License Status.', 'archondigital-autoblog' ); ?>
+					</p>
+
+					<?php if ( ! $fm_ready ) : ?>
+						<div class="notice notice-warning inline adab-notice">
+							<p>
+								<strong><?php echo esc_html__( 'Freemius SDK Unavailable:', 'archondigital-autoblog' ); ?></strong>
+								<?php echo esc_html( $fm_diag_reason ); ?>
+							</p>
+						</div>
+					<?php else : ?>
+						<div class="adab-action-buttons">
+							<?php if ( ! $fm_registered && $fm_activation_url !== '' ) : ?>
+								<a href="<?php echo esc_url( $fm_activation_url ); ?>" class="button button-primary">
+									<?php echo esc_html__( 'Freemius Connect', 'archondigital-autoblog' ); ?>
+								</a>
+							<?php elseif ( $fm_registered && $fm_account_url !== '' ) : ?>
+								<a href="<?php echo esc_url( $fm_account_url ); ?>" class="button button-secondary">
+									<?php echo esc_html__( 'Freemius Account', 'archondigital-autoblog' ); ?>
+								</a>
+							<?php endif; ?>
+
+							<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="adab-inline-form adab-license-form">
+								<input type="hidden" name="action" value="adab_activate_license" />
+								<input type="hidden" name="provider" value="<?php echo esc_attr( LicenseStatus::PROVIDER_FREEMIUS ); ?>" />
+								<?php wp_nonce_field( Admin::LICENSE_ACTIVATE_NONCE ); ?>
+								<button type="submit" class="button button-primary adab-submit-btn">
+									<?php echo esc_html__( 'Sync Freemius License Status', 'archondigital-autoblog' ); ?>
+								</button>
+							</form>
+						</div>
+					<?php endif; ?>
+				</section>
+			<?php elseif ( ! $is_indonesia ) : ?>
+				<section class="adab-card adab-card--wide">
+					<h2><?php echo esc_html__( 'WordPress.org Free Edition', 'archondigital-autoblog' ); ?></h2>
+					<p class="description">
+						<?php echo esc_html__( 'You are running the WordPress.org Free channel. Freemius Premium license activation and cardless trial flows are available only on the Global Pro distribution channel.', 'archondigital-autoblog' ); ?>
+					</p>
+				</section>
+			<?php endif; ?>
+
 			<section class="adab-card adab-card--wide">
-				<h2><?php echo esc_html__( 'Activate or Switch License Provider', 'archondigital-autoblog' ); ?></h2>
+				<h2>
+					<?php
+					echo $is_indonesia
+						? esc_html__( 'ArchonDigital License Key Activation (Indonesia · IDR)', 'archondigital-autoblog' )
+						: esc_html__( 'ArchonDigital License Key (Indonesia · IDR)', 'archondigital-autoblog' );
+					?>
+				</h2>
 				<p class="description">
-					<?php echo esc_html__( 'Free features remain usable without a license. Global Pro uses Freemius SDK (USD), while Indonesia Pro uses the ArchonDigital central license server (IDR — covering WooCommerce and FluentCart checkouts) with Ed25519 signature verification. Switching verifies the target license before deactivating the previous provider.', 'archondigital-autoblog' ); ?>
+					<?php echo esc_html__( 'Activate a site license issued by the ArchonDigital central license server (IDR — covering WooCommerce and FluentCart checkouts) with Ed25519 signature verification.', 'archondigital-autoblog' ); ?>
 				</p>
 
-				<?php if ( ! $fm_prov->is_ready() || ! $ad_prov->is_configured() ) : ?>
+				<?php if ( ! $ad_prov->is_configured() ) : ?>
 					<div class="notice notice-warning inline adab-notice">
-						<?php if ( ! $fm_prov->is_ready() ) : ?>
-							<p>
-								<strong><?php echo esc_html__( 'Global Channel (Freemius):', 'archondigital-autoblog' ); ?></strong>
-								<?php echo esc_html__( 'Freemius SDK or product credentials (ADAB_FREEMIUS_PRODUCT_ID / ADAB_FREEMIUS_PUBLIC_KEY) are not configured in this build.', 'archondigital-autoblog' ); ?>
-							</p>
-						<?php endif; ?>
-						<?php if ( ! $ad_prov->is_configured() ) : ?>
-							<p>
-								<strong><?php echo esc_html__( 'Indonesia Channel (ArchonDigital License Server):', 'archondigital-autoblog' ); ?></strong>
-								<?php echo esc_html__( 'Requires ADAB_LICENSE_API_BASE_URL pointing to an approved ArchonDigital HTTPS license server and a configured Ed25519 public key. WooCommerce and FluentCart checkout flows run on the license server, never inside this plugin.', 'archondigital-autoblog' ); ?>
-							</p>
-						<?php endif; ?>
+						<p>
+							<strong><?php echo esc_html__( 'Indonesia Channel (ArchonDigital License Server):', 'archondigital-autoblog' ); ?></strong>
+							<?php echo esc_html__( 'Requires ADAB_LICENSE_API_BASE_URL pointing to an approved ArchonDigital HTTPS license server and a configured Ed25519 public key. WooCommerce and FluentCart checkout flows run on the license server, never inside this plugin.', 'archondigital-autoblog' ); ?>
+						</p>
 					</div>
 				<?php endif; ?>
 
 				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="adab-license-form">
 					<input type="hidden" name="action" value="adab_activate_license" />
+					<input type="hidden" name="provider" value="<?php echo esc_attr( LicenseStatus::PROVIDER_ARCHONDIGITAL ); ?>" />
 					<?php wp_nonce_field( Admin::LICENSE_ACTIVATE_NONCE ); ?>
 
 					<div class="adab-field">
-						<label><?php echo esc_html__( 'License Provider Channel', 'archondigital-autoblog' ); ?></label>
-						<fieldset class="adab-radio-group">
-							<label class="adab-radio-option">
-								<input type="radio" name="provider" value="<?php echo esc_attr( LicenseStatus::PROVIDER_FREEMIUS ); ?>" <?php checked( $selected_provider === LicenseStatus::PROVIDER_FREEMIUS ); ?> />
-								<span><?php echo esc_html__( 'Freemius (Global · USD · Freemius SDK)', 'archondigital-autoblog' ); ?></span>
-							</label>
-							<label class="adab-radio-option">
-								<input type="radio" name="provider" value="<?php echo esc_attr( LicenseStatus::PROVIDER_ARCHONDIGITAL ); ?>" <?php checked( $selected_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL ); ?> />
-								<span><?php echo esc_html__( 'ArchonDigital License (Indonesia · IDR · WooCommerce / FluentCart)', 'archondigital-autoblog' ); ?></span>
-							</label>
-						</fieldset>
-					</div>
-
-					<div class="adab-field">
 						<label for="adab-license-key-input">
-							<?php echo esc_html__( 'License Key', 'archondigital-autoblog' ); ?>
+							<?php echo esc_html__( 'ArchonDigital License Key', 'archondigital-autoblog' ); ?>
 						</label>
 						<input
 							type="password"
@@ -454,7 +489,7 @@ final class LicensePage {
 							value=""
 							autocomplete="new-password"
 							class="regular-text"
-							placeholder="<?php echo esc_attr__( 'Enter license key (never echoed back after submission)', 'archondigital-autoblog' ); ?>"
+							placeholder="<?php echo esc_attr__( 'Enter ArchonDigital license key (never echoed back after submission)', 'archondigital-autoblog' ); ?>"
 						/>
 						<p class="description">
 							<?php echo esc_html__( 'Raw keys are never stored locally or displayed back in HTML, URLs, or logs; only a masked tail hint (****-XXXX) and encrypted site-bound instance token are retained.', 'archondigital-autoblog' ); ?>
@@ -463,7 +498,7 @@ final class LicensePage {
 
 					<p class="adab-save-row">
 						<button type="submit" class="button button-primary adab-submit-btn">
-							<?php echo esc_html__( 'Activate / Switch License', 'archondigital-autoblog' ); ?>
+							<?php echo esc_html__( 'Activate ArchonDigital License', 'archondigital-autoblog' ); ?>
 						</button>
 					</p>
 				</form>
@@ -539,7 +574,8 @@ final class LicensePage {
 	 *     summary: array<string,mixed>,
 	 *     fm_prov: FreemiusLicenseProvider,
 	 *     ad_prov: ArchonDigitalLicenseProvider,
-	 *     trial_service: FreemiusTrialService
+	 *     trial_service: FreemiusTrialService,
+	 *     channel: string
 	 * }
 	 */
 	private static function resolve_dependencies(
@@ -549,7 +585,8 @@ final class LicensePage {
 		?SecretManager $secrets_override = null,
 		?LicenseSignatureVerifier $verifier_override = null,
 		?string $site_url_override = null,
-		?FreemiusTrialService $trial_override = null
+		?FreemiusTrialService $trial_override = null,
+		?string $channel_override = null
 	): array {
 		$is_test_ctx = EntitlementResolver::can_create_test_fixture();
 		$repo        = new LicenseRepository();
@@ -558,6 +595,9 @@ final class LicensePage {
 		$secrets     = ( $secrets_override !== null && $is_test_ctx ) ? $secrets_override : SecretManager::from_config();
 		$verifier    = ( $verifier_override !== null && $is_test_ctx ) ? $verifier_override : null;
 		$site_url    = ( $site_url_override !== null && $is_test_ctx ) ? $site_url_override : null;
+		$channel     = ( $channel_override !== null && $is_test_ctx )
+			? UpdateGuard::distribution_channel( $channel_override )
+			: UpdateGuard::distribution_channel();
 
 		$resolver = ( $now_override !== null || $verifier !== null || $site_url !== null ) && $is_test_ctx
 			? EntitlementResolver::for_testing_with_repository(
@@ -572,6 +612,18 @@ final class LicensePage {
 
 		$features = new FeatureManager( $resolver );
 
+		$fm_prov = ( $fm_override !== null && $is_test_ctx )
+			? $fm_override
+			: ( ( $channel_override !== null && $is_test_ctx )
+				? new FreemiusLicenseProvider( null, array(), null, $channel )
+				: new FreemiusLicenseProvider() );
+
+		$trial_service = ( $trial_override !== null && $is_test_ctx )
+			? $trial_override
+			: ( ( $channel_override !== null && $is_test_ctx )
+				? new FreemiusTrialService( null, null, null, null, $channel )
+				: new FreemiusTrialService() );
+
 		return array(
 			'repo'          => $repo,
 			'state'         => $state,
@@ -580,9 +632,10 @@ final class LicensePage {
 			'site_url'      => $site_url,
 			'features'      => $features,
 			'summary'       => $features->entitlement_summary(),
-			'fm_prov'       => ( $fm_override !== null && $is_test_ctx ) ? $fm_override : new FreemiusLicenseProvider(),
+			'fm_prov'       => $fm_prov,
 			'ad_prov'       => ( $ad_override !== null && $is_test_ctx ) ? $ad_override : new ArchonDigitalLicenseProvider(),
-			'trial_service' => ( $trial_override !== null && $is_test_ctx ) ? $trial_override : new FreemiusTrialService(),
+			'trial_service' => $trial_service,
+			'channel'       => $channel,
 		);
 	}
 }

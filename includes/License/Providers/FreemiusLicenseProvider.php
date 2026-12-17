@@ -110,6 +110,40 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 	}
 
 	/**
+	 * Whether the current site/user has completed Freemius SDK opt-in/registration.
+	 */
+	public function is_sdk_registered(): bool {
+		$sdk = $this->resolve_sdk();
+		if ( $sdk === null || ! method_exists( $sdk, 'is_registered' ) ) {
+			return false;
+		}
+
+		try {
+			return (bool) $sdk->is_registered();
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+	}
+
+	/**
+	 * Return an accurate, non-secret diagnostic message when Freemius SDK is unavailable.
+	 */
+	public function unavailable_diagnostic_reason(): string {
+		if ( $this->is_indonesia_channel() ) {
+			return __( 'Freemius provider is isolated on the Indonesia Pro channel.', 'archondigital-autoblog' );
+		}
+
+		if ( $this->sdk === null ) {
+			$msg = FreemiusBootstrap::unavailable_message();
+			if ( $msg !== '' ) {
+				return $msg;
+			}
+		}
+
+		return __( 'Freemius SDK is currently unavailable on this channel.', 'archondigital-autoblog' );
+	}
+
+	/**
 	 * Official Freemius checkout/upgrade URL when SDK is ready, or empty string.
 	 */
 	public function get_upgrade_url(): string {
@@ -173,9 +207,7 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 	public function activate( array $payload = array() ): array {
 		$sdk = $this->resolve_sdk();
 		if ( $sdk === null ) {
-			return $this->unavailable_result(
-				__( 'Freemius SDK or product credentials are not available on this channel.', 'archondigital-autoblog' )
-			);
+			return $this->unavailable_result( $this->unavailable_diagnostic_reason() );
 		}
 
 		$raw_key = isset( $payload['license_key'] ) && is_string( $payload['license_key'] )
@@ -206,9 +238,7 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 
 		$sdk = $this->resolve_sdk();
 		if ( $sdk === null ) {
-			return $this->unavailable_result(
-				__( 'Freemius SDK or product credentials are not available on this channel.', 'archondigital-autoblog' )
-			);
+			return $this->unavailable_result( $this->unavailable_diagnostic_reason() );
 		}
 
 		try {
@@ -282,9 +312,7 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 
 		$sdk = $this->resolve_sdk();
 		if ( $sdk === null ) {
-			return $this->unavailable_result(
-				__( 'Freemius SDK or product credentials are not available on this channel.', 'archondigital-autoblog' )
-			);
+			return $this->unavailable_result( $this->unavailable_diagnostic_reason() );
 		}
 
 		return $this->normalize_from_sdk( $sdk, 'get_status' );
@@ -358,6 +386,7 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 			$activated                = 0;
 			$activated_local          = 0;
 			$total_activations        = 0;
+			$is_free_localhost        = true;
 			$expiration               = null;
 			$is_lifetime              = false;
 			$is_cancelled             = false;
@@ -395,6 +424,9 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 				}
 				if ( isset( $license->activated_local ) && is_numeric( $license->activated_local ) ) {
 					$activated_local = max( 0, (int) $license->activated_local );
+				}
+				if ( isset( $license->is_free_localhost ) ) {
+					$is_free_localhost = (bool) $license->is_free_localhost;
 				}
 				$total_activations = method_exists( $license, 'total_activations' )
 					? max( 0, (int) $license->total_activations() )
@@ -455,6 +487,9 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 				'pricing_id'               => $pricing_id,
 				'quota'                    => $quota,
 				'is_unlimited'             => $is_unlimited,
+				'activated'                => $activated,
+				'activated_local'          => $activated_local,
+				'is_free_localhost'        => $is_free_localhost,
 				'activation_used'          => $total_activations,
 				'is_lifetime'              => $is_lifetime,
 				'is_cancelled'             => $is_cancelled,
@@ -756,6 +791,27 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 					__( 'Freemius pricing tier or site quota does not match an authorized plan.', 'archondigital-autoblog' ),
 					$key_hint
 				);
+			}
+
+			$is_free_localhost   = array_key_exists( 'is_free_localhost', $snapshot ) ? (bool) $snapshot['is_free_localhost'] : true;
+			$has_activated_field = array_key_exists( 'activated', $snapshot ) && is_numeric( $snapshot['activated'] );
+			$activated_prod      = $has_activated_field ? max( 0, (int) $snapshot['activated'] ) : $activation_used;
+			$activated_loc       = isset( $snapshot['activated_local'] ) && is_numeric( $snapshot['activated_local'] )
+				? max( 0, (int) $snapshot['activated_local'] )
+				: 0;
+			$billable_activations = $activated_prod + ( $is_free_localhost ? 0 : $activated_loc );
+
+			if ( $activated_prod > $expected_quota || $billable_activations > $expected_quota ) {
+				$quota_rejected                     = $this->rejected_result(
+					LicenseStatus::FREE,
+					LicenseStatus::TYPE_FREE,
+					LicenseStatus::ERROR_ACTIVATION_LIMIT_REACHED,
+					__( 'Freemius license site activation quota has been exceeded.', 'archondigital-autoblog' ),
+					$key_hint
+				);
+				$quota_rejected['activation_used']  = $billable_activations;
+				$quota_rejected['activation_limit'] = $expected_quota;
+				return $quota_rejected;
 			}
 
 			if ( $is_lifetime ) {

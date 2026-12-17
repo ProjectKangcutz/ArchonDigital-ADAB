@@ -637,6 +637,10 @@ final class EntitlementResolver {
 			return $this->fail_closed_free( LicenseStatus::FREE, 'freemius_sdk_not_entitled' );
 		}
 
+		if ( UpdateGuard::distribution_channel() === UpdateGuard::CHANNEL_WP_ORG_FREE ) {
+			return $this->fail_closed_free( LicenseStatus::FREE, 'channel_wp_org_free_no_premium' );
+		}
+
 		if (
 			( $live['plan'] ?? '' ) !== ( $decision['plan'] ?? '' )
 			|| ( $live['license_type'] ?? '' ) !== ( $decision['license_type'] ?? '' )
