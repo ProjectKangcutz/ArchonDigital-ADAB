@@ -64,7 +64,7 @@ final class FreemiusTrialService {
 	/** @var EntitlementResolver */
 	private $resolver;
 
-	/** @var callable */
+	/** @var callable|null */
 	private $clock;
 
 	/** @var string|null */
@@ -72,6 +72,9 @@ final class FreemiusTrialService {
 
 	/** @var string|null */
 	private $site_url_override;
+
+	/** @var bool */
+	private bool $is_test_instance = false;
 
 	/**
 	 * @param object|null              $sdk               Optional SDK instance / test double (CLI test context only).
@@ -102,26 +105,36 @@ final class FreemiusTrialService {
 			throw new \LogicException( 'FreemiusTrialService test dependencies are restricted to CLI test execution.' );
 		}
 
-		$this->sdk               = $sdk;
-		$this->repository        = $repository ?? new LicenseRepository();
-		$this->clock             = $clock ?? static function (): int {
-			return time();
-		};
-		$this->channel_override  = $channel_override;
-		$this->site_url_override = $site_url_override;
+		$this->is_test_instance = $has_test_overrides && EntitlementResolver::can_create_test_fixture();
 
-		if ( $resolver !== null ) {
-			$this->resolver = $resolver;
-		} elseif ( $sdk !== null || $clock !== null || $site_url_override !== null ) {
-			$this->resolver = EntitlementResolver::for_testing_with_repository(
-				$this->repository,
-				$this->clock,
-				null,
-				$this->site_url_override
-			);
-		} else {
-			$this->resolver = EntitlementResolver::from_repository( $this->repository );
+		if ( $this->is_test_instance ) {
+			$this->sdk               = $sdk;
+			$this->repository        = $repository ?? new LicenseRepository();
+			$this->clock             = $clock;
+			$this->channel_override  = $channel_override;
+			$this->site_url_override = $site_url_override;
+
+			if ( $resolver !== null ) {
+				$this->resolver = $resolver;
+			} elseif ( $sdk !== null || $clock !== null || $site_url_override !== null ) {
+				$this->resolver = EntitlementResolver::for_testing_with_repository(
+					$this->repository,
+					$this->clock,
+					null,
+					$this->site_url_override
+				);
+			} else {
+				$this->resolver = EntitlementResolver::from_repository( $this->repository );
+			}
+			return;
 		}
+
+		$this->sdk               = null;
+		$this->repository        = new LicenseRepository();
+		$this->clock             = null;
+		$this->channel_override  = null;
+		$this->site_url_override = null;
+		$this->resolver          = EntitlementResolver::from_repository( $this->repository );
 	}
 
 	/**
@@ -162,7 +175,7 @@ final class FreemiusTrialService {
 	 */
 	public function check_eligibility( bool $ignore_lock = false, bool $allow_plan_sync = true ): array {
 		$channel = FreemiusBootstrap::resolve_channel( $this->channel_override );
-		$now_ts  = (int) call_user_func( $this->clock );
+		$now_ts  = $this->now();
 
 		$base = array(
 			'eligible'              => false,
@@ -366,7 +379,7 @@ final class FreemiusTrialService {
 		$db_owner                     = null;
 
 		try {
-			$now_ts    = (int) call_user_func( $this->clock );
+			$now_ts    = $this->now();
 			$site_hash = $this->current_site_hash();
 			$db_owner  = $this->acquire_db_lock( $lock_key, $site_hash, $now_ts );
 
@@ -461,7 +474,7 @@ final class FreemiusTrialService {
 					);
 				}
 
-				$now_after = (int) call_user_func( $this->clock );
+				$now_after = $this->now();
 				$now_str   = gmdate( 'Y-m-d H:i:s', $now_after );
 				$prev      = $this->repository->get();
 				$norm      = $verify['normalized'];
@@ -574,8 +587,8 @@ final class FreemiusTrialService {
 		// to avoid redundant network plan sync calls and gracefully handle uninitialized plan state.
 		$eligibility = $this->check_eligibility( false, false );
 		$channel     = $eligibility['channel'];
-		$now_ts      = (int) call_user_func( $this->clock );
-		$fm_provider = new FreemiusLicenseProvider( $this->sdk, array(), $this->clock, $this->channel_override );
+		$now_ts      = $this->now();
+		$fm_provider = $this->create_freemius_provider();
 
 		$sdk            = $this->resolve_sdk();
 		$trial_ends     = null;
@@ -740,7 +753,7 @@ final class FreemiusTrialService {
 			);
 		}
 
-		$fm         = new FreemiusLicenseProvider( $sdk, array(), $this->clock, $this->channel_override );
+		$fm         = $this->create_freemius_provider();
 		$normalized = $fm->normalize_from_sdk( $sdk, 'get_status' );
 
 		if (
@@ -762,7 +775,7 @@ final class FreemiusTrialService {
 			);
 		}
 
-		$now_ts = (int) call_user_func( $this->clock );
+		$now_ts = $this->now();
 		$end_ts = LicenseRepository::parse_utc_timestamp( $normalized['expires_at'] ?? null );
 		if (
 			$end_ts === null
@@ -933,6 +946,31 @@ final class FreemiusTrialService {
 			'reason'    => 'ok',
 			'message'   => '',
 		);
+	}
+
+	private function now(): int {
+		return $this->clock !== null ? (int) call_user_func( $this->clock ) : time();
+	}
+
+	/**
+	 * Construct FreemiusLicenseProvider via production singleton defaults
+	 * unless guarded CLI test overrides were explicitly injected.
+	 */
+	private function create_freemius_provider(): FreemiusLicenseProvider {
+		if (
+			$this->is_test_instance
+			&& ( $this->sdk !== null || $this->clock !== null || $this->channel_override !== null )
+			&& EntitlementResolver::can_create_test_fixture()
+		) {
+			return new FreemiusLicenseProvider(
+				$this->sdk,
+				array(),
+				$this->clock,
+				$this->channel_override
+			);
+		}
+
+		return new FreemiusLicenseProvider();
 	}
 
 	private function resolve_sdk(): ?object {

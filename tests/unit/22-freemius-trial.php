@@ -947,10 +947,11 @@ try {
 		try {
 			$sync_fail_svc    = new FreemiusTrialService( $sync_fail_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
 			$sync_fail_get    = $sync_fail_svc->get_status_summary();
-			$sync_fail_post   = $sync_fail_svc->check_eligibility( false, true );
 			ob_start();
 			LicensePage::render_with_dependencies( null, null, $fixed_now, null, null, null, $sync_fail_svc );
-			$html_sync_fail = (string) ob_get_clean();
+			$html_sync_fail        = (string) ob_get_clean();
+			$sync_calls_during_get = $sync_fail_sdk->sync_plans_calls;
+			$sync_fail_post        = $sync_fail_svc->check_eligibility( false, true );
 			// Confirm unrelated warnings are NOT suppressed globally after resolve_eligible_trial_plan() returns.
 			trigger_error( 'adab_unrelated_probe_warning', E_USER_WARNING );
 		} finally {
@@ -960,6 +961,7 @@ try {
 		$runner->assert(
 			( $sync_fail_get['ui_state'] ?? '' ) === 'sdk_unavailable'
 				&& ( $sync_fail_get['reason'] ?? '' ) === 'trial_plan_unavailable'
+				&& $sync_calls_during_get === 0
 				&& empty( $sync_fail_post['eligible'] )
 				&& ( $sync_fail_post['reason'] ?? '' ) === 'trial_plan_unavailable'
 				&& $sync_fail_sdk->sync_plans_calls === 1
@@ -968,7 +970,7 @@ try {
 				&& ! $leaked_foreach_warning
 				&& count( $unrelated_warnings ) === 1
 				&& strpos( $html_sync_fail, 'Start 30-Day Premium Trial' ) === false,
-			'R7. Regression: SDK 2.13.5 _sync_plans() failure / foreach(false) warning fails closed cleanly on GET and POST without globally suppressing PHP warnings'
+			'R7. Regression: SDK 2.13.5 _sync_plans() failure / foreach(false) warning fails closed cleanly on GET (zero remote sync) and POST without globally suppressing PHP warnings'
 		);
 
 		// R8. Plan lookup throwing an exception does not crash GET, scrubs secrets in diagnostic logs, never starts trial, and never grants Premium.
@@ -1160,6 +1162,100 @@ try {
 			&& ( strpos( $real_probe_out, 'FREEMIUS_TRIAL_REAL_SDK_OK=1' ) !== false
 				|| strpos( $real_probe_out, 'FREEMIUS_TRIAL_REAL_SDK_SKIPPED=1' ) !== false ),
 		'48. FreemiusTrialService passes static SDK/lock contract audit and real vendor/freemius trial probe'
+	);
+
+	// R10. Production-mode (ADAB_RUNNING_TESTS=false) construction, get_status_summary(), LicensePage::render(), and strict constructor guards.
+	$prod_script = tempnam( sys_get_temp_dir(), 'adab_prod_render_' );
+	if ( is_string( $prod_script ) && $prod_script !== '' ) {
+		try {
+			$p_src = "<?php\n"
+				. "define( 'ADAB_RUNNING_TESTS', false );\n"
+				. 'require_once ' . var_export( $plugin_dir . '/tests/bootstrap.php', true ) . ";\n"
+				. "\$ctx_disabled = ( \\ArchonDigital\\AutoBlog\\License\\EntitlementResolver::can_create_test_fixture() === false );\n"
+				. "\$svc = new \\ArchonDigital\\AutoBlog\\License\\FreemiusTrialService();\n"
+				. "\$clock_ref = new \\ReflectionProperty( \\ArchonDigital\\AutoBlog\\License\\FreemiusTrialService::class, 'clock' );\n"
+				. "\$clock_ref->setAccessible( true );\n"
+				. "\$no_prod_closure = ( \$clock_ref->getValue( \$svc ) === null );\n"
+				. "\$summary = \$svc->get_status_summary();\n"
+				. "\$admins = get_users( array( 'role' => 'administrator', 'number' => 1 ) );\n"
+				. "if ( ! empty( \$admins ) ) { wp_set_current_user( \$admins[0]->ID ); }\n"
+				. "ob_start();\n"
+				. "\\ArchonDigital\\AutoBlog\\Admin\\LicensePage::render();\n"
+				. "\$html = (string) ob_get_clean();\n"
+				. "\$g1 = false; \$g2 = false; \$g3 = false; \$g4 = false; \$g5 = false; \$g6 = false;\n"
+				. "try { new \\ArchonDigital\\AutoBlog\\License\\FreemiusTrialService( new \\stdClass() ); } catch ( \\LogicException \$e ) { \$g1 = true; }\n"
+				. "try { new \\ArchonDigital\\AutoBlog\\License\\FreemiusTrialService( null, null, null, static function (): int { return 1; } ); } catch ( \\LogicException \$e ) { \$g2 = true; }\n"
+				. "try { new \\ArchonDigital\\AutoBlog\\License\\FreemiusTrialService( null, null, null, null, 'global_pro' ); } catch ( \\LogicException \$e ) { \$g3 = true; }\n"
+				. "try { new \\ArchonDigital\\AutoBlog\\License\\Providers\\FreemiusLicenseProvider( new \\stdClass() ); } catch ( \\LogicException \$e ) { \$g4 = true; }\n"
+				. "try { new \\ArchonDigital\\AutoBlog\\License\\Providers\\FreemiusLicenseProvider( null, array(), static function (): int { return 1; } ); } catch ( \\LogicException \$e ) { \$g5 = true; }\n"
+				. "try { new \\ArchonDigital\\AutoBlog\\License\\Providers\\FreemiusLicenseProvider( null, array(), null, 'global_pro' ); } catch ( \\LogicException \$e ) { \$g6 = true; }\n"
+				. "\$render_ok = ! empty( \$summary['channel'] ) && strpos( \$html, 'adab-wrap' ) !== false && strpos( \$html, 'Resolved Feature Entitlements' ) !== false && strpos( \$html, 'Start 30-Day Premium Trial' ) === false;\n"
+				. "\$all_ok = \$ctx_disabled && \$no_prod_closure && \$render_ok && \$g1 && \$g2 && \$g3 && \$g4 && \$g5 && \$g6;\n"
+				. "echo \$all_ok ? \"PROD_LICENSE_GET_OK=1\\n\" : \"PROD_LICENSE_GET_FAIL\\n\";\n";
+			file_put_contents( $prod_script, $p_src );
+			$prod_out = (string) shell_exec( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $prod_script ) . ' 2>&1' );
+			$runner->assert(
+				strpos( $prod_out, 'PROD_LICENSE_GET_OK=1' ) !== false
+					&& strpos( $prod_out, 'LogicException' ) === false
+					&& strpos( $prod_out, 'Fatal error' ) === false,
+				'R10. Regression: Production FreemiusTrialService & LicensePage::render() outside CLI test mode throw zero LogicException, allocate zero closures, and reject test overrides'
+			);
+		} finally {
+			if ( file_exists( $prod_script ) ) {
+				unlink( $prod_script );
+			}
+		}
+	}
+
+	// R11. Production-mode (ADAB_RUNNING_TESTS=false) LicensePage::render() with Global Pro FreemiusBootstrap singleton initialized.
+	$prod_fs_script = tempnam( sys_get_temp_dir(), 'adab_prod_fs_render_' );
+	if ( is_string( $prod_fs_script ) && $prod_fs_script !== '' ) {
+		try {
+			$pf_src = "<?php\n"
+				. "define( 'ADAB_RUNNING_TESTS', false );\n"
+				. "if ( ! defined( 'ADAB_DISTRIBUTION_CHANNEL' ) ) { define( 'ADAB_DISTRIBUTION_CHANNEL', 'global_pro' ); }\n"
+				. "if ( ! defined( 'ADAB_FREEMIUS_PUBLIC_KEY' ) ) { define( 'ADAB_FREEMIUS_PUBLIC_KEY', 'pk_test_1234567890abcdef' ); }\n"
+				. 'require_once ' . var_export( $plugin_dir . '/tests/bootstrap.php', true ) . ";\n"
+				. "\$svc = new \\ArchonDigital\\AutoBlog\\License\\FreemiusTrialService();\n"
+				. "\$summary = \$svc->get_status_summary();\n"
+				. "\$init_before = \\ArchonDigital\\AutoBlog\\License\\FreemiusBootstrap::init_count();\n"
+				. "\$admins = get_users( array( 'role' => 'administrator', 'number' => 1 ) );\n"
+				. "if ( ! empty( \$admins ) ) { wp_set_current_user( \$admins[0]->ID ); }\n"
+				. "ob_start();\n"
+				. "\\ArchonDigital\\AutoBlog\\Admin\\LicensePage::render();\n"
+				. "\$html = (string) ob_get_clean();\n"
+				. "\$init_after = \\ArchonDigital\\AutoBlog\\License\\FreemiusBootstrap::init_count();\n"
+				. "\$ch = \\ArchonDigital\\AutoBlog\\License\\FreemiusBootstrap::resolve_channel();\n"
+				. "\$single_sdk_ok = ( \$ch !== 'global_pro' ) ? ( \$init_after === 0 ) : ( \$init_before <= 1 && \$init_after === \$init_before );\n"
+				. "\$ok = ( \\ArchonDigital\\AutoBlog\\License\\EntitlementResolver::can_create_test_fixture() === false )\n"
+				. "    && \$single_sdk_ok\n"
+				. "    && is_array( \$summary )\n"
+				. "    && isset( \$summary['ui_state'] )\n"
+				. "    && strpos( \$html, 'adab-wrap' ) !== false;\n"
+				. "echo \$ok ? \"PROD_FS_SINGLETON_GET_OK=1\\n\" : \"PROD_FS_SINGLETON_GET_FAIL\\n\";\n";
+			file_put_contents( $prod_fs_script, $pf_src );
+			$prod_fs_out = (string) shell_exec( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $prod_fs_script ) . ' 2>&1' );
+			$runner->assert(
+				strpos( $prod_fs_out, 'PROD_FS_SINGLETON_GET_OK=1' ) !== false
+					&& strpos( $prod_fs_out, 'LogicException' ) === false
+					&& strpos( $prod_fs_out, 'Fatal error' ) === false,
+				'R11. Regression: Production Global Pro LicensePage::render() reuses FreemiusBootstrap singleton cleanly without second SDK init or LogicException'
+			);
+		} finally {
+			if ( file_exists( $prod_fs_script ) ) {
+				unlink( $prod_fs_script );
+			}
+		}
+	}
+
+	// R12. Static audit: FreemiusTrialService never passes $this->clock, $this->sdk, or $sdk directly to new FreemiusLicenseProvider() outside create_freemius_provider().
+	$create_count = substr_count( $code_only, 'new FreemiusLicenseProvider' );
+	$runner->assert(
+		$create_count === 2
+			&& strpos( $code_only, '$this->create_freemius_provider()' ) !== false
+			&& strpos( $code_only, 'new FreemiusLicenseProvider( $sdk' ) === false
+			&& strpos( $code_only, 'new FreemiusLicenseProvider($sdk' ) === false,
+		'R12. Regression: FreemiusTrialService routes all provider instantiation through create_freemius_provider() with separated production/test paths'
 	);
 } finally {
 	wp_set_current_user( 0 );
