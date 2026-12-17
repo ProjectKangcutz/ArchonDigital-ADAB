@@ -36,7 +36,7 @@ if ( ! defined( 'ADAB_DOCUMENTATION_URL' ) ) {
 	define( 'ADAB_DOCUMENTATION_URL', ADAB_WEBSITE_URL );
 }
 if ( ! defined( 'ADAB_DISTRIBUTION_CHANNEL' ) ) {
-	define( 'ADAB_DISTRIBUTION_CHANNEL', 'wp_org_free' );
+	define( 'ADAB_DISTRIBUTION_CHANNEL', 'global_pro' );
 }
 
 if ( PHP_VERSION_ID < 80200 ) {
