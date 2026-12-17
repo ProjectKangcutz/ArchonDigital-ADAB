@@ -137,6 +137,32 @@ final class LicenseManager {
 	}
 
 	/**
+	 * Whether the currently persisted provider record must be protected against being
+	 * overwritten by Freemius Free, invalid, expired, revoked, or unverified states.
+	 *
+	 * Protects active, trial, grace, `deactivation_pending`, retry/lifecycle states,
+	 * any state holding an encrypted site-bound instance token, and legacy WooCommerce records.
+	 */
+	public function is_previous_provider_protected(): bool {
+		$prev          = $this->repository->get();
+		$prev_provider = LicenseStatus::migrate_legacy_provider( (string) ( $prev['provider'] ?? LicenseStatus::PROVIDER_NONE ) );
+		$prev_status   = LicenseStatus::normalize_status( (string) ( $prev['status'] ?? LicenseStatus::FREE ) );
+
+		if ( $prev_provider === LicenseStatus::PROVIDER_WOOCOMMERCE ) {
+			return true;
+		}
+
+		if ( $prev_provider === LicenseStatus::PROVIDER_NONE || $prev_provider === LicenseStatus::PROVIDER_FREEMIUS ) {
+			return false;
+		}
+
+		return $prev_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL
+			|| LicenseStatus::is_entitling_status( $prev_status )
+			|| $prev_status === LicenseStatus::DEACTIVATION_PENDING
+			|| $this->has_pending_token_for_state( $prev );
+	}
+
+	/**
 	 * Whether ADAB_MASTER_KEY encryption is currently available.
 	 */
 	public function secrets_available(): bool {
@@ -231,14 +257,17 @@ final class LicenseManager {
 			? $payload['license_key']
 			: '';
 
-		// Same provider, no active previous provider, or legacy WooCommerce (unregistered)
+		// Same provider, no active/pending previous provider, or legacy WooCommerce (unregistered)
 		// -> standard activation path, which preserves legacy WooCommerce on failure and records
 		// non-secret legacy summary only after verified target activation succeeds.
+		$has_pending_cleanup = $prev_status === LicenseStatus::DEACTIVATION_PENDING
+			|| ( $prev_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL && $this->has_pending_token_for_state( $prev_state ) );
+
 		if (
 			$prev_provider === LicenseStatus::PROVIDER_NONE
 			|| $prev_provider === LicenseStatus::PROVIDER_WOOCOMMERCE
 			|| $prev_provider === $target_id
-			|| ! LicenseStatus::is_entitling_status( $prev_status )
+			|| ( ! LicenseStatus::is_entitling_status( $prev_status ) && ! $has_pending_cleanup )
 		) {
 			return $this->activate( $target_id, $payload );
 		}
@@ -321,10 +350,26 @@ final class LicenseManager {
 			);
 			$prev_token    = null;
 			if ( $prev_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL ) {
-				$prev_token = $this->repository->get_instance_token( $this->current_site_hash(), $this->secrets );
+				$prev_hash = ( ! empty( $prev_state['site_hash'] ) && is_string( $prev_state['site_hash'] ) )
+					? $prev_state['site_hash']
+					: $this->current_site_hash();
+				$has_enc   = $this->repository->has_encrypted_instance_token( $prev_hash )
+					|| ( $prev_hash !== $this->current_site_hash() && $this->repository->has_encrypted_instance_token( $this->current_site_hash() ) );
+				$prev_token = $this->repository->get_instance_token( $prev_hash, $this->secrets );
+				if ( ( ! is_string( $prev_token ) || $prev_token === '' ) && $prev_hash !== $this->current_site_hash() ) {
+					$prev_token = $this->repository->get_instance_token( $this->current_site_hash(), $this->secrets );
+				}
+				if ( $has_enc && ( ! is_string( $prev_token ) || $prev_token === '' ) ) {
+					return $this->switch_failure_preserve_prev(
+						$prev_provider,
+						LicenseStatus::ERROR_MASTER_KEY_UNAVAILABLE,
+						__( 'Cannot decrypt previous ArchonDigital instance token to release server activation. Provider switch aborted.', 'archondigital-autoblog' )
+					);
+				}
 				if ( is_string( $prev_token ) && $prev_token !== '' ) {
 					$deact_payload['instance_token'] = $prev_token;
 				}
+				$deact_payload['site_hash'] = $prev_hash;
 			}
 
 			try {
@@ -782,27 +827,30 @@ final class LicenseManager {
 				$this->repository->clear_instance_token();
 			}
 
+			$prev_provider = LicenseStatus::migrate_legacy_provider( (string) ( $prev['provider'] ?? LicenseStatus::PROVIDER_NONE ) );
+			$same_provider = ( $prev_provider === $provider->id() );
+
 			$updated = array(
 				'provider'            => $provider->id(),
-				'checkout_channel'    => isset( $response['checkout_channel'] ) && is_string( $response['checkout_channel'] ) ? $response['checkout_channel'] : (string) ( $prev['checkout_channel'] ?? '' ),
+				'checkout_channel'    => isset( $response['checkout_channel'] ) && is_string( $response['checkout_channel'] ) ? $response['checkout_channel'] : ( $same_provider ? (string) ( $prev['checkout_channel'] ?? '' ) : '' ),
 				'status'              => $rejected_status,
-				'license_type'        => $license_type !== LicenseStatus::TYPE_UNKNOWN ? $license_type : (string) ( $prev['license_type'] ?? LicenseStatus::TYPE_FREE ),
+				'license_type'        => $license_type !== LicenseStatus::TYPE_UNKNOWN ? $license_type : ( $same_provider ? (string) ( $prev['license_type'] ?? LicenseStatus::TYPE_FREE ) : LicenseStatus::TYPE_FREE ),
 				'plan'                => isset( $response['plan'] ) && is_string( $response['plan'] ) ? $response['plan'] : 'free',
 				'product_id'          => isset( $response['product_id'] ) && is_string( $response['product_id'] ) ? $response['product_id'] : '',
 				'activation_id'       => '',
 				'entitlements'        => array(),
 				'server_issued'       => false,
-				'trial_started_at'    => $prev['trial_started_at'] ?? null,
-				'issued_at'           => $prev['issued_at'] ?? null,
-				'expires_at'          => LicenseRepository::normalize_utc_string( $response['expires_at'] ?? ( $prev['expires_at'] ?? null ) ),
-				'grace_until'         => LicenseRepository::normalize_utc_string( $response['grace_until'] ?? ( $prev['grace_until'] ?? null ) ),
+				'trial_started_at'    => array_key_exists( 'trial_started_at', $response ) ? LicenseRepository::normalize_utc_string( $response['trial_started_at'] ) : ( $same_provider ? ( $prev['trial_started_at'] ?? null ) : null ),
+				'issued_at'           => array_key_exists( 'issued_at', $response ) ? LicenseRepository::normalize_utc_string( $response['issued_at'] ) : ( $same_provider ? ( $prev['issued_at'] ?? null ) : null ),
+				'expires_at'          => array_key_exists( 'expires_at', $response ) ? LicenseRepository::normalize_utc_string( $response['expires_at'] ) : ( $same_provider ? ( $prev['expires_at'] ?? null ) : null ),
+				'grace_until'         => array_key_exists( 'grace_until', $response ) ? LicenseRepository::normalize_utc_string( $response['grace_until'] ) : ( $same_provider ? ( $prev['grace_until'] ?? null ) : null ),
 				'offline_ttl_seconds' => 0,
-				'verified_at'         => $prev['verified_at'] ?? null,
+				'verified_at'         => array_key_exists( 'verified_at', $response ) ? LicenseRepository::normalize_utc_string( $response['verified_at'] ) : ( $same_provider ? ( $prev['verified_at'] ?? null ) : null ),
 				'last_check_at'       => $now_str,
 				'last_error_code'     => $error_code,
-				'activation_used'     => isset( $response['activation_used'] ) && is_numeric( $response['activation_used'] ) ? (int) $response['activation_used'] : (int) ( $prev['activation_used'] ?? 0 ),
-				'activation_limit'    => isset( $response['activation_limit'] ) && is_numeric( $response['activation_limit'] ) ? (int) $response['activation_limit'] : (int) ( $prev['activation_limit'] ?? 0 ),
-				'key_hint'            => isset( $response['key_hint'] ) && is_string( $response['key_hint'] ) && $response['key_hint'] !== '' ? $response['key_hint'] : ( $raw_key !== '' ? LicenseRepository::mask_key_hint( $raw_key ) : (string) ( $prev['key_hint'] ?? '' ) ),
+				'activation_used'     => isset( $response['activation_used'] ) && is_numeric( $response['activation_used'] ) ? (int) $response['activation_used'] : ( $same_provider ? (int) ( $prev['activation_used'] ?? 0 ) : 0 ),
+				'activation_limit'    => isset( $response['activation_limit'] ) && is_numeric( $response['activation_limit'] ) ? (int) $response['activation_limit'] : ( $same_provider ? (int) ( $prev['activation_limit'] ?? 0 ) : 0 ),
+				'key_hint'            => isset( $response['key_hint'] ) && is_string( $response['key_hint'] ) && $response['key_hint'] !== '' ? $response['key_hint'] : ( $raw_key !== '' ? LicenseRepository::mask_key_hint( $raw_key ) : ( $same_provider ? (string) ( $prev['key_hint'] ?? '' ) : '' ) ),
 				'site_hash'           => $this->current_site_hash(),
 				'attestation'         => null,
 				'legacy_woocommerce'  => $prev['legacy_woocommerce'] ?? null,
@@ -899,8 +947,10 @@ final class LicenseManager {
 		string $now_str,
 		array $prev_state = array()
 	): array {
-		$status       = LicenseStatus::normalize_status( isset( $response['status'] ) && is_string( $response['status'] ) ? $response['status'] : LicenseStatus::FREE );
-		$license_type = LicenseStatus::normalize_type( isset( $response['license_type'] ) && is_string( $response['license_type'] ) ? $response['license_type'] : LicenseStatus::TYPE_UNKNOWN );
+		$status        = LicenseStatus::normalize_status( isset( $response['status'] ) && is_string( $response['status'] ) ? $response['status'] : LicenseStatus::FREE );
+		$license_type  = LicenseStatus::normalize_type( isset( $response['license_type'] ) && is_string( $response['license_type'] ) ? $response['license_type'] : LicenseStatus::TYPE_UNKNOWN );
+		$prev_provider = LicenseStatus::migrate_legacy_provider( (string) ( $prev_state['provider'] ?? LicenseStatus::PROVIDER_NONE ) );
+		$same_provider = ( $prev_provider === $provider->id() );
 
 		$legacy_wc = $prev_state['legacy_woocommerce'] ?? null;
 		if ( ( $prev_state['provider'] ?? '' ) === LicenseStatus::PROVIDER_WOOCOMMERCE ) {
@@ -912,7 +962,7 @@ final class LicenseManager {
 			$resolved_hint = $response['key_hint'];
 		} elseif ( $raw_key !== '' ) {
 			$resolved_hint = LicenseRepository::mask_key_hint( $raw_key );
-		} elseif ( isset( $prev_state['key_hint'] ) && is_string( $prev_state['key_hint'] ) ) {
+		} elseif ( $same_provider && isset( $prev_state['key_hint'] ) && is_string( $prev_state['key_hint'] ) ) {
 			$resolved_hint = $prev_state['key_hint'];
 		}
 
@@ -930,8 +980,8 @@ final class LicenseManager {
 			'status'              => $status,
 			'license_type'        => $license_type,
 			'plan'                => isset( $response['plan'] ) && is_string( $response['plan'] ) ? $response['plan'] : LicenseStatus::PLAN_FREE,
-			'product_id'          => isset( $response['product_id'] ) && is_string( $response['product_id'] ) ? $response['product_id'] : (string) ( $prev_state['product_id'] ?? '' ),
-			'activation_id'       => isset( $response['activation_id'] ) && is_string( $response['activation_id'] ) && $response['activation_id'] !== '' ? $response['activation_id'] : (string) ( $prev_state['activation_id'] ?? '' ),
+			'product_id'          => isset( $response['product_id'] ) && is_string( $response['product_id'] ) ? $response['product_id'] : ( $same_provider ? (string) ( $prev_state['product_id'] ?? '' ) : '' ),
+			'activation_id'       => isset( $response['activation_id'] ) && is_string( $response['activation_id'] ) && $response['activation_id'] !== '' ? $response['activation_id'] : ( $same_provider ? (string) ( $prev_state['activation_id'] ?? '' ) : '' ),
 			'entitlements'        => array_key_exists( 'entitlements', $response ) ? $response['entitlements'] : null,
 			'server_issued'       => isset( $response['server_issued'] ) && $response['server_issued'] === true,
 			'trial_started_at'    => $response['trial_started_at'] ?? ( $response['issued_at'] ?? null ),
@@ -942,8 +992,8 @@ final class LicenseManager {
 			'verified_at'         => $response['verified_at'] ?? $now_str,
 			'last_check_at'       => $now_str,
 			'last_error_code'     => LicenseStatus::ERROR_NONE,
-			'activation_used'     => isset( $response['activation_used'] ) && is_numeric( $response['activation_used'] ) ? (int) $response['activation_used'] : (int) ( $prev_state['activation_used'] ?? 0 ),
-			'activation_limit'    => isset( $response['activation_limit'] ) && is_numeric( $response['activation_limit'] ) ? (int) $response['activation_limit'] : (int) ( $prev_state['activation_limit'] ?? 0 ),
+			'activation_used'     => isset( $response['activation_used'] ) && is_numeric( $response['activation_used'] ) ? (int) $response['activation_used'] : ( $same_provider ? (int) ( $prev_state['activation_used'] ?? 0 ) : 0 ),
+			'activation_limit'    => isset( $response['activation_limit'] ) && is_numeric( $response['activation_limit'] ) ? (int) $response['activation_limit'] : ( $same_provider ? (int) ( $prev_state['activation_limit'] ?? 0 ) : 0 ),
 			'key_hint'            => $resolved_hint,
 			'site_hash'           => $site_hash,
 			'attestation'         => $response['attestation'] ?? null,
@@ -1213,5 +1263,18 @@ final class LicenseManager {
 			default:
 				return LicenseStatus::ERROR_INVALID_LICENSE;
 		}
+	}
+
+	/**
+	 * @param array<string,mixed> $state
+	 */
+	private function has_pending_token_for_state( array $state ): bool {
+		if ( $this->repository->has_encrypted_instance_token( $this->current_site_hash() ) ) {
+			return true;
+		}
+		if ( ! empty( $state['site_hash'] ) && is_string( $state['site_hash'] ) ) {
+			return $this->repository->has_encrypted_instance_token( $state['site_hash'] );
+		}
+		return false;
 	}
 }

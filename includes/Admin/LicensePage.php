@@ -175,8 +175,11 @@ final class LicensePage {
 		$fm_activation_url = ( $is_global_pro && $fm_ready && ! $fm_registered ) ? $fm_prov->get_activation_url() : '';
 		$fm_account_url    = ( $is_global_pro && $fm_ready && $fm_registered ) ? $fm_prov->get_account_url() : '';
 		$fm_diag_reason    = ( $is_global_pro && ! $fm_ready ) ? $fm_prov->unavailable_diagnostic_reason() : '';
-		$can_refresh       = in_array( $raw_provider, LicenseStatus::ACTIVE_PROVIDERS, true );
-		$can_deactivate    = in_array( $raw_provider, LicenseStatus::ACTIVE_PROVIDERS, true )
+		$provider_allowed  = ( $raw_provider === LicenseStatus::PROVIDER_FREEMIUS )
+			? $is_global_pro
+			: in_array( $raw_provider, LicenseStatus::ACTIVE_PROVIDERS, true );
+		$can_refresh       = $provider_allowed && ( $raw_provider !== LicenseStatus::PROVIDER_FREEMIUS || $fm_ready );
+		$can_deactivate    = $provider_allowed
 			&& ( LicenseStatus::is_entitling_status( $raw_status ) || $raw_status === LicenseStatus::DEACTIVATION_PENDING );
 
 		?>

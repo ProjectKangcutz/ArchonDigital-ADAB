@@ -228,6 +228,192 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 	}
 
 	/**
+	 * Step A: Synchronize Freemius SDK license cache with the Freemius API without mutating
+	 * AutoBlog persisted state or entitlements.
+	 *
+	 * SDK 2.13.5 `_sync_licenses()` swallows API errors and returns cached `$this->_licenses`
+	 * (often an `array` or `false`) without firing an error hook. Therefore an `array` return
+	 * value is NEVER treated as proof of remote sync; remote verification requires observing a
+	 * clean HTTP 2xx non-error response from the Freemius API during `_sync_licenses()`.
+	 *
+	 * @return array{
+	 *     ok: bool,
+	 *     sync_status: string,
+	 *     remote_verified: bool,
+	 *     sync_attempted: bool,
+	 *     error_code: string,
+	 *     message: string
+	 * }
+	 */
+	public function synchronize_sdk(): array {
+		$sdk = $this->resolve_sdk();
+		if ( $sdk === null ) {
+			return array(
+				'ok'              => false,
+				'sync_status'     => 'sdk_unavailable',
+				'remote_verified' => false,
+				'sync_attempted'  => false,
+				'error_code'      => LicenseStatus::ERROR_PROVIDER_UNAVAILABLE,
+				'message'         => $this->unavailable_diagnostic_reason(),
+			);
+		}
+
+		try {
+			$is_registered = method_exists( $sdk, 'is_registered' ) ? (bool) $sdk->is_registered( true ) : false;
+			$has_user      = ! method_exists( $sdk, 'get_user' ) || is_object( $sdk->get_user() );
+
+			if ( ! $is_registered || ! $has_user || ! method_exists( $sdk, '_sync_licenses' ) ) {
+				return array(
+					'ok'              => true,
+					'sync_status'     => ! $is_registered ? 'unregistered' : ( ! $has_user ? 'no_user' : 'no_sync_method' ),
+					'remote_verified' => false,
+					'sync_attempted'  => false,
+					'error_code'      => LicenseStatus::ERROR_NONE,
+					'message'         => __( 'Freemius site is not registered for remote license synchronization.', 'archondigital-autoblog' ),
+				);
+			}
+
+			$http_success_count = 0;
+			$http_failed        = false;
+			$http_probe         = static function ( $response, $context, $class, $parsed_args, $url ) use ( &$http_success_count, &$http_failed ): void {
+				unset( $class, $parsed_args );
+				if ( $context !== 'response' || ! is_string( $url ) ) {
+					return;
+				}
+				if ( ! preg_match( '#^https?://(?:[a-z0-9-]+\.)*freemius\.com/#i', $url ) ) {
+					return;
+				}
+				if ( function_exists( 'is_wp_error' ) && is_wp_error( $response ) ) {
+					$http_failed = true;
+					return;
+				}
+				$code = 0;
+				if ( function_exists( 'wp_remote_retrieve_response_code' ) ) {
+					$code = (int) wp_remote_retrieve_response_code( $response );
+				} elseif ( is_array( $response ) && isset( $response['response']['code'] ) ) {
+					$code = (int) $response['response']['code'];
+				}
+				if ( $code < 200 || $code >= 300 ) {
+					$http_failed = true;
+					return;
+				}
+
+				$body = '';
+				if ( function_exists( 'wp_remote_retrieve_body' ) ) {
+					$body = (string) wp_remote_retrieve_body( $response );
+				} elseif ( is_array( $response ) && isset( $response['body'] ) && is_string( $response['body'] ) ) {
+					$body = $response['body'];
+				}
+				if ( $body !== '' ) {
+					$decoded = json_decode( $body, true );
+					if ( is_array( $decoded ) && isset( $decoded['error'] ) ) {
+						$http_failed = true;
+						return;
+					}
+				}
+				$http_success_count++;
+			};
+
+			$hook_attached = false;
+			if ( function_exists( 'add_action' ) ) {
+				add_action( 'http_api_debug', $http_probe, 10, 5 );
+				$hook_attached = true;
+			}
+
+			try {
+				$sync = $sdk->_sync_licenses();
+			} finally {
+				if ( $hook_attached && function_exists( 'remove_action' ) ) {
+					remove_action( 'http_api_debug', $http_probe, 10 );
+				}
+			}
+		} catch ( \Throwable $e ) {
+			return array(
+				'ok'              => false,
+				'sync_status'     => 'remote_failed',
+				'remote_verified' => false,
+				'sync_attempted'  => true,
+				'error_code'      => LicenseStatus::ERROR_NETWORK,
+				'message'         => __( 'Unable to reach Freemius licensing API during validation.', 'archondigital-autoblog' ),
+			);
+		}
+
+		$api_temp_down = class_exists( 'FS_Api', false )
+			&& method_exists( 'FS_Api', 'is_temporary_down' )
+			&& \FS_Api::is_temporary_down();
+
+		if (
+			$http_failed
+			|| $api_temp_down
+			|| ( function_exists( 'is_wp_error' ) && is_wp_error( $sync ) )
+			|| ( is_object( $sync ) && isset( $sync->error ) )
+			|| $sync === false
+		) {
+			return array(
+				'ok'              => false,
+				'sync_status'     => 'remote_failed',
+				'remote_verified' => false,
+				'sync_attempted'  => true,
+				'error_code'      => LicenseStatus::ERROR_NETWORK,
+				'message'         => __( 'Unable to reach Freemius licensing API during validation.', 'archondigital-autoblog' ),
+			);
+		}
+
+		if ( $http_success_count > 0 ) {
+			return array(
+				'ok'              => true,
+				'sync_status'     => 'remote_verified',
+				'remote_verified' => true,
+				'sync_attempted'  => true,
+				'error_code'      => LicenseStatus::ERROR_NONE,
+				'message'         => __( 'Freemius licensing API synchronization verified.', 'archondigital-autoblog' ),
+			);
+		}
+
+		if (
+			$sync === true
+			&& ! ( $sdk instanceof \Freemius )
+			&& EntitlementResolver::can_create_test_fixture()
+		) {
+			return array(
+				'ok'              => true,
+				'sync_status'     => 'remote_verified',
+				'remote_verified' => true,
+				'sync_attempted'  => true,
+				'error_code'      => LicenseStatus::ERROR_NONE,
+				'message'         => __( 'Freemius licensing API synchronization verified.', 'archondigital-autoblog' ),
+			);
+		}
+
+		// Array return values (e.g. cached `$this->_licenses` returned by SDK 2.13.5 when
+		// `FS_Api::get()` falls back to cache or fails silently) and null returns without
+		// observable HTTP 2xx proof are treated honestly as unverified local state.
+		return array(
+			'ok'              => true,
+			'sync_status'     => 'unverified_local',
+			'remote_verified' => false,
+			'sync_attempted'  => true,
+			'error_code'      => LicenseStatus::ERROR_NONE,
+			'message'         => __( 'Status checked from local SDK data; remote Freemius sync could not be verified.', 'archondigital-autoblog' ),
+		);
+	}
+
+	/**
+	 * Step B: Read and strictly verify the current Freemius SDK snapshot without triggering
+	 * network sync or mutating AutoBlog state.
+	 *
+	 * @return array<string,mixed>
+	 */
+	public function read_verified_snapshot( string $operation = 'get_status' ): array {
+		$sdk = $this->resolve_sdk();
+		if ( $sdk === null ) {
+			return $this->unavailable_result( $this->unavailable_diagnostic_reason() );
+		}
+
+		return $this->normalize_from_sdk( $sdk, $operation );
+	}
+
+	/**
 	 * Re-verify current Freemius SDK state via public `_sync_licenses()` when registered.
 	 *
 	 * @param array<string,mixed> $payload
@@ -236,35 +422,26 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 	public function validate( array $payload = array() ): array {
 		unset( $payload );
 
-		$sdk = $this->resolve_sdk();
-		if ( $sdk === null ) {
-			return $this->unavailable_result( $this->unavailable_diagnostic_reason() );
+		$sync = $this->synchronize_sdk();
+		if ( $sync['sync_status'] === 'sdk_unavailable' ) {
+			$res                         = $this->unavailable_result( (string) $sync['message'] );
+			$res['sync_status']          = 'sdk_unavailable';
+			$res['remote_sync_verified'] = false;
+			return $res;
 		}
 
-		try {
-			$is_registered = method_exists( $sdk, 'is_registered' ) ? (bool) $sdk->is_registered( true ) : false;
-			$has_user      = ! method_exists( $sdk, 'get_user' ) || is_object( $sdk->get_user() );
-
-			if ( $is_registered && $has_user && method_exists( $sdk, '_sync_licenses' ) ) {
-				$sync = $sdk->_sync_licenses();
-				if ( function_exists( 'is_wp_error' ) && is_wp_error( $sync ) ) {
-					return $this->network_failure(
-						__( 'Unable to reach Freemius licensing API during validation.', 'archondigital-autoblog' )
-					);
-				}
-				if ( is_object( $sync ) && isset( $sync->error ) ) {
-					return $this->network_failure(
-						__( 'Freemius licensing API returned an error during validation.', 'archondigital-autoblog' )
-					);
-				}
-			}
-		} catch ( \Throwable $e ) {
-			return $this->network_failure(
-				__( 'Unable to reach Freemius licensing API during validation.', 'archondigital-autoblog' )
-			);
+		if ( $sync['sync_status'] === 'remote_failed' ) {
+			$res                         = $this->network_failure( (string) $sync['message'] );
+			$res['sync_status']          = 'remote_failed';
+			$res['remote_sync_verified'] = false;
+			return $res;
 		}
 
-		return $this->normalize_from_sdk( $sdk, 'validate' );
+		$snapshot                         = $this->read_verified_snapshot( 'validate' );
+		$snapshot['sync_status']          = $sync['sync_status'];
+		$snapshot['remote_sync_verified'] = ! empty( $sync['remote_verified'] );
+
+		return $snapshot;
 	}
 
 	/**
@@ -836,7 +1013,7 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 					'plan_id'             => self::PREMIUM_PLAN_ID,
 					'pricing_id'          => $pricing_id,
 					'site_quota'          => $expected_quota,
-					'activation_used'     => $activation_used,
+					'activation_used'     => $billable_activations,
 					'activation_limit'    => $expected_quota,
 					'entitlements'        => null,
 					'server_issued'       => true,
@@ -872,7 +1049,7 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 				'plan_id'             => self::PREMIUM_PLAN_ID,
 				'pricing_id'          => $pricing_id,
 				'site_quota'          => $expected_quota,
-				'activation_used'     => $activation_used,
+				'activation_used'     => $billable_activations,
 				'activation_limit'    => $expected_quota,
 				'entitlements'        => null,
 				'server_issued'       => true,

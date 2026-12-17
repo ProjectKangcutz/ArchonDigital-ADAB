@@ -22,6 +22,7 @@
 
 namespace ArchonDigital\AutoBlog\License;
 
+use ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider;
 use ArchonDigital\AutoBlog\Logging\Logger;
 
 defined( 'ABSPATH' ) || exit;
@@ -183,24 +184,37 @@ final class FreemiusSyncListener {
 				(string) ( $prev_state['status'] ?? LicenseStatus::FREE )
 			);
 
-			$manager = ( $manager_override !== null && EntitlementResolver::can_create_test_fixture() )
+			$manager        = ( $manager_override !== null && EntitlementResolver::can_create_test_fixture() )
 				? $manager_override
 				: LicenseManager::create_default( $repo );
+			$protected_prev = $manager->is_previous_provider_protected();
+			$fm_provider    = $manager->get_provider( LicenseStatus::PROVIDER_FREEMIUS );
+			$snapshot       = $fm_provider instanceof FreemiusLicenseProvider
+				? $fm_provider->read_verified_snapshot( 'get_status' )
+				: null;
 
-			// If another active provider (ArchonDigital) or legacy WooCommerce record exists,
-			// NEVER overwrite it on Free account connection or unverified Freemius state:
-			// `switch_provider()` verifies active/trial Freemius entitlement before switching.
-			if (
-				$prev_provider === LicenseStatus::PROVIDER_WOOCOMMERCE
-				|| (
-					$prev_provider !== LicenseStatus::PROVIDER_FREEMIUS
-					&& $prev_provider !== LicenseStatus::PROVIDER_NONE
-					&& LicenseStatus::is_entitling_status( $prev_status )
-				)
-			) {
-				$result = $manager->switch_provider( LicenseStatus::PROVIDER_FREEMIUS, array() );
+			// If another protected provider record exists (`archondigital` active/expired/revoked/
+			// `deactivation_pending`/tokenized or legacy `woocommerce`), NEVER overwrite it on
+			// Freemius Free, revoked, expired, invalid, or unverified snapshots.
+			if ( $protected_prev ) {
+				if (
+					$snapshot === null
+					|| empty( $snapshot['ok'] )
+					|| ! LicenseStatus::is_entitling_status( (string) ( $snapshot['status'] ?? '' ) )
+				) {
+					$result = array(
+						'ok'          => false,
+						'status'      => $prev_status,
+						'error_code'  => LicenseStatus::ERROR_UNVERIFIED_ENTITLEMENT,
+						'message'     => __( 'Existing license state preserved because Freemius event did not verify an active Paid or Trial entitlement.', 'archondigital-autoblog' ),
+						'state'       => $prev_state,
+						'entitlement' => $manager->resolve_entitlements(),
+					);
+				} else {
+					$result = $manager->switch_provider( LicenseStatus::PROVIDER_FREEMIUS, array() );
+				}
 			} else {
-				// Current provider is `none`, already `freemius`, or inactive non-Freemius:
+				// Current provider is `none` or already `freemius`:
 				// read already-updated local SDK state without triggering remote `_sync_licenses()`
 				// so activations, trials, downgrades, cancellations, and expirations all persist cleanly.
 				$result = $manager->refresh_status( LicenseStatus::PROVIDER_FREEMIUS );

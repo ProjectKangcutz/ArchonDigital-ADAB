@@ -50,7 +50,10 @@ use ArchonDigital\AutoBlog\License\Providers\ArchonDigitalLicenseProvider;
 use ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider;
 use ArchonDigital\AutoBlog\License\UpdateGuard;
 use ArchonDigital\AutoBlog\Logging\Logger;
+use ArchonDigital\AutoBlog\Providers\HttpTransport;
 use ArchonDigital\AutoBlog\Security\SecretManager;
+
+require_once dirname( __DIR__ ) . '/lib/LicenseTestHelper.php';
 
 $runner->suite( '23 Freemius Native Activation & Sync (Stage 8C-3C.4)' );
 
@@ -219,8 +222,14 @@ $make_sdk_double = static function ( array $opts = array() ) use ( $future_utc )
 
 		public function _sync_licenses() {
 			$this->sync_licenses_calls++;
+			if ( ( $this->opts['sync_exception'] ?? null ) instanceof \Throwable ) {
+				throw $this->opts['sync_exception'];
+			}
 			if ( is_callable( $this->opts['on_sync'] ?? null ) ) {
 				call_user_func( $this->opts['on_sync'], $this );
+			}
+			if ( array_key_exists( 'sync_return', $this->opts ) ) {
+				return $this->opts['sync_return'];
 			}
 			return true;
 		}
@@ -852,11 +861,13 @@ try {
 				. "define( 'ADAB_RUNNING_TESTS', false );\n"
 				. 'require_once ' . var_export( $plugin_dir . '/includes/Autoloader.php', true ) . ";\n"
 				. "\\ArchonDigital\\AutoBlog\\Autoloader::register();\n"
-				. "\$g1 = false; \$g2 = false; \$g3 = false;\n"
+				. "\$g1 = false; \$g2 = false; \$g3 = false; \$g4 = false; \$g5 = false;\n"
 				. "try { \\ArchonDigital\\AutoBlog\\License\\FreemiusSyncListener::reset_for_testing(); } catch ( \\LogicException \$e ) { \$g1 = true; }\n"
 				. "try { \\ArchonDigital\\AutoBlog\\License\\FreemiusSyncListener::sync_from_event( 'test', null, null, 'global_pro' ); } catch ( \\LogicException \$e ) { \$g2 = true; }\n"
 				. "try { \\ArchonDigital\\AutoBlog\\Admin\\Admin::dispatch_activate_license( null, 'global_pro', false ); } catch ( \\LogicException \$e ) { \$g3 = true; }\n"
-				. "echo ( \$g1 && \$g2 && \$g3 ) ? \"SYNC_GUARD_OK=1\\n\" : \"SYNC_GUARD_OK=0\\n\";\n";
+				. "try { \\ArchonDigital\\AutoBlog\\Admin\\Admin::dispatch_deactivate_license( null, 'global_pro', false ); } catch ( \\LogicException \$e ) { \$g4 = true; }\n"
+				. "try { \\ArchonDigital\\AutoBlog\\Admin\\Admin::dispatch_refresh_license( null, 'global_pro', false ); } catch ( \\LogicException \$e ) { \$g5 = true; }\n"
+				. "echo ( \$g1 && \$g2 && \$g3 && \$g4 && \$g5 ) ? \"SYNC_GUARD_OK=1\\n\" : \"SYNC_GUARD_OK=0\\n\";\n";
 			file_put_contents( $guard_script, $g_src );
 			$g_out         = (string) shell_exec( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $guard_script ) . ' 2>&1' );
 			$prod_guard_ok = strpos( $g_out, 'SYNC_GUARD_OK=1' ) !== false;
@@ -878,13 +889,466 @@ try {
 		'18. Static SDK audit, LogicException guards outside test mode, and real SDK listener probe pass cleanly'
 	);
 
+	// =========================================================================
+	// Stage 8C-3C.4-R1 Regression Tests (R1–R7)
+	// =========================================================================
+	if ( ! empty( $admins ) ) {
+		wp_set_current_user( $admins[0]->ID );
+
+		// R1-19. after_account_connection on Free plan preserves ArchonDigital deactivation_pending + encrypted token + cron.
+		$repo->clear( true );
+		LicenseCronScheduler::clear_all();
+		$site_hash_now = LicenseRepository::current_site_hash();
+		$repo->save_instance_token( 'inst_pending_tok_keep_99', 'act_pend_1', $site_hash_now, $test_secrets );
+		$ad_pending_state = LicenseTestHelper::signed_archondigital_state(
+			array(
+				'status'        => LicenseStatus::DEACTIVATION_PENDING,
+				'activation_id' => 'act_pend_1',
+				'key_hint'      => '****-PEND',
+			),
+			$kp['secret_bin'],
+			$fixed_now
+		);
+		$repo->save( $ad_pending_state );
+		LicenseCronScheduler::ensure_scheduled();
+
+		$ad_deact_r1_calls = 0;
+		$ad_prov_r1        = new ArchonDigitalLicenseProvider(
+			new HttpTransport(
+				static function ( string $url ) use ( &$ad_deact_r1_calls ): array {
+					if ( strpos( $url, ArchonDigitalLicenseProvider::ENDPOINT_DEACTIVATE ) !== false ) {
+						$ad_deact_r1_calls++;
+					}
+					return array(
+						'response' => array( 'code' => 200 ),
+						'body'     => (string) wp_json_encode( array( 'ok' => true, 'deactivated' => true ) ),
+					);
+				}
+			),
+			$kp['verifier'],
+			'https://license.archondigital.id',
+			array( 'license.archondigital.id' ),
+			$clock_fn
+		);
+
+		$sdk_free_ev  = $make_sdk_double( array( 'is_registered' => true, 'is_paying' => false, 'is_free_plan' => true ) );
+		$fm_free_ev   = new FreemiusLicenseProvider( $sdk_free_ev, array(), $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$mgr_pend_r1  = new LicenseManager(
+			$repo,
+			array( $fm_free_ev, $ad_prov_r1 ),
+			EntitlementResolver::for_testing_with_repository( $repo, $clock_fn, $kp['verifier'] ),
+			$clock_fn,
+			$test_secrets
+		);
+		$ev_pend_res  = FreemiusSyncListener::sync_from_event( 'after_account_connection', $mgr_pend_r1, $repo, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$after_pend   = $repo->get();
+		$runner->assert(
+			empty( $ev_pend_res['ok'] )
+				&& ( $after_pend['provider'] ?? '' ) === LicenseStatus::PROVIDER_ARCHONDIGITAL
+				&& ( $after_pend['status'] ?? '' ) === LicenseStatus::DEACTIVATION_PENDING
+				&& $repo->has_encrypted_instance_token( $site_hash_now )
+				&& wp_next_scheduled( LicenseCronScheduler::CRON_HOOK ) !== false
+				&& $ad_deact_r1_calls === 0,
+			'R1-19. after_account_connection on Freemius Free preserves ArchonDigital deactivation_pending, encrypted token, and cron schedule'
+		);
+
+		// R1-20. after_account_connection on Free plan preserves non-entitling ArchonDigital (expired/revoked) & legacy WooCommerce.
+		$repo->save(
+			LicenseTestHelper::signed_archondigital_state(
+				array(
+					'status'     => LicenseStatus::EXPIRED,
+					'expires_at' => $past_utc,
+					'key_hint'   => '****-EXP1',
+				),
+				$kp['secret_bin'],
+				$fixed_now
+			)
+		);
+		$ev_exp_res = FreemiusSyncListener::sync_from_event( 'after_account_connection', $mgr_pend_r1, $repo, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$after_exp  = $repo->get();
+		$runner->assert(
+			empty( $ev_exp_res['ok'] )
+				&& ( $after_exp['provider'] ?? '' ) === LicenseStatus::PROVIDER_ARCHONDIGITAL
+				&& ( $after_exp['status'] ?? '' ) === LicenseStatus::EXPIRED
+				&& ( $after_exp['key_hint'] ?? '' ) === '****-EXP1',
+			'R1-20a. after_account_connection on Freemius Free preserves ArchonDigital EXPIRED state'
+		);
+
+		$repo->save(
+			array(
+				'provider'     => LicenseStatus::PROVIDER_WOOCOMMERCE,
+				'status'       => LicenseStatus::ACTIVE,
+				'license_type' => LicenseStatus::TYPE_ANNUAL,
+				'plan'         => LicenseStatus::PLAN_PRO_ANNUAL,
+				'product_id'   => '501',
+				'key_hint'     => '****-WC88',
+				'expires_at'   => $future_utc,
+				'site_hash'    => $site_hash_now,
+			)
+		);
+		$ev_wc_res = FreemiusSyncListener::sync_from_event( 'after_account_connection', $mgr_pend_r1, $repo, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$after_wc  = $repo->get();
+		$runner->assert(
+			empty( $ev_wc_res['ok'] )
+				&& ( $after_wc['provider'] ?? '' ) === LicenseStatus::PROVIDER_WOOCOMMERCE
+				&& ( $after_wc['key_hint'] ?? '' ) === '****-WC88',
+			'R1-20b. after_account_connection on Freemius Free preserves legacy WooCommerce record untouched'
+		);
+
+		// R1-21. Switching deactivation_pending ArchonDigital -> verified Paid Freemius runs deactivate(), clears token, or aborts on outage.
+		$repo->save( $ad_pending_state );
+		$repo->save_instance_token( 'inst_pending_tok_keep_99', 'act_pend_1', $site_hash_now, $test_secrets );
+		$sdk_paid_r1 = $make_sdk_double(
+			array(
+				'is_registered'            => true,
+				'is_paying'                => true,
+				'is_free_plan'             => false,
+				'has_active_valid_license' => true,
+				'can_use_premium'          => true,
+				'has_license_object'       => true,
+				'pricing_id'               => '136458',
+				'quota'                    => 1,
+				'activated'                => 1,
+				'activated_local'          => 0,
+				'secret_key'               => 'sk_paid_switch_7788',
+			)
+		);
+		$ad_fail_deact_prov = new ArchonDigitalLicenseProvider(
+			new HttpTransport(
+				static function (): \WP_Error {
+					return new \WP_Error( 'http_failed', 'Outage during AD deactivation' );
+				}
+			),
+			$kp['verifier'],
+			'https://license.archondigital.id',
+			array( 'license.archondigital.id' ),
+			$clock_fn
+		);
+		$mgr_pend_abort = new LicenseManager(
+			$repo,
+			array( new FreemiusLicenseProvider( $sdk_paid_r1, array(), $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ), $ad_fail_deact_prov ),
+			EntitlementResolver::for_testing_with_repository( $repo, $clock_fn, $kp['verifier'] ),
+			$clock_fn,
+			$test_secrets
+		);
+		$abort_pend_sw = $mgr_pend_abort->switch_provider( LicenseStatus::PROVIDER_FREEMIUS, array() );
+		$runner->assert(
+			empty( $abort_pend_sw['ok'] )
+				&& ( $repo->get()['provider'] ?? '' ) === LicenseStatus::PROVIDER_ARCHONDIGITAL
+				&& ( $repo->get()['status'] ?? '' ) === LicenseStatus::DEACTIVATION_PENDING
+				&& $repo->has_encrypted_instance_token( $site_hash_now ),
+			'R1-21a. Paid Freemius switch aborts cleanly on ArchonDigital deactivation outage and retains pending state + token'
+		);
+
+		$ad_deact_r1_calls = 0;
+		$mgr_pend_ok = new LicenseManager(
+			$repo,
+			array( new FreemiusLicenseProvider( $sdk_paid_r1, array(), $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ), $ad_prov_r1 ),
+			EntitlementResolver::for_testing_with_repository( $repo, $clock_fn, $kp['verifier'] ),
+			$clock_fn,
+			$test_secrets
+		);
+		$ok_pend_sw = $mgr_pend_ok->switch_provider( LicenseStatus::PROVIDER_FREEMIUS, array() );
+		$after_pend_sw = $repo->get();
+		$runner->assert(
+			! empty( $ok_pend_sw['ok'] )
+				&& $ad_deact_r1_calls === 1
+				&& ! $repo->has_encrypted_instance_token( $site_hash_now )
+				&& ( $after_pend_sw['provider'] ?? '' ) === LicenseStatus::PROVIDER_FREEMIUS
+				&& ( $after_pend_sw['status'] ?? '' ) === LicenseStatus::ACTIVE
+				&& ( $after_pend_sw['activation_id'] ?? '' ) === ''
+				&& ( $after_pend_sw['key_hint'] ?? '' ) === '****-7788',
+			'R1-21b & R4. Paid Freemius switch off deactivation_pending releases AD slot once, clears token, and isolates cross-provider fields'
+		);
+
+		// R2/R3-22. Cached array return without HTTP 2xx proof & remote HTTP error via http_api_debug fail honestly and preserve state.
+		$orig_post    = $_POST;
+		$orig_request = $_REQUEST;
+		$orig_method  = $_SERVER['REQUEST_METHOD'] ?? null;
+		try {
+			$act_nonce                 = wp_create_nonce( Admin::LICENSE_ACTIVATE_NONCE );
+			$_SERVER['REQUEST_METHOD'] = 'POST';
+			$_POST                     = array(
+				'action'      => 'adab_activate_license',
+				'_wpnonce'    => $act_nonce,
+				'provider'    => LicenseStatus::PROVIDER_FREEMIUS,
+				'license_key' => '',
+			);
+			$_REQUEST                  = $_POST;
+
+			// Case A: ArchonDigital active in DB, Freemius _sync_licenses() returns cached FS_Plugin_License[] array without HTTP proof.
+			$ad_active_r2 = LicenseTestHelper::signed_archondigital_state(
+				array(
+					'status'        => LicenseStatus::ACTIVE,
+					'activation_id' => 'act_ad_r2',
+					'expires_at'    => $future_utc,
+					'key_hint'      => '****-R2AD',
+				),
+				$kp['secret_bin'],
+				$fixed_now
+			);
+			$repo->save( $ad_active_r2 );
+			$repo->save_instance_token( 'inst_r2_token', 'act_ad_r2', $site_hash_now, $test_secrets );
+
+			$sdk_cached_arr = $make_sdk_double(
+				array(
+					'is_registered'            => true,
+					'is_paying'                => true,
+					'is_free_plan'             => false,
+					'has_active_valid_license' => true,
+					'can_use_premium'          => true,
+					'has_license_object'       => true,
+					'pricing_id'               => '136458',
+					'quota'                    => 1,
+					'sync_return'              => array( (object) array( 'id' => 111 ) ),
+				)
+			);
+			$fm_cached_arr = new FreemiusLicenseProvider( $sdk_cached_arr, array(), $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+			$sync_a        = $fm_cached_arr->synchronize_sdk();
+			$mgr_cached    = new LicenseManager(
+				$repo,
+				array( $fm_cached_arr, $ad_prov_r1 ),
+				EntitlementResolver::for_testing_with_repository( $repo, $clock_fn, $kp['verifier'] ),
+				$clock_fn,
+				$test_secrets
+			);
+			$cached_admin_res = Admin::dispatch_activate_license( $mgr_cached, UpdateGuard::CHANNEL_GLOBAL_PRO, false );
+			$after_cached_ad  = $repo->get();
+			$runner->assert(
+				( $sync_a['sync_status'] ?? '' ) === 'unverified_local'
+					&& empty( $sync_a['remote_verified'] )
+					&& ( $cached_admin_res['notice_type'] ?? '' ) === 'warning'
+					&& strpos( strtolower( (string) ( $cached_admin_res['message'] ?? '' ) ), 'could not be verified' ) !== false
+					&& ( $after_cached_ad['provider'] ?? '' ) === LicenseStatus::PROVIDER_ARCHONDIGITAL
+					&& ( $after_cached_ad['key_hint'] ?? '' ) === '****-R2AD'
+					&& $repo->has_encrypted_instance_token( $site_hash_now ),
+				'R3-22a. Cached array return from _sync_licenses() without HTTP 2xx proof is never treated as verified remote sync and preserves AD state'
+			);
+
+			// Case B: HTTP 500 via http_api_debug even if _sync_licenses() returns cached array -> remote_failed, preserves state.
+			$sdk_http_err = $make_sdk_double(
+				array(
+					'is_registered'            => true,
+					'is_paying'                => true,
+					'is_free_plan'             => false,
+					'has_active_valid_license' => true,
+					'can_use_premium'          => true,
+					'has_license_object'       => true,
+					'sync_return'              => array( (object) array( 'id' => 111 ) ),
+					'on_sync'                  => static function (): void {
+						do_action(
+							'http_api_debug',
+							array(
+								'response' => array( 'code' => 500 ),
+								'body'     => wp_json_encode( array( 'error' => array( 'message' => 'Server Error' ) ) ),
+							),
+							'response',
+							'WP_Http_Curl',
+							array(),
+							'https://api.freemius.com/v1/installs/501/licenses.json'
+						);
+					},
+				)
+			);
+			$fm_http_err  = new FreemiusLicenseProvider( $sdk_http_err, array(), $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+			$mgr_http_err = new LicenseManager(
+				$repo,
+				array( $fm_http_err, $ad_prov_r1 ),
+				EntitlementResolver::for_testing_with_repository( $repo, $clock_fn, $kp['verifier'] ),
+				$clock_fn,
+				$test_secrets
+			);
+			$err_admin_res = Admin::dispatch_activate_license( $mgr_http_err, UpdateGuard::CHANNEL_GLOBAL_PRO, false );
+			$runner->assert(
+				( $err_admin_res['notice_type'] ?? '' ) === 'error'
+					&& ( $repo->get()['provider'] ?? '' ) === LicenseStatus::PROVIDER_ARCHONDIGITAL,
+				'R3-22b. HTTP 500 observed via http_api_debug during _sync_licenses() returns remote_failed error and preserves AD state'
+			);
+
+			// Case C: HTTP 200 valid JSON observed via http_api_debug when _sync_licenses() returns FS_Plugin_License[] array -> remote_verified!
+			$repo->clear( true );
+			$sdk_http_ok = $make_sdk_double(
+				array(
+					'is_registered'            => true,
+					'is_paying'                => true,
+					'is_free_plan'             => false,
+					'has_active_valid_license' => true,
+					'can_use_premium'          => true,
+					'has_license_object'       => true,
+					'pricing_id'               => '136455',
+					'quota'                    => 5,
+					'activated'                => 2,
+					'activated_local'          => 1,
+					'is_free_localhost'        => true,
+					'secret_key'               => 'sk_http_ok_2299',
+					'sync_return'              => array( (object) array( 'id' => 222 ) ),
+					'on_sync'                  => static function (): void {
+						do_action(
+							'http_api_debug',
+							array(
+								'response' => array( 'code' => 200 ),
+								'body'     => wp_json_encode( array( 'licenses' => array( array( 'id' => 222 ) ) ) ),
+							),
+							'response',
+							'WP_Http_Curl',
+							array(),
+							'https://api.freemius.com/v1/installs/501/licenses.json'
+						);
+					},
+				)
+			);
+			$mgr_http_ok = new LicenseManager(
+				$repo,
+				array( new FreemiusLicenseProvider( $sdk_http_ok, array(), $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ), $ad_prov_r1 ),
+				EntitlementResolver::for_testing_with_repository( $repo, $clock_fn ),
+				$clock_fn,
+				$test_secrets
+			);
+			$ok_http_res = Admin::dispatch_activate_license( $mgr_http_ok, UpdateGuard::CHANNEL_GLOBAL_PRO, false );
+			$synced_http = $repo->get();
+			$runner->assert(
+				( $ok_http_res['notice_type'] ?? '' ) === 'success'
+					&& ( $synced_http['provider'] ?? '' ) === LicenseStatus::PROVIDER_FREEMIUS
+					&& ( $synced_http['status'] ?? '' ) === LicenseStatus::ACTIVE
+					&& (int) ( $synced_http['activation_used'] ?? 0 ) === 2
+					&& (int) ( $synced_http['activation_limit'] ?? 0 ) === 5,
+				'R3 & R6-22c. Verified HTTP 200 during _sync_licenses() activates Freemius and stores billable activation_used=2 (free localhost excluded)'
+			);
+
+			// R6-23. Billable activation counter on non-free-localhost + LicensePage UI display check.
+			$sdk_nonfree_loc = $make_sdk_double(
+				array(
+					'is_registered'            => true,
+					'is_paying'                => true,
+					'is_free_plan'             => false,
+					'has_active_valid_license' => true,
+					'can_use_premium'          => true,
+					'has_license_object'       => true,
+					'pricing_id'               => '136455',
+					'quota'                    => 5,
+					'activated'                => 2,
+					'activated_local'          => 1,
+					'is_free_localhost'        => false,
+				)
+			);
+			$fm_nonfree_loc  = new FreemiusLicenseProvider( $sdk_nonfree_loc, array(), $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+			$nf_snap         = $fm_nonfree_loc->get_status();
+			$runner->assert(
+				! empty( $nf_snap['ok'] ) && (int) ( $nf_snap['activation_used'] ?? 0 ) === 3 && (int) ( $nf_snap['activation_limit'] ?? 0 ) === 5,
+				'R6-23. Non-free-localhost counts activated + activated_local cleanly (2 + 1 = 3 / 5)'
+			);
+
+			// R4-24. Revocation with explicit expires_at=null clears prior expires_at cleanly (never inherits stale expiry).
+			$mgr_rev_clear = new LicenseManager(
+				$repo,
+				array( new FreemiusLicenseProvider( $sdk_revoked, array(), $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) ),
+				EntitlementResolver::for_testing_with_repository( $repo, $clock_fn ),
+				$clock_fn,
+				$test_secrets
+			);
+			$rev_clr_res   = $mgr_rev_clear->refresh_status( LicenseStatus::PROVIDER_FREEMIUS );
+			$after_rev_clr = $repo->get();
+			$runner->assert(
+				empty( $rev_clr_res['ok'] )
+					&& ( $after_rev_clr['status'] ?? '' ) === LicenseStatus::REVOKED
+					&& ( $after_rev_clr['expires_at'] ?? 'not_null' ) === null,
+				'R4-24. Explicit expires_at=null on REVOKED clears prior expires_at cleanly'
+			);
+
+			// R5-25. Channel-specific UI & Admin POST Refresh/Deactivate restrictions for stored provider=freemius.
+			$repo->save(
+				array(
+					'provider'            => LicenseStatus::PROVIDER_FREEMIUS,
+					'checkout_channel'    => 'freemius',
+					'status'              => LicenseStatus::ACTIVE,
+					'license_type'        => LicenseStatus::TYPE_ANNUAL,
+					'plan'                => LicenseStatus::PLAN_PRO_ANNUAL,
+					'product_id'          => '49149',
+					'server_issued'       => true,
+					'issued_at'           => gmdate( 'Y-m-d H:i:s', $fixed_now - 60 ),
+					'expires_at'          => $future_utc,
+					'verified_at'         => gmdate( 'Y-m-d H:i:s', $fixed_now - 30 ),
+					'last_check_at'       => gmdate( 'Y-m-d H:i:s', $fixed_now - 30 ),
+					'activation_used'     => 2,
+					'activation_limit'    => 5,
+					'site_hash'           => $site_hash_now,
+				)
+			);
+			$fm_paid_ui = new FreemiusLicenseProvider( $sdk_http_ok, array(), $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+			$mgr_r5     = new LicenseManager(
+				$repo,
+				array( $fm_paid_ui, $ad_prov_r1 ),
+				EntitlementResolver::for_testing_with_repository( $repo, $clock_fn ),
+				$clock_fn,
+				$test_secrets
+			);
+
+			ob_start();
+			LicensePage::render_with_dependencies( null, null, $fixed_now, $test_secrets, $kp['verifier'], null, null, UpdateGuard::CHANNEL_WP_ORG_FREE );
+			$html_wporg_r5 = (string) ob_get_clean();
+
+			ob_start();
+			LicensePage::render_with_dependencies( null, null, $fixed_now, $test_secrets, $kp['verifier'], null, null, UpdateGuard::CHANNEL_INDONESIA_PRO );
+			$html_id_r5 = (string) ob_get_clean();
+
+			ob_start();
+			LicensePage::render_with_dependencies( $fm_paid_ui, null, $fixed_now, $test_secrets, $kp['verifier'], null, null, UpdateGuard::CHANNEL_GLOBAL_PRO );
+			$html_gp_r5 = (string) ob_get_clean();
+
+			$_POST    = array( 'action' => 'adab_refresh_license', '_wpnonce' => wp_create_nonce( Admin::LICENSE_REFRESH_NONCE ) );
+			$_REQUEST = $_POST;
+			$wp_ref   = Admin::dispatch_refresh_license( $mgr_r5, UpdateGuard::CHANNEL_WP_ORG_FREE, false );
+			$id_ref   = Admin::dispatch_refresh_license( $mgr_r5, UpdateGuard::CHANNEL_INDONESIA_PRO, false );
+
+			$_POST    = array( 'action' => 'adab_deactivate_license', '_wpnonce' => wp_create_nonce( Admin::LICENSE_DEACTIVATE_NONCE ) );
+			$_REQUEST = $_POST;
+			$wp_deact = Admin::dispatch_deactivate_license( $mgr_r5, UpdateGuard::CHANNEL_WP_ORG_FREE, false );
+			$id_deact = Admin::dispatch_deactivate_license( $mgr_r5, UpdateGuard::CHANNEL_INDONESIA_PRO, false );
+			$gp_deact = Admin::dispatch_deactivate_license( $mgr_r5, UpdateGuard::CHANNEL_GLOBAL_PRO, false );
+
+			$hdl_ref = new \ReflectionMethod( Admin::class, 'handle_deactivate_license' );
+			$hrf_ref = new \ReflectionMethod( Admin::class, 'handle_refresh_license' );
+
+			$runner->assert(
+				strpos( $html_gp_r5, '2 / 5' ) !== false
+					&& preg_match( '#<form\b[^>]*>\s*<input[^>]*value="adab_refresh_license".*?disabled.*?</form>#s', $html_wporg_r5 ) === 1
+					&& preg_match( '#<form\b[^>]*>\s*<input[^>]*value="adab_deactivate_license".*?disabled.*?</form>#s', $html_wporg_r5 ) === 1
+					&& preg_match( '#<form\b[^>]*>\s*<input[^>]*value="adab_refresh_license".*?disabled.*?</form>#s', $html_id_r5 ) === 1
+					&& preg_match( '#<form\b[^>]*>\s*<input[^>]*value="adab_deactivate_license".*?disabled.*?</form>#s', $html_id_r5 ) === 1
+					&& preg_match( '#<form\b[^>]*>\s*<input[^>]*value="adab_refresh_license".*?disabled.*?</form>#s', $html_gp_r5 ) === 0
+					&& preg_match( '#<form\b[^>]*>\s*<input[^>]*value="adab_deactivate_license".*?disabled.*?</form>#s', $html_gp_r5 ) === 0
+					&& ( $wp_ref['notice_type'] ?? '' ) === 'error'
+					&& ( $id_ref['notice_type'] ?? '' ) === 'error'
+					&& ( $wp_deact['notice_type'] ?? '' ) === 'error'
+					&& ( $id_deact['notice_type'] ?? '' ) === 'error'
+					&& ( $gp_deact['notice_type'] ?? '' ) === 'success'
+					&& ( $repo->get()['status'] ?? '' ) === LicenseStatus::DEACTIVATED
+					&& $hdl_ref->getNumberOfParameters() === 0
+					&& $hrf_ref->getNumberOfParameters() === 0,
+				'R5-25. Channel-specific UI buttons & POST Refresh/Deactivate enforce global_pro-only Freemius lifecycle and 0-param hooks'
+			);
+		} finally {
+			$_POST    = $orig_post;
+			$_REQUEST = $orig_request;
+			if ( $orig_method !== null ) {
+				$_SERVER['REQUEST_METHOD'] = $orig_method;
+			} else {
+				unset( $_SERVER['REQUEST_METHOD'] );
+			}
+		}
+	}
+
 	// Zero raw key leakage in captured logs.
 	$logs_json = (string) wp_json_encode( $captured_logs );
 	$runner->assert(
 		strpos( $logs_json, 'sk_raw_manual_key_SECRET99' ) === false
 			&& strpos( $logs_json, 'sk_paid_five_site_5566' ) === false
-			&& strpos( $logs_json, 'sk_sandbox_secret_1234WXYZ' ) === false,
-		'Zero raw Freemius license/secret keys leaked into logs'
+			&& strpos( $logs_json, 'sk_sandbox_secret_1234WXYZ' ) === false
+			&& strpos( $logs_json, 'sk_paid_switch_7788' ) === false
+			&& strpos( $logs_json, 'sk_http_ok_2299' ) === false
+			&& strpos( $logs_json, 'inst_pending_tok_keep_99' ) === false
+			&& strpos( $logs_json, 'inst_r2_token' ) === false,
+		'Zero raw Freemius license/secret keys or instance tokens leaked into logs'
 	);
 } finally {
 	wp_set_current_user( 0 );
