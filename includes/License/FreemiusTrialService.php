@@ -139,6 +139,10 @@ final class FreemiusTrialService {
 	/**
 	 * 1. Eligibility check (pure verification; never mutates SDK or triggers start_trial).
 	 *
+	 * @param bool $ignore_lock     Skip active lock checks (post-lock re-check inside request_trial).
+	 * @param bool $allow_plan_sync Whether SDK `_get_plan_by_id()` may trigger network `_sync_plans()`.
+	 *                              Must remain `false` for read-only admin GET status rendering.
+	 *
 	 * @return array{
 	 *     eligible: bool,
 	 *     reason: string,
@@ -156,7 +160,7 @@ final class FreemiusTrialService {
 	 *     sdk_ready: bool
 	 * }
 	 */
-	public function check_eligibility( bool $ignore_lock = false ): array {
+	public function check_eligibility( bool $ignore_lock = false, bool $allow_plan_sync = true ): array {
 		$channel = FreemiusBootstrap::resolve_channel( $this->channel_override );
 		$now_ts  = (int) call_user_func( $this->clock );
 
@@ -302,7 +306,7 @@ final class FreemiusTrialService {
 			return $base;
 		}
 
-		$plan_check = $this->resolve_eligible_trial_plan( $sdk );
+		$plan_check = $this->resolve_eligible_trial_plan( $sdk, $allow_plan_sync );
 		if ( ! $plan_check['ok'] ) {
 			$base['reason']  = $plan_check['reason'];
 			$base['message'] = $plan_check['message'];
@@ -338,7 +342,7 @@ final class FreemiusTrialService {
 	 * @return array<string,mixed>
 	 */
 	public function request_trial(): array {
-		$pre_check = $this->check_eligibility( false );
+		$pre_check = $this->check_eligibility( false, true );
 		if ( ! $pre_check['eligible'] ) {
 			return $this->failure_result(
 				$pre_check['reason'],
@@ -376,7 +380,7 @@ final class FreemiusTrialService {
 			}
 
 			try {
-				$post_lock = $this->check_eligibility( true );
+				$post_lock = $this->check_eligibility( true, true );
 				if ( ! $post_lock['eligible'] ) {
 					return $this->failure_result(
 						$post_lock['reason'],
@@ -566,7 +570,9 @@ final class FreemiusTrialService {
 	 * @return array<string,mixed>
 	 */
 	public function get_status_summary(): array {
-		$eligibility = $this->check_eligibility( false );
+		// Read-only admin GET status rendering uses cached SDK plans ($allow_plan_sync = false)
+		// to avoid redundant network plan sync calls and gracefully handle uninitialized plan state.
+		$eligibility = $this->check_eligibility( false, false );
 		$channel     = $eligibility['channel'];
 		$now_ts      = (int) call_user_func( $this->clock );
 		$fm_provider = new FreemiusLicenseProvider( $this->sdk, array(), $this->clock, $this->channel_override );
@@ -612,7 +618,14 @@ final class FreemiusTrialService {
 		$ui_state = 'ineligible';
 		if ( $channel !== UpdateGuard::CHANNEL_GLOBAL_PRO ) {
 			$ui_state = 'isolated';
-		} elseif ( ! $eligibility['sdk_ready'] ) {
+		} elseif (
+			! $eligibility['sdk_ready']
+			|| in_array(
+				$eligibility['reason'],
+				array( 'sdk_unavailable', 'sdk_read_failed', 'trial_plan_unavailable' ),
+				true
+			)
+		) {
 			$ui_state = 'sdk_unavailable';
 		} elseif ( $is_trial_ok ) {
 			$ui_state = 'trial_active';
@@ -775,10 +788,23 @@ final class FreemiusTrialService {
 	/**
 	 * Resolve and strictly validate Premium Plan `86806` for a 30-day cardless trial.
 	 *
+	 * Guards Freemius SDK 2.13.5 `_get_plan_by_id()` / `_sync_plans()` at the
+	 * integration boundary without modifying vendor SDK files or suppressing
+	 * unrelated PHP errors globally.
+	 *
 	 * @return array{ok:bool,plan_name:string,reason:string,message:string}
 	 */
-	private function resolve_eligible_trial_plan( object $sdk ): array {
+	private function resolve_eligible_trial_plan( object $sdk, bool $allow_sync = true ): array {
 		if ( ! method_exists( $sdk, '_get_plan_by_id' ) ) {
+			Logger::warning(
+				'license',
+				'Freemius SDK plan lookup method unavailable.',
+				array(
+					'channel'    => FreemiusBootstrap::resolve_channel( $this->channel_override ),
+					'plan_id'    => FreemiusLicenseProvider::PREMIUM_PLAN_ID,
+					'allow_sync' => $allow_sync,
+				)
+			);
 			return array(
 				'ok'        => false,
 				'plan_name' => '',
@@ -787,18 +813,65 @@ final class FreemiusTrialService {
 			);
 		}
 
+		$plan        = false;
+		$sdk_warning = null;
+
+		// Freemius SDK 2.13.5 `_get_plan_by_id()` iterates `$this->_plans` with `foreach()`
+		// without guarding `is_array($this->_plans)`. When `_sync_plans()` fails or
+		// `$allow_sync = false` and `$_plans === false`, catch only that narrow SDK warning.
+		set_error_handler(
+			static function ( int $errno, string $errstr, string $errfile = '', int $errline = 0 ) use ( &$sdk_warning ): bool {
+				unset( $errline );
+				$is_warning  = in_array( $errno, array( E_WARNING, E_NOTICE, E_USER_WARNING, E_USER_NOTICE ), true );
+				$norm_file   = str_replace( '\\', '/', $errfile );
+				$in_freemius = strpos( $norm_file, '/vendor/freemius/' ) !== false;
+				$is_foreach  = stripos( $errstr, 'foreach()' ) !== false;
+
+				if ( $is_warning && ( $in_freemius || $is_foreach ) ) {
+					$sdk_warning = $errstr;
+					return true;
+				}
+
+				return false;
+			}
+		);
+
 		try {
-			$plan = $sdk->_get_plan_by_id( FreemiusLicenseProvider::PREMIUM_PLAN_ID );
+			$plan = $sdk->_get_plan_by_id( FreemiusLicenseProvider::PREMIUM_PLAN_ID, $allow_sync );
 		} catch ( \Throwable $e ) {
+			Logger::warning(
+				'license',
+				'Freemius plan lookup threw an exception.',
+				array(
+					'channel'    => FreemiusBootstrap::resolve_channel( $this->channel_override ),
+					'plan_id'    => FreemiusLicenseProvider::PREMIUM_PLAN_ID,
+					'allow_sync' => $allow_sync,
+					'exception'  => get_class( $e ),
+					'error'      => $e->getMessage(),
+				)
+			);
 			return array(
 				'ok'        => false,
 				'plan_name' => '',
 				'reason'    => 'trial_plan_unavailable',
 				'message'   => __( 'Unable to load the Freemius Premium trial plan.', 'archondigital-autoblog' ),
 			);
+		} finally {
+			restore_error_handler();
 		}
 
 		if ( ! is_object( $plan ) || trim( (string) ( $plan->id ?? '' ) ) !== FreemiusLicenseProvider::PREMIUM_PLAN_ID ) {
+			Logger::warning(
+				'license',
+				'Freemius Premium plan unavailable during trial eligibility lookup.',
+				array(
+					'channel'       => FreemiusBootstrap::resolve_channel( $this->channel_override ),
+					'plan_id'       => FreemiusLicenseProvider::PREMIUM_PLAN_ID,
+					'allow_sync'    => $allow_sync,
+					'returned_type' => gettype( $plan ),
+					'sdk_warning'   => $sdk_warning !== null ? $sdk_warning : '',
+				)
+			);
 			return array(
 				'ok'        => false,
 				'plan_name' => '',

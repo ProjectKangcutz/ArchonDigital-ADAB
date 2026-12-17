@@ -793,6 +793,275 @@ try {
 		$runner->assert( false, '43. Administrator account missing for LicensePage UI assertions' );
 	}
 
+	// R5-R11. Hardened License Admin GET Rendering & Freemius Plan Lookup Boundary Regressions.
+	if ( $admins ) {
+		wp_set_current_user( $admins[0]->ID );
+
+		// R5. SDK unavailable during LicensePage GET (ui_state=sdk_unavailable, no Start button, no trial start, no Premium).
+		$repo->clear( true );
+		FreemiusBootstrap::reset_for_testing();
+		try {
+			$unavail_svc    = new FreemiusTrialService( null, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+			$unavail_status = $unavail_svc->get_status_summary();
+			ob_start();
+			LicensePage::render_with_dependencies( null, null, $fixed_now, null, null, null, $unavail_svc );
+			$html_unavail = (string) ob_get_clean();
+			$fm_unavail   = new FeatureManager( EntitlementResolver::for_testing_with_repository( $repo, $clock_fn ) );
+			$runner->assert(
+				( $unavail_status['ui_state'] ?? '' ) === 'sdk_unavailable'
+					&& ( $unavail_status['reason'] ?? '' ) === 'sdk_unavailable'
+					&& empty( $unavail_status['eligible'] )
+					&& ( $unavail_status['entitlement_status'] ?? '' ) === LicenseStatus::FREE
+					&& ! $fm_unavail->is_premium()
+					&& ! $fm_unavail->is_available( 'bulk_generation' )
+					&& strpos( $html_unavail, 'Start 30-Day Premium Trial' ) === false
+					&& strpos( $html_unavail, 'adab-notice' ) !== false,
+				'R5. Regression: SDK unavailable during LicensePage GET renders sdk_unavailable cleanly without trial start or Premium'
+			);
+		} finally {
+			FreemiusBootstrap::boot();
+		}
+
+		// R6. Plan lookup returning false on GET uses allow_sync=false, never grants Premium, never starts trial, and renders sdk_unavailable.
+		$repo->clear( true );
+		$false_plan_allow_sync_args = array();
+		$false_plan_base            = $make_trial_sdk( array( 'plan_86806' => false ) );
+		$false_plan_sdk             = new class( $false_plan_base, $false_plan_allow_sync_args ) {
+			private object $inner;
+			/** @var array<int,bool> */
+			private $args_ref;
+			public int $start_trial_calls = 0;
+			/** @param array<int,bool> $args_ref */
+			public function __construct( object $inner, array &$args_ref ) {
+				$this->inner    = $inner;
+				$this->args_ref = &$args_ref;
+			}
+			public function get_id(): string { return $this->inner->get_id(); }
+			public function is_anonymous(): bool { return $this->inner->is_anonymous(); }
+			public function is_pending_activation(): bool { return $this->inner->is_pending_activation(); }
+			public function is_registered( bool $ignore_anon = false ): bool { return $this->inner->is_registered( $ignore_anon ); }
+			public function is_paying(): bool { return $this->inner->is_paying(); }
+			public function is_free_plan(): bool { return $this->inner->is_free_plan(); }
+			public function is_trial(): bool { return $this->inner->is_trial(); }
+			public function is_trial_utilized(): bool { return $this->inner->is_trial_utilized(); }
+			public function has_active_valid_license(): bool { return $this->inner->has_active_valid_license(); }
+			public function can_use_premium_code(): bool { return $this->inner->can_use_premium_code(); }
+			public function get_user() { return $this->inner->get_user(); }
+			public function get_site() { return $this->inner->get_site(); }
+			public function _get_license() { return $this->inner->_get_license(); }
+			public function _get_plan_by_id( $id, $allow_sync = true ) {
+				$this->args_ref[] = (bool) $allow_sync;
+				return $this->inner->_get_plan_by_id( $id, $allow_sync );
+			}
+			public function start_trial( $plan_name = false, $add_sticky_notice = false ): bool {
+				$this->start_trial_calls++;
+				return $this->inner->start_trial( $plan_name, $add_sticky_notice );
+			}
+			public function get_activation_url(): string { return $this->inner->get_activation_url(); }
+			public function get_upgrade_url(): string { return $this->inner->get_upgrade_url(); }
+			public function get_account_url(): string { return $this->inner->get_account_url(); }
+		};
+		$false_plan_svc    = new FreemiusTrialService( $false_plan_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$false_plan_status = $false_plan_svc->get_status_summary();
+		ob_start();
+		LicensePage::render_with_dependencies( null, null, $fixed_now, null, null, null, $false_plan_svc );
+		$html_false_plan = (string) ob_get_clean();
+		$fm_false_plan   = new FeatureManager( EntitlementResolver::for_testing_with_repository( $repo, $clock_fn ) );
+		$runner->assert(
+			! empty( $false_plan_allow_sync_args )
+				&& $false_plan_allow_sync_args[0] === false
+				&& ( $false_plan_status['ui_state'] ?? '' ) === 'sdk_unavailable'
+				&& ( $false_plan_status['reason'] ?? '' ) === 'trial_plan_unavailable'
+				&& empty( $false_plan_status['eligible'] )
+				&& empty( $false_plan_status['trial_active'] )
+				&& ( $false_plan_status['entitlement_status'] ?? '' ) === LicenseStatus::FREE
+				&& ! $fm_false_plan->is_premium()
+				&& ! $fm_false_plan->is_available( 'bulk_generation' )
+				&& $false_plan_sdk->start_trial_calls === 0
+				&& strpos( $html_false_plan, 'Start 30-Day Premium Trial' ) === false,
+			'R6. Regression: _get_plan_by_id() returning false uses allow_sync=false on GET, renders sdk_unavailable, never starts trial or grants Premium'
+		);
+
+		// R7. Plan synchronization failure matching Freemius SDK 2.13.5 (`$_plans = false` -> `foreach(false)` E_WARNING) without crashing or globally suppressing errors.
+		$repo->clear( true );
+		$sync_fail_base = $make_trial_sdk();
+		$sync_fail_sdk  = new class( $sync_fail_base ) {
+			private object $inner;
+			/** @var mixed */
+			private $_plans = false;
+			public int $sync_plans_calls = 0;
+			public int $start_trial_calls = 0;
+			public function __construct( object $inner ) { $this->inner = $inner; }
+			public function get_id(): string { return $this->inner->get_id(); }
+			public function is_anonymous(): bool { return $this->inner->is_anonymous(); }
+			public function is_pending_activation(): bool { return $this->inner->is_pending_activation(); }
+			public function is_registered( bool $ignore_anon = false ): bool { return $this->inner->is_registered( $ignore_anon ); }
+			public function is_paying(): bool { return $this->inner->is_paying(); }
+			public function is_free_plan(): bool { return $this->inner->is_free_plan(); }
+			public function is_trial(): bool { return $this->inner->is_trial(); }
+			public function is_trial_utilized(): bool { return $this->inner->is_trial_utilized(); }
+			public function has_active_valid_license(): bool { return $this->inner->has_active_valid_license(); }
+			public function can_use_premium_code(): bool { return $this->inner->can_use_premium_code(); }
+			public function get_user() { return $this->inner->get_user(); }
+			public function get_site() { return $this->inner->get_site(); }
+			public function _get_license() { return $this->inner->_get_license(); }
+			public function _sync_plans() {
+				$this->sync_plans_calls++;
+				return $this->_plans;
+			}
+			public function _get_plan_by_id( $id, $allow_sync = true ) {
+				if ( $allow_sync && ( ! is_array( $this->_plans ) || 0 === count( $this->_plans ) ) ) {
+					$this->_sync_plans();
+				}
+				foreach ( $this->_plans as $plan ) {
+					if ( $id == $plan->id ) {
+						return $plan;
+					}
+				}
+				return false;
+			}
+			public function start_trial( $plan_name = false, $add_sticky_notice = false ): bool {
+				$this->start_trial_calls++;
+				return $this->inner->start_trial( $plan_name, $add_sticky_notice );
+			}
+			public function get_activation_url(): string { return $this->inner->get_activation_url(); }
+			public function get_upgrade_url(): string { return $this->inner->get_upgrade_url(); }
+			public function get_account_url(): string { return $this->inner->get_account_url(); }
+		};
+		$unrelated_warnings     = array();
+		$leaked_foreach_warning = false;
+		set_error_handler(
+			static function ( int $errno, string $errstr ) use ( &$unrelated_warnings, &$leaked_foreach_warning ): bool {
+				unset( $errno );
+				if ( strpos( $errstr, 'adab_unrelated_probe_warning' ) !== false ) {
+					$unrelated_warnings[] = $errstr;
+					return true;
+				}
+				if ( stripos( $errstr, 'foreach()' ) !== false ) {
+					$leaked_foreach_warning = true;
+					return true;
+				}
+				return false;
+			}
+		);
+		try {
+			$sync_fail_svc    = new FreemiusTrialService( $sync_fail_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+			$sync_fail_get    = $sync_fail_svc->get_status_summary();
+			$sync_fail_post   = $sync_fail_svc->check_eligibility( false, true );
+			ob_start();
+			LicensePage::render_with_dependencies( null, null, $fixed_now, null, null, null, $sync_fail_svc );
+			$html_sync_fail = (string) ob_get_clean();
+			// Confirm unrelated warnings are NOT suppressed globally after resolve_eligible_trial_plan() returns.
+			trigger_error( 'adab_unrelated_probe_warning', E_USER_WARNING );
+		} finally {
+			restore_error_handler();
+		}
+		$fm_sync_fail = new FeatureManager( EntitlementResolver::for_testing_with_repository( $repo, $clock_fn ) );
+		$runner->assert(
+			( $sync_fail_get['ui_state'] ?? '' ) === 'sdk_unavailable'
+				&& ( $sync_fail_get['reason'] ?? '' ) === 'trial_plan_unavailable'
+				&& empty( $sync_fail_post['eligible'] )
+				&& ( $sync_fail_post['reason'] ?? '' ) === 'trial_plan_unavailable'
+				&& $sync_fail_sdk->sync_plans_calls === 1
+				&& $sync_fail_sdk->start_trial_calls === 0
+				&& ! $fm_sync_fail->is_premium()
+				&& ! $leaked_foreach_warning
+				&& count( $unrelated_warnings ) === 1
+				&& strpos( $html_sync_fail, 'Start 30-Day Premium Trial' ) === false,
+			'R7. Regression: SDK 2.13.5 _sync_plans() failure / foreach(false) warning fails closed cleanly on GET and POST without globally suppressing PHP warnings'
+		);
+
+		// R8. Plan lookup throwing an exception does not crash GET, scrubs secrets in diagnostic logs, never starts trial, and never grants Premium.
+		$repo->clear( true );
+		$log_count_before_ex = count( $captured_logs );
+		$ex_plan_base        = $make_trial_sdk();
+		$ex_plan_sdk         = new class( $ex_plan_base ) {
+			private object $inner;
+			public int $start_trial_calls = 0;
+			public function __construct( object $inner ) { $this->inner = $inner; }
+			public function get_id(): string { return $this->inner->get_id(); }
+			public function is_anonymous(): bool { return $this->inner->is_anonymous(); }
+			public function is_pending_activation(): bool { return $this->inner->is_pending_activation(); }
+			public function is_registered( bool $ignore_anon = false ): bool { return $this->inner->is_registered( $ignore_anon ); }
+			public function is_paying(): bool { return $this->inner->is_paying(); }
+			public function is_free_plan(): bool { return $this->inner->is_free_plan(); }
+			public function is_trial(): bool { return $this->inner->is_trial(); }
+			public function is_trial_utilized(): bool { return $this->inner->is_trial_utilized(); }
+			public function has_active_valid_license(): bool { return $this->inner->has_active_valid_license(); }
+			public function can_use_premium_code(): bool { return $this->inner->can_use_premium_code(); }
+			public function get_user() { return $this->inner->get_user(); }
+			public function get_site() { return $this->inner->get_site(); }
+			public function _get_license() { return $this->inner->_get_license(); }
+			public function _get_plan_by_id( $id, $allow_sync = true ) {
+				unset( $id, $allow_sync );
+				throw new \RuntimeException( 'Plan sync HTTP error pk_test_1234567890abcdef sk_test_secretvalue123' );
+			}
+			public function start_trial( $plan_name = false, $add_sticky_notice = false ): bool {
+				$this->start_trial_calls++;
+				return $this->inner->start_trial( $plan_name, $add_sticky_notice );
+			}
+			public function get_activation_url(): string { return $this->inner->get_activation_url(); }
+			public function get_upgrade_url(): string { return $this->inner->get_upgrade_url(); }
+			public function get_account_url(): string { return $this->inner->get_account_url(); }
+		};
+		$ex_plan_svc    = new FreemiusTrialService( $ex_plan_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$ex_plan_status = $ex_plan_svc->get_status_summary();
+		ob_start();
+		LicensePage::render_with_dependencies( null, null, $fixed_now, null, null, null, $ex_plan_svc );
+		$html_ex_plan  = (string) ob_get_clean();
+		$fm_ex_plan    = new FeatureManager( EntitlementResolver::for_testing_with_repository( $repo, $clock_fn ) );
+		$new_ex_logs   = (string) wp_json_encode( array_slice( $captured_logs, $log_count_before_ex ) );
+		$runner->assert(
+			( $ex_plan_status['ui_state'] ?? '' ) === 'sdk_unavailable'
+				&& ( $ex_plan_status['reason'] ?? '' ) === 'trial_plan_unavailable'
+				&& empty( $ex_plan_status['eligible'] )
+				&& ! $fm_ex_plan->is_premium()
+				&& $ex_plan_sdk->start_trial_calls === 0
+				&& strpos( $html_ex_plan, 'Start 30-Day Premium Trial' ) === false
+				&& strpos( $new_ex_logs, 'Freemius plan lookup threw an exception' ) !== false
+				&& strpos( $new_ex_logs, '[redacted]' ) !== false
+				&& strpos( $new_ex_logs, 'pk_test_1234567890abcdef' ) === false
+				&& strpos( $new_ex_logs, 'sk_test_secretvalue123' ) === false,
+			'R8. Regression: _get_plan_by_id() exception renders sdk_unavailable safely, scrubs secrets in logs, never starts trial or grants Premium'
+		);
+
+		// R9. Eligible cached plan & active Freemius trial status remain unaffected on GET rendering.
+		$repo->clear( true );
+		$cached_ok_sdk    = $make_trial_sdk();
+		$cached_ok_svc    = new FreemiusTrialService( $cached_ok_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$cached_ok_status = $cached_ok_svc->get_status_summary();
+		$active_get_sdk   = $make_trial_sdk(
+			array(
+				'trial'           => true,
+				'trial_utilized'  => true,
+				'can_use_premium' => true,
+				'plan_86806'      => false,
+				'site'            => (object) array(
+					'id'             => 5109,
+					'plugin_id'      => 49149,
+					'plan_id'        => 86810,
+					'trial_plan_id'  => 86806,
+					'trial_ends'     => $trial_end,
+					'is_active'      => true,
+					'is_uninstalled' => false,
+				),
+			)
+		);
+		$active_get_status = ( new FreemiusTrialService( $active_get_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->get_status_summary();
+		$runner->assert(
+			( $cached_ok_status['ui_state'] ?? '' ) === 'eligible'
+				&& ! empty( $cached_ok_status['eligible'] )
+				&& ( $cached_ok_status['plan_name'] ?? '' ) === 'premium'
+				&& $cached_ok_sdk->start_trial_calls === 0
+				&& ( $active_get_status['ui_state'] ?? '' ) === 'trial_active'
+				&& ! empty( $active_get_status['trial_active'] )
+				&& $active_get_sdk->start_trial_calls === 0,
+			'R9. Regression: Existing eligible trial and active trial GET statuses remain accurate without calling start_trial()'
+		);
+	} else {
+		$runner->assert( false, 'R5-R9. Administrator account missing for LicensePage GET hardening assertions' );
+	}
+
 	// 44. Subprocess admin-post probes.
 	$php_bin = PHP_BINARY;
 	$run_php = dirname( __DIR__ ) . '/run.php';
