@@ -1842,6 +1842,28 @@ PHP;
 		}
 	}
 
+	// Dedicated Behavioral Regression Assertions for R2-27, R2-29, and R2-31.
+	$empty_ch_boot = FreemiusBootstrap::boot_for_testing( '', 'pk_test_1234567890abcdef' );
+	$empty_ch_prov = new FreemiusLicenseProvider( null, array(), $clock_fn, '' );
+	$empty_ch_trial = new FreemiusTrialService( null, $repo, null, $clock_fn, '' );
+	$empty_ch_diag = $empty_ch_prov->unavailable_diagnostic_reason();
+	$empty_ch_elig = $empty_ch_trial->check_eligibility();
+
+	$repeat_sync_1 = FreemiusSyncListener::sync_from_event( 'after_account_plan_sync', $mgr_plan_sync, $repo, UpdateGuard::CHANNEL_GLOBAL_PRO );
+	$repeat_sync_2 = FreemiusSyncListener::sync_from_event( 'after_account_plan_sync', $mgr_plan_sync, $repo, UpdateGuard::CHANNEL_GLOBAL_PRO );
+
+	$runner->assert(
+		$empty_ch_boot === null
+			&& FreemiusBootstrap::unavailable_reason() === 'channel_invalid'
+			&& strpos( $empty_ch_diag, 'channel_invalid' ) !== false || strpos( $empty_ch_diag, 'invalid distribution channel' ) !== false
+			&& ( $empty_ch_elig['reason'] ?? '' ) === 'channel_invalid'
+			&& ! empty( $repeat_sync_1['ok'] )
+			&& ! empty( $repeat_sync_2['ok'] )
+			&& $sdk_plan_sync->start_trial_calls === 0
+			&& $sdk_plan_sync->sync_licenses_calls === 0,
+		'Dedicated behavioral regression: R2-27 empty channel fail-closed, R2-29 diagnostic consistency, and R2-31 idempotent plan synchronization without side effects'
+	);
+
 	// Zero raw key leakage in captured logs.
 	$logs_json = (string) wp_json_encode( $captured_logs );
 	$runner->assert(
