@@ -274,6 +274,18 @@ namespace ArchonDigital\AutoBlog\License {
 		}
 
 		/**
+		 * Set custom SDK path for testing (strictly restricted to CLI test execution).
+		 *
+		 * @throws \LogicException Outside CLI test execution.
+		 */
+		public static function set_sdk_path_for_testing( string $sdk_path ): void {
+			if ( ! EntitlementResolver::can_create_test_fixture() ) {
+				throw new \LogicException( 'FreemiusBootstrap test setters are restricted to CLI test runner.' );
+			}
+			self::$test_sdk_path_override = $sdk_path;
+		}
+
+		/**
 		 * Reset bootstrap singleton state (strictly restricted to CLI test execution).
 		 *
 		 * @throws \LogicException Outside CLI test execution.
