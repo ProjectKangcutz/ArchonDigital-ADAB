@@ -25,6 +25,72 @@ if ( function_exists( 'ob_implicit_flush' ) ) {
 	ob_implicit_flush( true );
 }
 
+$probe_cli_arg = null;
+foreach ( array_slice( $_SERVER['argv'] ?? array(), 1 ) as $cli_arg ) {
+	if ( is_string( $cli_arg ) && strncmp( $cli_arg, '--probe=', 8 ) === 0 ) {
+		$probe_cli_arg = substr( $cli_arg, 8 );
+		break;
+	}
+}
+
+$real_sdk_isolated_probes = array(
+	'freemius-provider-real-sdk',
+	'freemius-trial-real-sdk',
+	'freemius-sync-listener-real-sdk',
+);
+if ( is_string( $probe_cli_arg ) && in_array( $probe_cli_arg, $real_sdk_isolated_probes, true ) ) {
+	if ( ! isset( $GLOBALS['wp_filter'] ) || ! is_array( $GLOBALS['wp_filter'] ) ) {
+		$GLOBALS['wp_filter'] = array();
+	}
+	$fs_isolated_options = array(
+		'fs_accounts'        => array(),
+		'fs_dbg_accounts'    => array(),
+		'fs_active_plugins'  => new \stdClass(),
+		'fs_api_cache'       => array(),
+		'fs_dbg_api_cache'   => array(),
+		'fs_gdpr'            => array(),
+		'fs_dbg_gdpr'        => array(),
+		'fs_options'         => array(),
+		'fs_dbg_options'     => array(),
+		'fs_cache_49149'     => array(),
+		'fs_dbg_cache_49149' => array(),
+		'fs_clone'           => array(),
+		'fs_dbg_clone'       => array(),
+		'fs_debug_mode'      => 0,
+		'fs_storage_logger'  => 0,
+	);
+	foreach ( array_keys( $fs_isolated_options ) as $fs_opt_name ) {
+		$GLOBALS['wp_filter'][ 'pre_option_' . $fs_opt_name ][1]['adab_probe_pre_opt'] = array(
+			'function'      => static function () use ( &$fs_isolated_options, $fs_opt_name ) {
+				$val = $fs_isolated_options[ $fs_opt_name ];
+				return is_object( $val ) ? clone $val : $val;
+			},
+			'accepted_args' => 1,
+		);
+		$GLOBALS['wp_filter'][ 'pre_update_option_' . $fs_opt_name ][1]['adab_probe_pre_upd'] = array(
+			'function'      => static function ( $new_value, $old_value ) use ( &$fs_isolated_options, $fs_opt_name ) {
+				$fs_isolated_options[ $fs_opt_name ] = is_object( $new_value ) ? clone $new_value : $new_value;
+				return $old_value;
+			},
+			'accepted_args' => 2,
+		);
+		$GLOBALS['wp_filter'][ 'pre_site_option_' . $fs_opt_name ][1]['adab_probe_pre_sopt'] = array(
+			'function'      => static function () use ( &$fs_isolated_options, $fs_opt_name ) {
+				$val = $fs_isolated_options[ $fs_opt_name ];
+				return is_object( $val ) ? clone $val : $val;
+			},
+			'accepted_args' => 1,
+		);
+		$GLOBALS['wp_filter'][ 'pre_update_site_option_' . $fs_opt_name ][1]['adab_probe_pre_supd'] = array(
+			'function'      => static function ( $new_value, $old_value ) use ( &$fs_isolated_options, $fs_opt_name ) {
+				$fs_isolated_options[ $fs_opt_name ] = is_object( $new_value ) ? clone $new_value : $new_value;
+				return $old_value;
+			},
+			'accepted_args' => 2,
+		);
+	}
+}
+
 require_once __DIR__ . '/bootstrap.php';
 
 use ArchonDigital\AutoBlog\Admin\Admin;
@@ -32,8 +98,59 @@ use ArchonDigital\AutoBlog\Security\Capabilities;
 
 $options = getopt( '', array( 'probe:' ) );
 if ( isset( $options['probe'] ) ) {
-	run_probe( $options['probe'] );
-	exit( 0 );
+	$probe_baseline_ob               = ob_get_level();
+	$probe_completed                 = false;
+	$probe_name                      = (string) $options['probe'];
+	$GLOBALS['adab_probe_exit_code'] = 0;
+
+	register_shutdown_function(
+		static function () use ( &$probe_completed, $probe_baseline_ob, $probe_name ): void {
+			if ( $probe_completed ) {
+				return;
+			}
+			$last_err   = error_get_last();
+			$fatal_mask = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR | E_RECOVERABLE_ERROR;
+			if ( is_array( $last_err ) && ( ( (int) ( $last_err['type'] ?? 0 ) & $fatal_mask ) !== 0 ) ) {
+				while ( ob_get_level() > $probe_baseline_ob ) {
+					@ob_end_clean();
+				}
+				fwrite(
+					STDERR,
+					sprintf(
+						"\n[PROBE FATAL] %s: %s in %s:%d\n",
+						$probe_name,
+						(string) ( $last_err['message'] ?? 'Fatal error' ),
+						(string) ( $last_err['file'] ?? 'unknown' ),
+						(int) ( $last_err['line'] ?? 0 )
+					)
+				);
+			}
+		}
+	);
+
+	try {
+		run_probe( $probe_name );
+	} catch ( \Throwable $e ) {
+		while ( ob_get_level() > $probe_baseline_ob ) {
+			@ob_end_clean();
+		}
+		fwrite(
+			STDERR,
+			sprintf(
+				"\n[PROBE EXCEPTION] %s: %s: %s in %s:%d\n",
+				$probe_name,
+				get_class( $e ),
+				$e->getMessage(),
+				$e->getFile(),
+				$e->getLine()
+			)
+		);
+		$probe_completed = true;
+		exit( 1 );
+	}
+
+	$probe_completed = true;
+	exit( (int) ( $GLOBALS['adab_probe_exit_code'] ?? 0 ) );
 }
 
 /**
@@ -681,6 +798,7 @@ function run_probe( string $probe ): void {
 
 		if ( ! is_object( $sdk ) || ! class_exists( 'Freemius' ) || ! class_exists( 'FS_Site' ) || ! class_exists( 'FS_Plugin_License' ) ) {
 			echo "FREEMIUS_PROVIDER_REAL_SDK_FAIL missing_classes\n";
+			$GLOBALS['adab_probe_exit_code'] = 1;
 			return;
 		}
 
@@ -705,6 +823,7 @@ function run_probe( string $probe ): void {
 		foreach ( $public_fs_methods as $m ) {
 			if ( ! method_exists( 'Freemius', $m ) || ! ( new \ReflectionMethod( 'Freemius', $m ) )->isPublic() ) {
 				echo "FREEMIUS_PROVIDER_REAL_SDK_FAIL fs_method={$m}\n";
+				$GLOBALS['adab_probe_exit_code'] = 1;
 				return;
 			}
 		}
@@ -721,6 +840,7 @@ function run_probe( string $probe ): void {
 		foreach ( $public_lic_methods as $m ) {
 			if ( ! method_exists( 'FS_Plugin_License', $m ) || ! ( new \ReflectionMethod( 'FS_Plugin_License', $m ) )->isPublic() ) {
 				echo "FREEMIUS_PROVIDER_REAL_SDK_FAIL lic_method={$m}\n";
+				$GLOBALS['adab_probe_exit_code'] = 1;
 				return;
 			}
 		}
@@ -729,10 +849,12 @@ function run_probe( string $probe ): void {
 		$deact_ref = new \ReflectionMethod( 'Freemius', '_deactivate_license' );
 		if ( ! $act_ref->isPrivate() || ! $deact_ref->isProtected() ) {
 			echo "FREEMIUS_PROVIDER_REAL_SDK_FAIL unexpected_visibility\n";
+			$GLOBALS['adab_probe_exit_code'] = 1;
 			return;
 		}
 		if ( method_exists( 'Freemius', '_get_site' ) || method_exists( 'Freemius', 'deactivate_license' ) ) {
 			echo "FREEMIUS_PROVIDER_REAL_SDK_FAIL unexpected_phantom_methods\n";
+			$GLOBALS['adab_probe_exit_code'] = 1;
 			return;
 		}
 
@@ -775,7 +897,20 @@ function run_probe( string $probe ): void {
 			&& empty( $tamper_decision['is_premium'] )
 			&& ( $tamper_decision['reason'] ?? '' ) === 'freemius_sdk_not_entitled';
 
-		echo $provider_ok ? "FREEMIUS_PROVIDER_REAL_SDK_OK=1\n" : "FREEMIUS_PROVIDER_REAL_SDK_FAIL provider_behavior\n";
+		if ( $provider_ok ) {
+			echo "FREEMIUS_PROVIDER_REAL_SDK_OK=1\n";
+		} else {
+			echo sprintf(
+				"FREEMIUS_PROVIDER_REAL_SDK_FAIL provider_behavior ready=%d status=%s validate=%s act_err=%s deact=%s tamper=%s\n",
+				$provider->is_ready() ? 1 : 0,
+				(string) ( $status['status'] ?? '' ),
+				(string) ( $validate['status'] ?? '' ),
+				(string) ( $act_key['error_code'] ?? '' ),
+				(string) ( $deact['status'] ?? '' ),
+				(string) ( $tamper_decision['reason'] ?? '' )
+			);
+			$GLOBALS['adab_probe_exit_code'] = 1;
+		}
 		return;
 	}
 
@@ -808,18 +943,21 @@ function run_probe( string $probe ): void {
 
 		if ( ! is_object( $sdk ) || ! class_exists( 'Freemius' ) || ! class_exists( 'FS_Plugin_Plan' ) ) {
 			echo "FREEMIUS_TRIAL_REAL_SDK_FAIL missing_classes\n";
+			$GLOBALS['adab_probe_exit_code'] = 1;
 			return;
 		}
 
 		foreach ( array( '_get_plan_by_id', 'start_trial', 'get_activation_url' ) as $m ) {
 			if ( ! method_exists( 'Freemius', $m ) || ! ( new \ReflectionMethod( 'Freemius', $m ) )->isPublic() ) {
 				echo "FREEMIUS_TRIAL_REAL_SDK_FAIL fs_method={$m}\n";
+				$GLOBALS['adab_probe_exit_code'] = 1;
 				return;
 			}
 		}
 		foreach ( array( 'is_free', 'has_trial' ) as $pm ) {
 			if ( ! method_exists( 'FS_Plugin_Plan', $pm ) || ! ( new \ReflectionMethod( 'FS_Plugin_Plan', $pm ) )->isPublic() ) {
 				echo "FREEMIUS_TRIAL_REAL_SDK_FAIL plan_method={$pm}\n";
+				$GLOBALS['adab_probe_exit_code'] = 1;
 				return;
 			}
 		}
@@ -827,6 +965,7 @@ function run_probe( string $probe ): void {
 		$sync_lic_ref      = new \ReflectionMethod( 'Freemius', '_sync_license' );
 		if ( ! $get_plan_name_ref->isPrivate() || ! $sync_lic_ref->isPrivate() ) {
 			echo "FREEMIUS_TRIAL_REAL_SDK_FAIL unexpected_private_visibility\n";
+			$GLOBALS['adab_probe_exit_code'] = 1;
 			return;
 		}
 
@@ -849,7 +988,20 @@ function run_probe( string $probe ): void {
 				&& ( $req['reason'] ?? '' ) === 'not_opted_in'
 				&& empty( $ent['is_premium'] );
 
-			echo $ok ? "FREEMIUS_TRIAL_REAL_SDK_OK=1\n" : "FREEMIUS_TRIAL_REAL_SDK_FAIL trial_service_behavior\n";
+			if ( $ok ) {
+				echo "FREEMIUS_TRIAL_REAL_SDK_OK=1\n";
+			} else {
+				echo sprintf(
+					"FREEMIUS_TRIAL_REAL_SDK_FAIL trial_service_behavior sdk_ready=%d elig=%d reason=%s ui_state=%s req_reason=%s premium=%d\n",
+					! empty( $elig['sdk_ready'] ) ? 1 : 0,
+					! empty( $elig['eligible'] ) ? 1 : 0,
+					(string) ( $elig['reason'] ?? '' ),
+					(string) ( $summary['ui_state'] ?? '' ),
+					(string) ( $req['reason'] ?? '' ),
+					! empty( $ent['is_premium'] ) ? 1 : 0
+				);
+				$GLOBALS['adab_probe_exit_code'] = 1;
+			}
 		} finally {
 			if ( $orig_state !== null ) {
 				update_option( \ArchonDigital\AutoBlog\License\LicenseRepository::OPTION_KEY, $orig_state, false );
@@ -966,6 +1118,7 @@ function run_probe( string $probe ): void {
 
 		if ( ! is_object( $sdk ) ) {
 			echo "FREEMIUS_SYNC_REAL_SDK_FAIL sdk_not_loaded\n";
+			$GLOBALS['adab_probe_exit_code'] = 1;
 			return;
 		}
 
@@ -1006,11 +1159,17 @@ function run_probe( string $probe ): void {
 			&& ( $sync_invalid['reason'] ?? '' ) === 'channel_invalid'
 			&& \ArchonDigital\AutoBlog\License\FreemiusBootstrap::init_count() === 1;
 
-		echo $ok ? "FREEMIUS_SYNC_REAL_SDK_OK=1\n" : "FREEMIUS_SYNC_REAL_SDK_FAIL\n";
+		if ( $ok ) {
+			echo "FREEMIUS_SYNC_REAL_SDK_OK=1\n";
+		} else {
+			echo "FREEMIUS_SYNC_REAL_SDK_FAIL\n";
+			$GLOBALS['adab_probe_exit_code'] = 1;
+		}
 		return;
 	}
 
 	echo "UNKNOWN_PROBE\n";
+	$GLOBALS['adab_probe_exit_code'] = 1;
 }
 
 echo "ArchonDigital AutoBlog — Stage 1–7 test suite\n";

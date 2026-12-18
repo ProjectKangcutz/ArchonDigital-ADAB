@@ -689,7 +689,8 @@ try {
 			null,
 			null,
 			null,
-			new FreemiusTrialService( $make_trial_sdk(), $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO )
+			new FreemiusTrialService( $make_trial_sdk(), $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ),
+			UpdateGuard::CHANNEL_GLOBAL_PRO
 		);
 		$html_elig = (string) ob_get_clean();
 
@@ -718,7 +719,8 @@ try {
 			null,
 			null,
 			null,
-			new FreemiusTrialService( $active_trial_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO )
+			new FreemiusTrialService( $active_trial_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ),
+			UpdateGuard::CHANNEL_GLOBAL_PRO
 		);
 		$html_active = (string) ob_get_clean();
 
@@ -731,7 +733,8 @@ try {
 			null,
 			null,
 			null,
-			new FreemiusTrialService( $not_opt_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO )
+			new FreemiusTrialService( $not_opt_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ),
+			UpdateGuard::CHANNEL_GLOBAL_PRO
 		);
 		$html_not_opt = (string) ob_get_clean();
 
@@ -744,7 +747,8 @@ try {
 			null,
 			null,
 			null,
-			new FreemiusTrialService( $used_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO )
+			new FreemiusTrialService( $used_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ),
+			UpdateGuard::CHANNEL_GLOBAL_PRO
 		);
 		$html_used = (string) ob_get_clean();
 
@@ -757,7 +761,8 @@ try {
 			null,
 			null,
 			null,
-			new FreemiusTrialService( $elig_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_INDONESIA_PRO )
+			new FreemiusTrialService( $elig_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_INDONESIA_PRO ),
+			UpdateGuard::CHANNEL_INDONESIA_PRO
 		);
 		$html_id = (string) ob_get_clean();
 
@@ -770,7 +775,8 @@ try {
 			null,
 			null,
 			null,
-			new FreemiusTrialService( $elig_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_WP_ORG_FREE )
+			new FreemiusTrialService( $elig_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_WP_ORG_FREE ),
+			UpdateGuard::CHANNEL_WP_ORG_FREE
 		);
 		$html_wp_free = (string) ob_get_clean();
 
@@ -1157,9 +1163,11 @@ try {
 			$hits[] = $pat;
 		}
 	}
-	$real_probe_out = (string) shell_exec( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $run_php ) . ' --probe=freemius-trial-real-sdk 2>&1' );
+	$real_probe     = adab_run_test_subprocess( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $run_php ) . ' --probe=freemius-trial-real-sdk 2>&1' );
+	$real_probe_out = $real_probe['output'];
 	$runner->assert(
 		$hits === array()
+			&& $real_probe['exit_code'] === 0
 			&& strpos( $real_probe_out, 'FREEMIUS_TRIAL_REAL_SDK_FAIL' ) === false
 			&& ( strpos( $real_probe_out, 'FREEMIUS_TRIAL_REAL_SDK_OK=1' ) !== false
 				|| strpos( $real_probe_out, 'FREEMIUS_TRIAL_REAL_SDK_SKIPPED=1' ) !== false ),
@@ -1281,10 +1289,10 @@ try {
 		}
 
 		// R13b: not_opted_in & pending_activation.
-		$r13_not_opt_sdk  = $make_trial_sdk( array( 'registered' => false, 'registered_trial' => false, 'anonymous' => false, 'user' => null, 'site' => null ) );
+		$r13_not_opt_sdk  = $make_trial_sdk( array( 'registered' => false, 'registered_ignore_anon' => false, 'anonymous' => false, 'user' => null, 'site' => null ) );
 		$r13_not_opt_stat = ( new FreemiusTrialService( $r13_not_opt_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->get_status_summary();
 
-		$r13_pend_sdk  = $make_trial_sdk( array( 'pending' => true, 'registered' => false, 'registered_trial' => false ) );
+		$r13_pend_sdk  = $make_trial_sdk( array( 'pending_activation' => true, 'registered' => false, 'registered_ignore_anon' => false ) );
 		$r13_pend_svc  = new FreemiusTrialService( $r13_pend_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
 		$r13_pend_stat = $r13_pend_svc->get_status_summary();
 		ob_start();
@@ -1343,7 +1351,7 @@ try {
 		$hint_slice      = $hint_pos !== false ? substr( $r13_active_html, $hint_pos, 320 ) : '';
 
 		$r13_exp_stat  = ( new FreemiusTrialService( $used_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->get_status_summary();
-		$r13_paid_sdk  = $make_trial_sdk( array( 'paying' => true, 'has_active_valid_license' => true, 'can_use_premium' => true ) );
+		$r13_paid_sdk  = $make_trial_sdk( array( 'paying' => true, 'has_active_valid_lic' => true, 'free_plan' => false, 'can_use_premium' => true ) );
 		$r13_paid_stat = ( new FreemiusTrialService( $r13_paid_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->get_status_summary();
 
 		// R13d: existing_provider_protected blocks trial offer when active AD license exists.

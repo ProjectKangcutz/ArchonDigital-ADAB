@@ -609,9 +609,11 @@ try {
 	$php_bin = PHP_BINARY;
 	$run_php = dirname( __DIR__ ) . '/run.php';
 
-	$real_probe_out = (string) shell_exec( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $run_php ) . ' --probe=freemius-provider-real-sdk 2>&1' );
+	$real_probe     = adab_run_test_subprocess( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $run_php ) . ' --probe=freemius-provider-real-sdk 2>&1' );
+	$real_probe_out = $real_probe['output'];
 	$runner->assert(
-		strpos( $real_probe_out, 'FREEMIUS_PROVIDER_REAL_SDK_FAIL' ) === false
+		$real_probe['exit_code'] === 0
+			&& strpos( $real_probe_out, 'FREEMIUS_PROVIDER_REAL_SDK_FAIL' ) === false
 			&& ( strpos( $real_probe_out, 'FREEMIUS_PROVIDER_REAL_SDK_OK=1' ) !== false
 				|| strpos( $real_probe_out, 'FREEMIUS_PROVIDER_REAL_SDK_SKIPPED=1' ) !== false ),
 		'Subprocess real-SDK probe validates Freemius SDK 2.13.5 visibility & FreemiusLicenseProvider behavior'

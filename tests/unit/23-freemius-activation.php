@@ -330,7 +330,8 @@ try {
 			strpos( $html_reg, 'Freemius Account' ) !== false
 				&& strpos( $html_reg, 'archondigital-autoblog-account' ) !== false
 				&& strpos( $html_reg, 'Sync Freemius License Status' ) !== false
-				&& strpos( $html_reg, 'Freemius Connect' ) === false,
+				&& strpos( $html_reg, 'archondigital-autoblog-connect' ) === false
+				&& preg_match( '#<a\b[^>]*>\s*Freemius Connect\s*</a>#', $html_reg ) === 0,
 			'2. global_pro registered UI renders Freemius Account + Sync button cleanly'
 		);
 
@@ -898,11 +899,13 @@ try {
 		}
 	}
 
-	$real_sync_out = (string) shell_exec( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $run_php ) . ' --probe=freemius-sync-listener-real-sdk 2>&1' );
+	$real_sync     = adab_run_test_subprocess( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $run_php ) . ' --probe=freemius-sync-listener-real-sdk 2>&1' );
+	$real_sync_out = $real_sync['output'];
 	$runner->assert(
 		$audit_violations === array()
 			&& $no_sync_trial
 			&& $prod_guard_ok
+			&& $real_sync['exit_code'] === 0
 			&& strpos( $real_sync_out, 'FREEMIUS_SYNC_REAL_SDK_FAIL' ) === false
 			&& ( strpos( $real_sync_out, 'FREEMIUS_SYNC_REAL_SDK_OK=1' ) !== false
 				|| strpos( $real_sync_out, 'FREEMIUS_SYNC_REAL_SDK_SKIPPED=1' ) !== false ),
@@ -1271,7 +1274,8 @@ try {
 			$runner->assert(
 				empty( $rev_clr_res['ok'] )
 					&& ( $after_rev_clr['status'] ?? '' ) === LicenseStatus::REVOKED
-					&& ( $after_rev_clr['expires_at'] ?? 'not_null' ) === null,
+					&& array_key_exists( 'expires_at', $after_rev_clr )
+					&& $after_rev_clr['expires_at'] === null,
 				'R4-24. Explicit expires_at=null on REVOKED clears prior expires_at cleanly'
 			);
 
@@ -1380,17 +1384,19 @@ try {
 			$harness_code = <<<'PHP'
 <?php
 error_reporting( E_ALL );
+ini_set( 'display_errors', '1' );
 $mode = $argv[1] ?? 'pass';
 $base_ob = ob_get_level();
 $reported_fatal = false;
 $failed = 0;
 $passed = 0;
 $suite = 'probe';
-register_shutdown_function( static function () use ( &$reported_fatal, &$failed ) {
+register_shutdown_function( static function () use ( &$reported_fatal, &$failed, $base_ob ) {
 	if ( $reported_fatal ) { return; }
 	$last = error_get_last();
 	$fatal_types = array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR );
 	if ( is_array( $last ) && in_array( (int) ( $last['type'] ?? 0 ), $fatal_types, true ) ) {
+		while ( ob_get_level() > $base_ob ) { @ob_end_clean(); }
 		$reported_fatal = true;
 		$failed++;
 		echo "FATAL_SHUTDOWN: {$last['message']}\n";
@@ -1406,11 +1412,12 @@ if ( $mode === 'pass' ) {
 		echo 'leaked_ob_fragment';
 		throw new \RuntimeException( 'boom_uncaught_suite_error' );
 	} catch ( \Throwable $e ) {
+		while ( ob_get_level() > $base_ob ) { @ob_end_clean(); }
 		$reported_fatal = true;
 		$failed++;
 		echo 'CAUGHT_THROWABLE:' . $e->getMessage() . "\n";
 	} finally {
-		while ( ob_get_level() > $base_ob ) { ob_end_clean(); }
+		while ( ob_get_level() > $base_ob ) { @ob_end_clean(); }
 	}
 	echo 'OB_BALANCED=' . ( ob_get_level() === $base_ob ? '1' : '0' ) . "\n";
 	exit( $failed > 0 ? 1 : 0 );
@@ -1514,7 +1521,9 @@ PHP;
 				&& UpdateGuard::is_valid_distribution_channel( '' ) === false
 				&& UpdateGuard::is_valid_distribution_channel( 'staging_unknown' ) === false
 				&& UpdateGuard::distribution_channel( 'staging_unknown' ) === ''
-				&& UpdateGuard::should_block_wp_org_updates( 'staging_unknown' ) === true
+				&& UpdateGuard::should_block_wp_org_updates( null, 'staging_unknown' ) === true
+				&& UpdateGuard::should_block_wp_org_updates( array( 'status' => LicenseStatus::FREE ), 'staging_unknown' ) === true
+				&& UpdateGuard::should_block_wp_org_updates( array( 'status' => LicenseStatus::FREE ), UpdateGuard::CHANNEL_WP_ORG_FREE ) === false
 				&& $boot_invalid === null
 				&& FreemiusBootstrap::unavailable_reason() === 'channel_invalid'
 				&& FreemiusBootstrap::init_count() === 0
