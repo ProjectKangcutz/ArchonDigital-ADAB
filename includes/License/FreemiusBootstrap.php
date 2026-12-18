@@ -156,7 +156,10 @@ namespace ArchonDigital\AutoBlog\License {
 				return __( 'Freemius integration is unavailable because product SDK configuration is incomplete (SDK initialization has not completed).', 'archondigital-autoblog' );
 			}
 
-			switch ( self::$unavailable_reason ) {
+			// Ensure reason code is sanitized and non-secret before constructing diagnostic output.
+			$reason = sanitize_key( (string) ( self::$unavailable_reason ?? 'unknown' ) );
+
+			switch ( $reason ) {
 				case 'channel_invalid':
 					return __( 'Freemius integration is unavailable because product SDK configuration is incomplete: invalid distribution channel configuration (ADAB_DISTRIBUTION_CHANNEL must be global_pro, indonesia_pro, or wp_org_free).', 'archondigital-autoblog' );
 
