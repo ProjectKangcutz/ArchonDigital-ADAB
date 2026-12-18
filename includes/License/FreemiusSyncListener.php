@@ -133,6 +133,9 @@ final class FreemiusSyncListener {
 	/**
 	 * Handle Freemius SDK `after_account_plan_sync` native event.
 	 *
+	 * Guarantees Paid, Trial, and Free state transitions are synchronized
+	 * cleanly without triggering start_trial() or unrequested network syncs.
+	 *
 	 * @param mixed ...$args Unused SDK hook payload parameters.
 	 */
 	public static function on_after_account_plan_sync( ...$args ): void {
