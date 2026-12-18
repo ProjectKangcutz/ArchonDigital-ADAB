@@ -1801,8 +1801,8 @@ PHP;
 			&& $sdk_plan_sync->start_trial_calls === 0
 			&& $sdk_plan_sync->sync_licenses_calls === 0
 			&& $real_sync_probe['exit_code'] === 0
-			&& strpos( $real_sync_probe['output'], 'FREEMIUS_SYNC_LISTENER_REAL_SDK_OK=1' ) !== false,
-		'R2-31. after_account_plan_sync syncs Paid/Trial/Free cleanly, preserves active AD state, never calls start_trial/_sync_licenses, and passes real SDK listener probe'
+			&& strpos( $real_sync_probe['output'], 'FREEMIUS_SYNC_REAL_SDK_OK=1' ) !== false,
+		'R2-31. after_account_plan_sync syncs Paid/Trial/Free cleanly, preserves active AD state, never calls start_trial/_sync_licenses, and passes real SDK listener probe. Output: ' . trim( $real_sync_probe['output'] )
 	);
 
 	// R2-32. Production ADAB_RUNNING_TESTS=false subprocess check for invalid channel & Admin handler LogicException guards.

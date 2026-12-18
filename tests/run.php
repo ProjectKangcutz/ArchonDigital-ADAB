@@ -26,10 +26,16 @@ if ( function_exists( 'ob_implicit_flush' ) ) {
 }
 
 $probe_cli_arg = null;
-foreach ( array_slice( $_SERVER['argv'] ?? array(), 1 ) as $cli_arg ) {
-	if ( is_string( $cli_arg ) && strncmp( $cli_arg, '--probe=', 8 ) === 0 ) {
-		$probe_cli_arg = substr( $cli_arg, 8 );
-		break;
+$argv_list = $_SERVER['argv'] ?? array();
+foreach ( $argv_list as $i => $cli_arg ) {
+	if ( is_string( $cli_arg ) ) {
+		if ( strncmp( $cli_arg, '--probe=', 8 ) === 0 ) {
+			$probe_cli_arg = substr( $cli_arg, 8 );
+			break;
+		} elseif ( $cli_arg === '--probe' && isset( $argv_list[ $i + 1 ] ) ) {
+			$probe_cli_arg = (string) $argv_list[ $i + 1 ];
+			break;
+		}
 	}
 }
 
@@ -37,6 +43,12 @@ $real_sdk_isolated_probes = array(
 	'freemius-provider-real-sdk',
 	'freemius-trial-real-sdk',
 	'freemius-sync-listener-real-sdk',
+);
+$GLOBALS['adab_probe_iso_hits'] = array(
+	'pre_option'      => 0,
+	'pre_update'      => 0,
+	'pre_site_option' => 0,
+	'pre_update_site' => 0,
 );
 if ( is_string( $probe_cli_arg ) && in_array( $probe_cli_arg, $real_sdk_isolated_probes, true ) ) {
 	if ( ! isset( $GLOBALS['wp_filter'] ) || ! is_array( $GLOBALS['wp_filter'] ) ) {
@@ -62,6 +74,7 @@ if ( is_string( $probe_cli_arg ) && in_array( $probe_cli_arg, $real_sdk_isolated
 	foreach ( array_keys( $fs_isolated_options ) as $fs_opt_name ) {
 		$GLOBALS['wp_filter'][ 'pre_option_' . $fs_opt_name ][1]['adab_probe_pre_opt'] = array(
 			'function'      => static function () use ( &$fs_isolated_options, $fs_opt_name ) {
+				$GLOBALS['adab_probe_iso_hits']['pre_option']++;
 				$val = $fs_isolated_options[ $fs_opt_name ];
 				return is_object( $val ) ? clone $val : $val;
 			},
@@ -69,6 +82,7 @@ if ( is_string( $probe_cli_arg ) && in_array( $probe_cli_arg, $real_sdk_isolated
 		);
 		$GLOBALS['wp_filter'][ 'pre_update_option_' . $fs_opt_name ][1]['adab_probe_pre_upd'] = array(
 			'function'      => static function ( $new_value, $old_value ) use ( &$fs_isolated_options, $fs_opt_name ) {
+				$GLOBALS['adab_probe_iso_hits']['pre_update']++;
 				$fs_isolated_options[ $fs_opt_name ] = is_object( $new_value ) ? clone $new_value : $new_value;
 				return $old_value;
 			},
@@ -76,6 +90,7 @@ if ( is_string( $probe_cli_arg ) && in_array( $probe_cli_arg, $real_sdk_isolated
 		);
 		$GLOBALS['wp_filter'][ 'pre_site_option_' . $fs_opt_name ][1]['adab_probe_pre_sopt'] = array(
 			'function'      => static function () use ( &$fs_isolated_options, $fs_opt_name ) {
+				$GLOBALS['adab_probe_iso_hits']['pre_site_option']++;
 				$val = $fs_isolated_options[ $fs_opt_name ];
 				return is_object( $val ) ? clone $val : $val;
 			},
@@ -83,6 +98,7 @@ if ( is_string( $probe_cli_arg ) && in_array( $probe_cli_arg, $real_sdk_isolated
 		);
 		$GLOBALS['wp_filter'][ 'pre_update_site_option_' . $fs_opt_name ][1]['adab_probe_pre_supd'] = array(
 			'function'      => static function ( $new_value, $old_value ) use ( &$fs_isolated_options, $fs_opt_name ) {
+				$GLOBALS['adab_probe_iso_hits']['pre_update_site']++;
 				$fs_isolated_options[ $fs_opt_name ] = is_object( $new_value ) ? clone $new_value : $new_value;
 				return $old_value;
 			},
@@ -883,31 +899,54 @@ function run_probe( string $probe ): void {
 		$tamper_decision = \ArchonDigital\AutoBlog\License\EntitlementResolver::from_repository()->resolve();
 		remove_filter( 'pre_option_' . \ArchonDigital\AutoBlog\License\LicenseRepository::OPTION_KEY, $tamper_filter );
 
-		$provider_ok = $provider->is_ready()
-			&& ! empty( $status['ok'] )
-			&& ( $status['status'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::FREE
-			&& ( $status['plan'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::PLAN_FREE
-			&& ! empty( $validate['ok'] )
-			&& ( $validate['status'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::FREE
-			&& empty( $act_key['ok'] )
-			&& ( $act_key['error_code'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::ERROR_INVALID_LICENSE
-			&& ! empty( $deact['ok'] )
-			&& ( $deact['status'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::DEACTIVATED
-			&& ( $deact['remote_slot_released'] ?? true ) === false
-			&& empty( $tamper_decision['is_premium'] )
-			&& ( $tamper_decision['reason'] ?? '' ) === 'freemius_sdk_not_entitled';
+		$check_ready   = $provider->is_ready() ? 1 : 0;
+		$check_status_ok = ! empty( $status['ok'] ) ? 1 : 0;
+		$check_status_val = (string) ( $status['status'] ?? '' );
+		$check_status_free = ( $check_status_val === \ArchonDigital\AutoBlog\License\LicenseStatus::FREE ) ? 1 : 0;
+		$check_plan_free   = ( ( $status['plan'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::PLAN_FREE ) ? 1 : 0;
+		$check_val_ok      = ! empty( $validate['ok'] ) ? 1 : 0;
+		$check_val_free    = ( ( $validate['status'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::FREE ) ? 1 : 0;
+		$check_act_empty   = empty( $act_key['ok'] ) ? 1 : 0;
+		$check_act_err     = ( ( $act_key['error_code'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::ERROR_INVALID_LICENSE ) ? 1 : 0;
+		$check_deact_ok    = ! empty( $deact['ok'] ) ? 1 : 0;
+		$check_deact_st    = ( ( $deact['status'] ?? '' ) === \ArchonDigital\AutoBlog\License\LicenseStatus::DEACTIVATED ) ? 1 : 0;
+		$check_slot_rel    = ( ( $deact['remote_slot_released'] ?? true ) === false ) ? 1 : 0;
+		$check_tamper_prem = empty( $tamper_decision['is_premium'] ) ? 1 : 0;
+		$check_tamper_rsn  = ( ( $tamper_decision['reason'] ?? '' ) === 'freemius_sdk_not_entitled' ) ? 1 : 0;
+
+		$provider_ok = $check_ready
+			&& $check_status_ok
+			&& $check_status_free
+			&& $check_plan_free
+			&& $check_val_ok
+			&& $check_val_free
+			&& $check_act_empty
+			&& $check_act_err
+			&& $check_deact_ok
+			&& $check_deact_st
+			&& $check_slot_rel
+			&& $check_tamper_prem
+			&& $check_tamper_rsn;
 
 		if ( $provider_ok ) {
 			echo "FREEMIUS_PROVIDER_REAL_SDK_OK=1\n";
 		} else {
 			echo sprintf(
-				"FREEMIUS_PROVIDER_REAL_SDK_FAIL provider_behavior ready=%d status=%s validate=%s act_err=%s deact=%s tamper=%s\n",
-				$provider->is_ready() ? 1 : 0,
+				"FREEMIUS_PROVIDER_REAL_SDK_FAIL rdy=%d st_ok=%d st=%s pl=%s val_ok=%d val_st=%s act_emp=%d act_err=%s deact_ok=%d deact_st=%s slot_rel=%d tamp_free=%d tamp_rsn=%s iso_pre=%d\n",
+				$check_ready,
+				$check_status_ok,
 				(string) ( $status['status'] ?? '' ),
+				(string) ( $status['plan'] ?? '' ),
+				$check_val_ok,
 				(string) ( $validate['status'] ?? '' ),
+				$check_act_empty,
 				(string) ( $act_key['error_code'] ?? '' ),
+				$check_deact_ok,
 				(string) ( $deact['status'] ?? '' ),
-				(string) ( $tamper_decision['reason'] ?? '' )
+				$check_slot_rel,
+				$check_tamper_prem,
+				(string) ( $tamper_decision['reason'] ?? '' ),
+				(int) ( $GLOBALS['adab_probe_iso_hits']['pre_option'] ?? 0 )
 			);
 			$GLOBALS['adab_probe_exit_code'] = 1;
 		}
@@ -979,26 +1018,38 @@ function run_probe( string $probe ): void {
 			$req           = $trial_service->request_trial();
 			$ent           = \ArchonDigital\AutoBlog\License\EntitlementResolver::from_repository()->resolve();
 
-			$ok = $elig['sdk_ready'] === true
-				&& $elig['eligible'] === false
-				&& $elig['reason'] === 'not_opted_in'
-				&& ( $summary['ui_state'] ?? '' ) === 'not_opted_in'
-				&& ( $summary['trial_active'] ?? true ) === false
-				&& empty( $req['ok'] )
-				&& ( $req['reason'] ?? '' ) === 'not_opted_in'
-				&& empty( $ent['is_premium'] );
+			$check_ready  = ! empty( $elig['sdk_ready'] ) ? 1 : 0;
+			$check_elig   = ( isset( $elig['eligible'] ) && $elig['eligible'] === false ) ? 1 : 0;
+			$check_reason = ( ( $elig['reason'] ?? '' ) === 'not_opted_in' ) ? 1 : 0;
+			$check_ui     = ( ( $summary['ui_state'] ?? '' ) === 'not_opted_in' ) ? 1 : 0;
+			$check_tr_act = ( isset( $summary['trial_active'] ) && $summary['trial_active'] === false ) ? 1 : 0;
+			$check_req_emp= empty( $req['ok'] ) ? 1 : 0;
+			$check_req_rsn= ( ( $req['reason'] ?? '' ) === 'not_opted_in' ) ? 1 : 0;
+			$check_ent_prem= empty( $ent['is_premium'] ) ? 1 : 0;
+
+			$ok = $check_ready
+				&& $check_elig
+				&& $check_reason
+				&& $check_ui
+				&& $check_tr_act
+				&& $check_req_emp
+				&& $check_req_rsn
+				&& $check_ent_prem;
 
 			if ( $ok ) {
 				echo "FREEMIUS_TRIAL_REAL_SDK_OK=1\n";
 			} else {
 				echo sprintf(
-					"FREEMIUS_TRIAL_REAL_SDK_FAIL trial_service_behavior sdk_ready=%d elig=%d reason=%s ui_state=%s req_reason=%s premium=%d\n",
-					! empty( $elig['sdk_ready'] ) ? 1 : 0,
-					! empty( $elig['eligible'] ) ? 1 : 0,
+					"FREEMIUS_TRIAL_REAL_SDK_FAIL rdy=%d elig=%d rsn=%s ui=%s tr_act=%s req_emp=%d req_rsn=%s prem=%d iso_pre=%d\n",
+					$check_ready,
+					$check_elig,
 					(string) ( $elig['reason'] ?? '' ),
 					(string) ( $summary['ui_state'] ?? '' ),
+					isset( $summary['trial_active'] ) ? ( $summary['trial_active'] ? '1' : '0' ) : 'null',
+					$check_req_emp,
 					(string) ( $req['reason'] ?? '' ),
-					! empty( $ent['is_premium'] ) ? 1 : 0
+					! empty( $ent['is_premium'] ) ? 1 : 0,
+					(int) ( $GLOBALS['adab_probe_iso_hits']['pre_option'] ?? 0 )
 				);
 				$GLOBALS['adab_probe_exit_code'] = 1;
 			}
