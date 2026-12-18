@@ -1855,7 +1855,7 @@ PHP;
 	$runner->assert(
 		$empty_ch_boot === null
 			&& FreemiusBootstrap::unavailable_reason() === 'channel_invalid'
-			&& strpos( $empty_ch_diag, 'channel_invalid' ) !== false || strpos( $empty_ch_diag, 'invalid distribution channel' ) !== false
+			&& ( strpos( $empty_ch_diag, 'channel_invalid' ) !== false || strpos( $empty_ch_diag, 'invalid distribution channel' ) !== false )
 			&& ( $empty_ch_elig['reason'] ?? '' ) === 'channel_invalid'
 			&& ! empty( $repeat_sync_1['ok'] )
 			&& ! empty( $repeat_sync_2['ok'] )
