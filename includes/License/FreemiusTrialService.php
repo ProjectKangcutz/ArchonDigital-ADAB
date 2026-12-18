@@ -174,8 +174,9 @@ final class FreemiusTrialService {
 	 * }
 	 */
 	public function check_eligibility( bool $ignore_lock = false, bool $allow_plan_sync = true ): array {
-		$channel = FreemiusBootstrap::resolve_channel( $this->channel_override );
-		$now_ts  = $this->now();
+		$is_valid_channel = FreemiusBootstrap::is_valid_channel( $this->channel_override );
+		$channel          = $is_valid_channel ? FreemiusBootstrap::resolve_channel( $this->channel_override ) : '';
+		$now_ts           = $this->now();
 
 		$base = array(
 			'eligible'              => false,
@@ -194,6 +195,12 @@ final class FreemiusTrialService {
 			'sdk_ready'             => false,
 		);
 
+		if ( ! $is_valid_channel ) {
+			$base['reason']  = 'channel_invalid';
+			$base['message'] = __( 'Invalid distribution channel configuration. Cardless trial availability cannot be evaluated.', 'archondigital-autoblog' );
+			return $base;
+		}
+
 		if ( $channel === UpdateGuard::CHANNEL_INDONESIA_PRO ) {
 			$base['reason']  = 'channel_indonesia_pro_isolated';
 			$base['message'] = __( 'Freemius native trials are isolated on the Indonesia Pro channel.', 'archondigital-autoblog' );
@@ -209,7 +216,7 @@ final class FreemiusTrialService {
 		$sdk = $this->resolve_sdk();
 		if ( $sdk === null ) {
 			$base['reason']  = 'sdk_unavailable';
-			$base['message'] = __( 'Freemius SDK or public key configuration is unavailable on this site.', 'archondigital-autoblog' );
+			$base['message'] = $this->create_freemius_provider()->unavailable_diagnostic_reason();
 			return $base;
 		}
 
@@ -303,13 +310,48 @@ final class FreemiusTrialService {
 			return $base;
 		}
 
-		$local_entitlement = $this->resolver->resolve();
+		$local_entitlement  = $this->resolver->resolve();
+		$persisted          = $this->repository->get();
+		$persisted_provider = LicenseStatus::migrate_legacy_provider( (string) ( $persisted['provider'] ?? LicenseStatus::PROVIDER_NONE ) );
+		$persisted_status   = LicenseStatus::normalize_status( (string) ( $persisted['status'] ?? LicenseStatus::FREE ) );
+		$persisted_hash     = ( isset( $persisted['site_hash'] ) && is_string( $persisted['site_hash'] ) && $persisted['site_hash'] !== '' )
+			? $persisted['site_hash']
+			: $this->current_site_hash();
+		$has_protected_tok  = $persisted_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL
+			&& ( $this->repository->has_encrypted_instance_token( $this->current_site_hash() )
+				|| $this->repository->has_encrypted_instance_token( $persisted_hash ) );
+
+		$is_existing_protected = $persisted_provider === LicenseStatus::PROVIDER_WOOCOMMERCE
+			|| ( $persisted_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL
+				&& ( LicenseStatus::is_entitling_status( $persisted_status )
+					|| $persisted_status === LicenseStatus::DEACTIVATION_PENDING
+					|| $has_protected_tok
+					|| ! empty( $local_entitlement['is_premium'] ) ) );
+
+		if ( $is_existing_protected ) {
+			if ( ! empty( $local_entitlement['is_premium'] ) && $persisted_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL ) {
+				$base['is_paying'] = true;
+			}
+			$base['reason']  = 'existing_provider_protected';
+			$base['message'] = $persisted_provider === LicenseStatus::PROVIDER_WOOCOMMERCE
+				? __( 'A preserved legacy WooCommerce license record exists on this site. Activate or re-claim a paid license instead of starting a trial.', 'archondigital-autoblog' )
+				: __( 'An active or protected ArchonDigital license record exists on this site. Trial start is disabled to preserve your existing license.', 'archondigital-autoblog' );
+			return $base;
+		}
+
 		if (
-			! empty( $local_entitlement['is_premium'] )
-			&& ( $local_entitlement['provider'] ?? '' ) === LicenseStatus::PROVIDER_ARCHONDIGITAL
+			$persisted_status === LicenseStatus::UNKNOWN
+			|| ( $local_entitlement['status'] ?? '' ) === LicenseStatus::UNKNOWN
 		) {
-			$base['reason']  = 'already_paid';
-			$base['message'] = __( 'An active ArchonDigital license is already active on this site.', 'archondigital-autoblog' );
+			$base['reason']  = 'remote_sync_unverified';
+			$base['message'] = __( 'Remote license verification is incomplete (unverified entitlement state). Synchronize your Freemius license status before starting a trial.', 'archondigital-autoblog' );
+			return $base;
+		}
+
+		if ( $persisted_provider === LicenseStatus::PROVIDER_FREEMIUS && $persisted_status === LicenseStatus::PENDING ) {
+			$base['is_pending_activation'] = true;
+			$base['reason']                = 'pending_activation';
+			$base['message']               = __( 'Please confirm your Freemius activation email before starting a trial.', 'archondigital-autoblog' );
 			return $base;
 		}
 
@@ -585,17 +627,18 @@ final class FreemiusTrialService {
 	public function get_status_summary(): array {
 		// Read-only admin GET status rendering uses cached SDK plans ($allow_plan_sync = false)
 		// to avoid redundant network plan sync calls and gracefully handle uninitialized plan state.
-		$eligibility = $this->check_eligibility( false, false );
-		$channel     = $eligibility['channel'];
-		$now_ts      = $this->now();
-		$fm_provider = $this->create_freemius_provider();
+		$eligibility      = $this->check_eligibility( false, false );
+		$is_valid_channel = FreemiusBootstrap::is_valid_channel( $this->channel_override );
+		$channel          = $eligibility['channel'];
+		$now_ts           = $this->now();
+		$fm_provider      = $this->create_freemius_provider();
 
 		$sdk            = $this->resolve_sdk();
 		$trial_ends     = null;
 		$trial_plan_id  = '';
 		$remaining_text = '';
 
-		if ( $sdk !== null && $channel !== UpdateGuard::CHANNEL_INDONESIA_PRO ) {
+		if ( $sdk !== null && $is_valid_channel && $channel === UpdateGuard::CHANNEL_GLOBAL_PRO ) {
 			try {
 				$site = method_exists( $sdk, 'get_site' ) ? $sdk->get_site() : null;
 				if ( is_object( $site ) ) {
@@ -614,8 +657,10 @@ final class FreemiusTrialService {
 			}
 		}
 
-		$entitlement = $this->resolver->resolve();
-		$is_trial_ok = $eligibility['trial_active']
+		$persisted        = $this->repository->get();
+		$persisted_status = LicenseStatus::normalize_status( (string) ( $persisted['status'] ?? LicenseStatus::FREE ) );
+		$entitlement      = $this->resolver->resolve();
+		$is_trial_ok      = $eligibility['trial_active']
 			&& $trial_plan_id === FreemiusLicenseProvider::PREMIUM_PLAN_ID
 			&& $trial_ends !== null;
 
@@ -629,7 +674,9 @@ final class FreemiusTrialService {
 		}
 
 		$ui_state = 'ineligible';
-		if ( $channel !== UpdateGuard::CHANNEL_GLOBAL_PRO ) {
+		if ( ! $is_valid_channel || $eligibility['reason'] === 'channel_invalid' ) {
+			$ui_state = 'channel_invalid';
+		} elseif ( $channel !== UpdateGuard::CHANNEL_GLOBAL_PRO ) {
 			$ui_state = 'isolated';
 		} elseif (
 			! $eligibility['sdk_ready']
@@ -642,21 +689,36 @@ final class FreemiusTrialService {
 			$ui_state = 'sdk_unavailable';
 		} elseif ( $is_trial_ok ) {
 			$ui_state = 'trial_active';
-		} elseif ( $eligibility['is_paying'] ) {
-			$ui_state = 'paid_active';
-		} elseif ( in_array( $eligibility['reason'], array( 'not_opted_in', 'anonymous_mode', 'pending_activation' ), true ) ) {
+		} elseif ( $eligibility['reason'] === 'pending_activation' ) {
+			$ui_state = 'pending_activation';
+		} elseif ( in_array( $eligibility['reason'], array( 'not_opted_in', 'anonymous_mode' ), true ) ) {
 			$ui_state = 'not_opted_in';
+		} elseif ( $eligibility['is_paying'] || $eligibility['reason'] === 'already_paid' ) {
+			$ui_state = 'paid_active';
+		} elseif ( $eligibility['reason'] === 'existing_provider_protected' ) {
+			$ui_state = 'existing_provider_protected';
+		} elseif ( $eligibility['reason'] === 'remote_sync_unverified' ) {
+			$ui_state = 'remote_sync_unverified';
+		} elseif (
+			$eligibility['reason'] === 'trial_already_utilized'
+			|| $persisted_status === LicenseStatus::TRIAL_EXPIRED
+			|| ( $eligibility['trial_active'] && ! $is_trial_ok )
+		) {
+			$ui_state = 'trial_expired';
 		} elseif ( $eligibility['reason'] === 'trial_start_in_progress' ) {
 			$ui_state = 'in_progress';
 		} elseif ( $eligibility['eligible'] ) {
 			$ui_state = 'eligible';
 		}
 
+		$can_urls = $is_valid_channel && $channel === UpdateGuard::CHANNEL_GLOBAL_PRO && $fm_provider->is_ready();
+
 		return array(
 			'ui_state'              => $ui_state,
 			'eligible'              => $eligibility['eligible'],
 			'reason'                => $eligibility['reason'],
 			'message'               => $eligibility['message'],
+			'diagnostic_message'    => ! $eligibility['sdk_ready'] ? $fm_provider->unavailable_diagnostic_reason() : '',
 			'channel'               => $channel,
 			'sdk_ready'             => $eligibility['sdk_ready'],
 			'is_opted_in'           => $eligibility['is_opted_in'],
@@ -671,9 +733,9 @@ final class FreemiusTrialService {
 			'trial_plan_id'         => $trial_plan_id,
 			'trial_ends'            => $trial_ends,
 			'remaining_display'     => $remaining_text,
-			'activation_url'        => $channel === UpdateGuard::CHANNEL_GLOBAL_PRO ? $fm_provider->get_activation_url() : '',
-			'upgrade_url'           => $channel === UpdateGuard::CHANNEL_GLOBAL_PRO ? $fm_provider->get_upgrade_url() : '',
-			'account_url'           => $channel === UpdateGuard::CHANNEL_GLOBAL_PRO ? $fm_provider->get_account_url() : '',
+			'activation_url'        => $can_urls ? $fm_provider->get_activation_url() : '',
+			'upgrade_url'           => $can_urls ? $fm_provider->get_upgrade_url() : '',
+			'account_url'           => $can_urls ? $fm_provider->get_account_url() : '',
 			'entitlement_status'    => (string) ( $entitlement['status'] ?? LicenseStatus::FREE ),
 		);
 	}
@@ -974,6 +1036,10 @@ final class FreemiusTrialService {
 	}
 
 	private function resolve_sdk(): ?object {
+		if ( ! FreemiusBootstrap::is_valid_channel( $this->channel_override ) ) {
+			return null;
+		}
+
 		if ( FreemiusBootstrap::resolve_channel( $this->channel_override ) === UpdateGuard::CHANNEL_INDONESIA_PRO ) {
 			return null;
 		}
@@ -1215,11 +1281,14 @@ final class FreemiusTrialService {
 
 	private function error_code_for_reason( string $reason ): string {
 		switch ( $reason ) {
+			case 'channel_invalid':
 			case 'channel_indonesia_pro_isolated':
 			case 'channel_not_global_pro':
 			case 'sdk_unavailable':
 				return LicenseStatus::ERROR_PROVIDER_UNAVAILABLE;
 
+			case 'remote_sync_unverified':
+			case 'pending_activation':
 			case 'post_start_trial_inactive':
 			case 'post_start_product_mismatch':
 			case 'post_start_site_inactive':

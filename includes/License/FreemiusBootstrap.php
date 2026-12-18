@@ -63,6 +63,10 @@ namespace ArchonDigital\AutoBlog\License {
 			self::$initialized = true;
 
 			$channel = self::resolve_channel();
+			if ( $channel === '' ) {
+				self::$unavailable_reason = 'channel_invalid';
+				return null;
+			}
 			if ( $channel === UpdateGuard::CHANNEL_INDONESIA_PRO ) {
 				self::$unavailable_reason = 'channel_indonesia_pro_isolated';
 				return null;
@@ -149,37 +153,53 @@ namespace ArchonDigital\AutoBlog\License {
 			}
 
 			if ( ! self::$initialized && self::$unavailable_reason === null ) {
-				return __( 'Freemius SDK has not been initialized yet.', 'archondigital-autoblog' );
+				return __( 'Freemius integration is unavailable because product SDK configuration is incomplete (SDK initialization has not completed).', 'archondigital-autoblog' );
 			}
 
 			switch ( self::$unavailable_reason ) {
+				case 'channel_invalid':
+					return __( 'Freemius integration is unavailable because product SDK configuration is incomplete: invalid distribution channel configuration (ADAB_DISTRIBUTION_CHANNEL must be global_pro, indonesia_pro, or wp_org_free).', 'archondigital-autoblog' );
+
 				case 'channel_indonesia_pro_isolated':
 					return __( 'Freemius SDK is isolated on the Indonesia Pro channel.', 'archondigital-autoblog' );
 
 				case 'public_key_missing':
-					return __( 'ADAB_FREEMIUS_PUBLIC_KEY is missing. Define ADAB_FREEMIUS_PUBLIC_KEY in wp-config.php or environment configuration.', 'archondigital-autoblog' );
+					return __( 'Freemius integration is unavailable because product SDK configuration is incomplete: ADAB_FREEMIUS_PUBLIC_KEY is missing. Define ADAB_FREEMIUS_PUBLIC_KEY in wp-config.php or environment configuration.', 'archondigital-autoblog' );
 
 				case 'public_key_invalid':
-					return __( 'ADAB_FREEMIUS_PUBLIC_KEY format is invalid (expected a pk_... Freemius public key).', 'archondigital-autoblog' );
+					return __( 'Freemius integration is unavailable because product SDK configuration is incomplete: ADAB_FREEMIUS_PUBLIC_KEY is malformed (expected a pk_... Freemius public key).', 'archondigital-autoblog' );
 
 				case 'sdk_file_missing':
-					return __( 'Freemius SDK bootstrap file (vendor/freemius/start.php) is missing or unreadable.', 'archondigital-autoblog' );
+					return __( 'Freemius integration is unavailable because product SDK configuration is incomplete: Freemius SDK source (vendor/freemius/start.php) is unavailable or unreadable.', 'archondigital-autoblog' );
 
 				case 'sdk_load_failed':
-					return __( 'Freemius SDK bootstrap file failed to load cleanly.', 'archondigital-autoblog' );
+					return __( 'Freemius integration is unavailable because product SDK configuration is incomplete: Freemius SDK source (vendor/freemius/start.php) failed to load cleanly.', 'archondigital-autoblog' );
 
 				case 'fs_dynamic_init_missing':
-					return __( 'Freemius SDK loaded, but fs_dynamic_init() is unavailable.', 'archondigital-autoblog' );
+					return __( 'Freemius integration is unavailable because product SDK configuration is incomplete: Freemius SDK source loaded, but fs_dynamic_init() is unavailable.', 'archondigital-autoblog' );
 
 				case 'sdk_init_exception':
-					return __( 'Freemius SDK initialization threw an exception and failed closed.', 'archondigital-autoblog' );
+					return __( 'Freemius integration is unavailable because product SDK configuration is incomplete: Freemius SDK initialization failed closed with an unexpected exception.', 'archondigital-autoblog' );
 
 				case 'sdk_returned_non_object':
-					return __( 'Freemius SDK initialization returned an invalid non-object handle.', 'archondigital-autoblog' );
+					return __( 'Freemius integration is unavailable because product SDK configuration is incomplete: Freemius SDK initialization failed to return a valid SDK instance.', 'archondigital-autoblog' );
 
 				default:
-					return __( 'Freemius SDK is currently unavailable.', 'archondigital-autoblog' );
+					return __( 'Freemius integration is unavailable because product SDK configuration is incomplete.', 'archondigital-autoblog' );
 			}
+		}
+
+		public static function is_valid_channel( ?string $channel_override = null ): bool {
+			$effective_override = null;
+			if ( EntitlementResolver::can_create_test_fixture() ) {
+				if ( $channel_override !== null ) {
+					$effective_override = $channel_override;
+				} elseif ( self::$test_channel_override !== null ) {
+					$effective_override = self::$test_channel_override;
+				}
+			}
+
+			return UpdateGuard::is_valid_distribution_channel( $effective_override );
 		}
 
 		public static function resolve_channel( ?string $channel_override = null ): string {
@@ -218,7 +238,7 @@ namespace ArchonDigital\AutoBlog\License {
 			?string $public_key_override = null
 		): ?array {
 			$channel = self::resolve_channel( $channel_override );
-			if ( $channel === UpdateGuard::CHANNEL_INDONESIA_PRO ) {
+			if ( $channel === '' || $channel === UpdateGuard::CHANNEL_INDONESIA_PRO ) {
 				return null;
 			}
 

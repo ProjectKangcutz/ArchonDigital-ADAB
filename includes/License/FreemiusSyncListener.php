@@ -3,8 +3,9 @@
  * Native Freemius SDK Event Synchronization Listener (Stage 8C-3C.4).
  *
  * Bridges Freemius WordPress SDK 2.13.5 native lifecycle events
- * (`after_license_change` and `after_account_connection`) into AutoBlog's
- * canonical `LicenseManager` + `LicenseRepository` + `EntitlementResolver` pipeline.
+ * (`after_license_change`, `after_account_connection`, and `after_account_plan_sync`)
+ * into AutoBlog's canonical `LicenseManager` + `LicenseRepository` +
+ * `EntitlementResolver` pipeline.
  *
  * Security & SDK contract invariants:
  * - Attaches at most once per SDK object instance (idempotent via object-id tracking).
@@ -80,8 +81,13 @@ final class FreemiusSyncListener {
 	 * Uses verified public Freemius SDK 2.13.5 `Freemius::add_action()` API for:
 	 * - `after_license_change`
 	 * - `after_account_connection`
+	 * - `after_account_plan_sync`
 	 */
 	public static function attach_to_sdk( object $sdk ): bool {
+		if ( ! FreemiusBootstrap::is_valid_channel() ) {
+			return false;
+		}
+
 		if ( FreemiusBootstrap::resolve_channel() === UpdateGuard::CHANNEL_INDONESIA_PRO ) {
 			return false;
 		}
@@ -99,6 +105,7 @@ final class FreemiusSyncListener {
 
 		$sdk->add_action( 'after_license_change', array( self::class, 'on_after_license_change' ), 10, 2 );
 		$sdk->add_action( 'after_account_connection', array( self::class, 'on_after_account_connection' ), 10, 2 );
+		$sdk->add_action( 'after_account_plan_sync', array( self::class, 'on_after_account_plan_sync' ), 10, 2 );
 
 		return true;
 	}
@@ -121,6 +128,16 @@ final class FreemiusSyncListener {
 	public static function on_after_account_connection( ...$args ): void {
 		unset( $args );
 		self::sync_from_event( 'after_account_connection' );
+	}
+
+	/**
+	 * Handle Freemius SDK `after_account_plan_sync` native event.
+	 *
+	 * @param mixed ...$args Unused SDK hook payload parameters.
+	 */
+	public static function on_after_account_plan_sync( ...$args ): void {
+		unset( $args );
+		self::sync_from_event( 'after_account_plan_sync' );
 	}
 
 	/**
@@ -155,8 +172,19 @@ final class FreemiusSyncListener {
 		self::$in_flight = true;
 
 		try {
-			$channel = ( $channel_override !== null && EntitlementResolver::can_create_test_fixture() )
-				? UpdateGuard::distribution_channel( $channel_override )
+			$effective_override = ( $channel_override !== null && EntitlementResolver::can_create_test_fixture() )
+				? $channel_override
+				: null;
+
+			if ( ! FreemiusBootstrap::is_valid_channel( $effective_override ) ) {
+				return array(
+					'ok'     => false,
+					'reason' => 'channel_invalid',
+				);
+			}
+
+			$channel = $effective_override !== null
+				? UpdateGuard::distribution_channel( $effective_override )
 				: FreemiusBootstrap::resolve_channel();
 
 			if ( $channel === UpdateGuard::CHANNEL_INDONESIA_PRO ) {

@@ -18,6 +18,13 @@ if ( php_sapi_name() !== 'cli' ) {
 	exit;
 }
 
+error_reporting( E_ALL );
+ini_set( 'display_errors', '1' );
+ini_set( 'display_startup_errors', '1' );
+if ( function_exists( 'ob_implicit_flush' ) ) {
+	ob_implicit_flush( true );
+}
+
 require_once __DIR__ . '/bootstrap.php';
 
 use ArchonDigital\AutoBlog\Admin\Admin;
@@ -27,6 +34,21 @@ $options = getopt( '', array( 'probe:' ) );
 if ( isset( $options['probe'] ) ) {
 	run_probe( $options['probe'] );
 	exit( 0 );
+}
+
+/**
+ * Execute a CLI test subprocess and return both exit code and captured output.
+ *
+ * @return array{exit_code:int,output:string}
+ */
+function adab_run_test_subprocess( string $command ): array {
+	$lines     = array();
+	$exit_code = 1;
+	exec( $command, $lines, $exit_code );
+	return array(
+		'exit_code' => (int) $exit_code,
+		'output'    => implode( "\n", $lines ),
+	);
 }
 
 final class TestRunner {
@@ -39,10 +61,17 @@ final class TestRunner {
 	public $failures = array();
 	/** @var string */
 	private $suite = '';
+	/** @var int */
+	private $baseline_ob_level = 0;
+
+	public function __construct( int $baseline_ob_level = 0 ) {
+		$this->baseline_ob_level = $baseline_ob_level;
+	}
 
 	public function suite( string $name ): void {
 		$this->suite = $name;
 		echo "\n== {$name} ==\n";
+		$this->flush_cli();
 	}
 
 	public function assert( bool $condition, string $name ): void {
@@ -54,6 +83,7 @@ final class TestRunner {
 			$this->failures[] = "[{$this->suite}] {$name}";
 			echo "  FAIL  {$name}\n";
 		}
+		$this->flush_cli();
 	}
 
 	/** @param mixed $expected @param mixed $actual */
@@ -64,13 +94,29 @@ final class TestRunner {
 		);
 	}
 
+	public function record_failure( string $label, string $detail = '' ): void {
+		$this->failed++;
+		$suite_tag        = $this->suite !== '' ? $this->suite : 'runner';
+		$entry            = $detail !== '' ? "[{$suite_tag}] {$label}: {$detail}" : "[{$suite_tag}] {$label}";
+		$this->failures[] = $entry;
+		echo "  FAIL  {$entry}\n";
+		$this->flush_cli();
+	}
+
 	public function summary(): int {
 		echo "\n----------------------------------------\n";
 		echo "Passed: {$this->passed}  Failed: {$this->failed}\n";
 		foreach ( $this->failures as $failure ) {
 			echo "  FAILED: {$failure}\n";
 		}
+		$this->flush_cli();
 		return $this->failed === 0 ? 0 : 1;
+	}
+
+	private function flush_cli(): void {
+		if ( ob_get_level() === $this->baseline_ob_level && function_exists( 'flush' ) ) {
+			@flush();
+		}
 	}
 }
 
@@ -926,14 +972,17 @@ function run_probe( string $probe ): void {
 		// Calling register() again must remain idempotent (still 1 attached SDK).
 		\ArchonDigital\AutoBlog\License\FreemiusSyncListener::register();
 
-		$lic_tag = method_exists( $sdk, 'get_action_tag' ) ? $sdk->get_action_tag( 'after_license_change' ) : '';
-		$acc_tag = method_exists( $sdk, 'get_action_tag' ) ? $sdk->get_action_tag( 'after_account_connection' ) : '';
+		$lic_tag  = method_exists( $sdk, 'get_action_tag' ) ? $sdk->get_action_tag( 'after_license_change' ) : '';
+		$acc_tag  = method_exists( $sdk, 'get_action_tag' ) ? $sdk->get_action_tag( 'after_account_connection' ) : '';
+		$plan_tag = method_exists( $sdk, 'get_action_tag' ) ? $sdk->get_action_tag( 'after_account_plan_sync' ) : '';
 
 		$attached_ok = \ArchonDigital\AutoBlog\License\FreemiusSyncListener::attached_count_for_testing() === 1
 			&& $lic_tag !== ''
 			&& has_action( $lic_tag, array( \ArchonDigital\AutoBlog\License\FreemiusSyncListener::class, 'on_after_license_change' ) ) !== false
 			&& $acc_tag !== ''
 			&& has_action( $acc_tag, array( \ArchonDigital\AutoBlog\License\FreemiusSyncListener::class, 'on_after_account_connection' ) ) !== false
+			&& $plan_tag !== ''
+			&& has_action( $plan_tag, array( \ArchonDigital\AutoBlog\License\FreemiusSyncListener::class, 'on_after_account_plan_sync' ) ) !== false
 			&& \ArchonDigital\AutoBlog\License\FreemiusBootstrap::init_count() === 1;
 
 		$sync_wp_org = \ArchonDigital\AutoBlog\License\FreemiusSyncListener::sync_from_event(
@@ -943,9 +992,18 @@ function run_probe( string $probe ): void {
 			\ArchonDigital\AutoBlog\License\UpdateGuard::CHANNEL_WP_ORG_FREE
 		);
 
+		$sync_invalid = \ArchonDigital\AutoBlog\License\FreemiusSyncListener::sync_from_event(
+			'after_account_plan_sync',
+			null,
+			null,
+			'bogus_channel'
+		);
+
 		$ok = $attached_ok
 			&& empty( $sync_wp_org['ok'] )
 			&& ( $sync_wp_org['reason'] ?? '' ) === 'channel_not_global_pro'
+			&& empty( $sync_invalid['ok'] )
+			&& ( $sync_invalid['reason'] ?? '' ) === 'channel_invalid'
 			&& \ArchonDigital\AutoBlog\License\FreemiusBootstrap::init_count() === 1;
 
 		echo $ok ? "FREEMIUS_SYNC_REAL_SDK_OK=1\n" : "FREEMIUS_SYNC_REAL_SDK_FAIL\n";
@@ -958,12 +1016,80 @@ function run_probe( string $probe ): void {
 echo "ArchonDigital AutoBlog — Stage 1–7 test suite\n";
 echo 'PHP ' . PHP_VERSION . ' | WordPress ' . get_bloginfo( 'version' ) . "\n";
 
-$runner = new TestRunner();
+$runner_baseline_ob   = ob_get_level();
+$runner               = new TestRunner( $runner_baseline_ob );
+$runner_completed     = false;
+$runner_current_suite = 'bootstrap';
+$runner_in_throwable  = false;
+
+register_shutdown_function(
+	static function () use ( &$runner_completed, &$runner_current_suite, $runner_baseline_ob, &$runner_in_throwable, $runner ): void {
+		while ( ob_get_level() > $runner_baseline_ob ) {
+			@ob_end_clean();
+		}
+
+		if ( $runner_completed ) {
+			return;
+		}
+
+		$last_err   = error_get_last();
+		$fatal_mask = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR | E_RECOVERABLE_ERROR;
+		$is_fatal   = is_array( $last_err ) && ( ( (int) ( $last_err['type'] ?? 0 ) & $fatal_mask ) !== 0 );
+
+		if ( ! $runner_in_throwable ) {
+			if ( $is_fatal ) {
+				$detail = sprintf(
+					'%s in %s:%d',
+					(string) ( $last_err['message'] ?? 'Unknown fatal error' ),
+					(string) ( $last_err['file'] ?? 'unknown' ),
+					(int) ( $last_err['line'] ?? 0 )
+				);
+				$runner->record_failure( "Fatal PHP error in {$runner_current_suite}", $detail );
+				fwrite( STDERR, "\n[TEST RUNNER FATAL] {$runner_current_suite}: {$detail}\n" );
+			} else {
+				$runner->record_failure( "Unexpected early termination in {$runner_current_suite}" );
+				fwrite( STDERR, "\n[TEST RUNNER ABORT] Unexpected early termination in {$runner_current_suite}\n" );
+			}
+		}
+
+		$runner->summary();
+	}
+);
 
 $suites = glob( __DIR__ . '/unit/*.php' );
+if ( ! is_array( $suites ) ) {
+	$suites = array();
+}
 sort( $suites );
+
 foreach ( $suites as $suite_file ) {
-	require $suite_file;
+	$suite_label          = basename( $suite_file );
+	$runner_current_suite = $suite_label;
+	$suite_ob_baseline    = ob_get_level();
+
+	try {
+		require $suite_file;
+	} catch ( \Throwable $e ) {
+		$runner_in_throwable = true;
+		while ( ob_get_level() > $suite_ob_baseline ) {
+			@ob_end_clean();
+		}
+		$detail = sprintf(
+			'%s: %s in %s:%d',
+			get_class( $e ),
+			$e->getMessage(),
+			$e->getFile(),
+			$e->getLine()
+		);
+		$runner->record_failure( "Uncaught Throwable in {$suite_label}", $detail );
+		fwrite( STDERR, "\n[SUITE EXCEPTION] {$suite_label}: {$detail}\n" );
+		$runner_in_throwable = false;
+	} finally {
+		while ( ob_get_level() > $suite_ob_baseline ) {
+			@ob_end_clean();
+		}
+	}
 }
 
+$runner_completed = true;
 exit( $runner->summary() );

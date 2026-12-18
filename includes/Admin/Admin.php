@@ -1478,15 +1478,16 @@ final class Admin {
 			);
 		}
 
+		$channel = self::resolve_validated_channel( $channel_override, $is_test_ctx );
+		if ( $channel === null ) {
+			return self::reject_invalid_channel_post( $exit_after_redirect, $is_test_ctx );
+		}
+
 		$provider = isset( $_POST['provider'] ) ? sanitize_key( wp_unslash( $_POST['provider'] ) ) : '';
 		$provider = LicenseStatus::migrate_legacy_provider( $provider );
 		$raw_key  = isset( $_POST['license_key'] ) && is_string( $_POST['license_key'] )
 			? trim( sanitize_text_field( (string) wp_unslash( $_POST['license_key'] ) ) )
 			: '';
-
-		$channel = ( $channel_override !== null && $is_test_ctx )
-			? UpdateGuard::distribution_channel( $channel_override )
-			: UpdateGuard::distribution_channel();
 
 		$notice_type    = 'error';
 		$notice_message = '';
@@ -1495,6 +1496,8 @@ final class Admin {
 		try {
 			if ( ! in_array( $provider, LicenseStatus::ACTIVE_PROVIDERS, true ) ) {
 				$notice_message = __( 'Unsupported license provider selected.', 'archondigital-autoblog' );
+			} elseif ( $provider === LicenseStatus::PROVIDER_ARCHONDIGITAL && $channel !== UpdateGuard::CHANNEL_INDONESIA_PRO ) {
+				$notice_message = __( 'ArchonDigital (IDR) license activation is only available on the Indonesia Pro distribution channel.', 'archondigital-autoblog' );
 			} elseif ( $provider === LicenseStatus::PROVIDER_FREEMIUS ) {
 				if ( $channel === UpdateGuard::CHANNEL_INDONESIA_PRO ) {
 					$notice_message = __( 'Freemius provider is isolated on the Indonesia Pro channel. Use an ArchonDigital license key instead.', 'archondigital-autoblog' );
@@ -1661,9 +1664,10 @@ final class Admin {
 			);
 		}
 
-		$channel = ( $channel_override !== null && $is_test_ctx )
-			? UpdateGuard::distribution_channel( $channel_override )
-			: UpdateGuard::distribution_channel();
+		$channel = self::resolve_validated_channel( $channel_override, $is_test_ctx );
+		if ( $channel === null ) {
+			return self::reject_invalid_channel_post( $exit_after_redirect, $is_test_ctx );
+		}
 
 		$manager      = ( $manager_override !== null && $is_test_ctx )
 			? $manager_override
@@ -1753,9 +1757,10 @@ final class Admin {
 			);
 		}
 
-		$channel = ( $channel_override !== null && $is_test_ctx )
-			? UpdateGuard::distribution_channel( $channel_override )
-			: UpdateGuard::distribution_channel();
+		$channel = self::resolve_validated_channel( $channel_override, $is_test_ctx );
+		if ( $channel === null ) {
+			return self::reject_invalid_channel_post( $exit_after_redirect, $is_test_ctx );
+		}
 
 		$manager      = ( $manager_override !== null && $is_test_ctx )
 			? $manager_override
@@ -1811,8 +1816,20 @@ final class Admin {
 
 	/**
 	 * Execute the trial start POST flow with optional CLI-only test service override.
+	 *
+	 * @return array<string,mixed>|null Notice summary returned only when CLI tests request no exit.
+	 * @throws \LogicException Outside CLI test execution when test overrides are supplied.
 	 */
-	public static function dispatch_start_trial( ?FreemiusTrialService $service_override = null ): void {
+	public static function dispatch_start_trial(
+		?FreemiusTrialService $service_override = null,
+		?string $channel_override = null,
+		bool $exit_after_redirect = true
+	): ?array {
+		$is_test_ctx = EntitlementResolver::can_create_test_fixture();
+		if ( ( $service_override !== null || $channel_override !== null || ! $exit_after_redirect ) && ! $is_test_ctx ) {
+			throw new \LogicException( 'Trial start test overrides are restricted to CLI test execution.' );
+		}
+
 		self::require_settings_capability();
 
 		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : 'GET';
@@ -1826,9 +1843,16 @@ final class Admin {
 
 		check_admin_referer( self::LICENSE_START_TRIAL_NONCE );
 
-		$service = ( $service_override !== null && EntitlementResolver::can_create_test_fixture() )
+		$channel = self::resolve_validated_channel( $channel_override, $is_test_ctx );
+		if ( $channel === null ) {
+			return self::reject_invalid_channel_post( $exit_after_redirect, $is_test_ctx );
+		}
+
+		$service = ( $service_override !== null && $is_test_ctx )
 			? $service_override
-			: new FreemiusTrialService();
+			: ( ( $channel_override !== null && $is_test_ctx )
+				? new FreemiusTrialService( null, null, null, null, $channel )
+				: new FreemiusTrialService() );
 
 		$result = $service->request_trial();
 		if ( ! empty( $result['ok'] ) ) {
@@ -1839,13 +1863,59 @@ final class Admin {
 			$notice_type = 'error';
 		}
 
-		self::store_license_notice(
-			$notice_type,
-			(string) ( $result['message'] ?? __( 'Trial request finished.', 'archondigital-autoblog' ) )
-		);
+		$notice_message = (string) ( $result['message'] ?? __( 'Trial request finished.', 'archondigital-autoblog' ) );
+		self::store_license_notice( $notice_type, $notice_message );
+
+		if ( ! $exit_after_redirect && $is_test_ctx ) {
+			return array(
+				'notice_type' => $notice_type,
+				'message'     => $notice_message,
+				'result'      => $result,
+			);
+		}
 
 		wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
 		exit;
+	}
+
+	private static function resolve_validated_channel( ?string $channel_override, bool $is_test_ctx ): ?string {
+		$effective_override = ( $channel_override !== null && $is_test_ctx ) ? $channel_override : null;
+		if ( ! UpdateGuard::is_valid_distribution_channel( $effective_override ) ) {
+			return null;
+		}
+
+		return UpdateGuard::distribution_channel( $effective_override );
+	}
+
+	/**
+	 * Reject license/trial POST submissions when `ADAB_DISTRIBUTION_CHANNEL` is invalid/malformed,
+	 * preserving all stored license state and encrypted credentials.
+	 *
+	 * @return array<string,mixed>|null
+	 */
+	private static function reject_invalid_channel_post( bool $exit_after_redirect, bool $is_test_ctx ): ?array {
+		$notice_message = __( 'Invalid distribution channel configuration. License operations are disabled until ADAB_DISTRIBUTION_CHANNEL is set to global_pro, indonesia_pro, or wp_org_free.', 'archondigital-autoblog' );
+		self::store_license_notice( 'error', $notice_message );
+
+		Logger::warning(
+			'license',
+			'Rejected license admin POST action because distribution channel configuration is invalid.'
+		);
+
+		if ( ! $exit_after_redirect && $is_test_ctx ) {
+			return array(
+				'notice_type' => 'error',
+				'http_status' => 400,
+				'message'     => $notice_message,
+				'result'      => null,
+			);
+		}
+
+		wp_die(
+			esc_html( $notice_message ),
+			esc_html__( 'Invalid Distribution Channel', 'archondigital-autoblog' ),
+			array( 'response' => 400 )
+		);
 	}
 
 	/**

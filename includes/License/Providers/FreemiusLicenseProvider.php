@@ -129,6 +129,14 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 	 * Return an accurate, non-secret diagnostic message when Freemius SDK is unavailable.
 	 */
 	public function unavailable_diagnostic_reason(): string {
+		if ( ! $this->is_valid_channel() ) {
+			if ( FreemiusBootstrap::unavailable_reason() === 'channel_invalid' ) {
+				return FreemiusBootstrap::unavailable_message();
+			}
+
+			return __( 'Freemius integration is unavailable because product SDK configuration is incomplete: invalid distribution channel configuration (ADAB_DISTRIBUTION_CHANNEL must be global_pro, indonesia_pro, or wp_org_free).', 'archondigital-autoblog' );
+		}
+
 		if ( $this->is_indonesia_channel() ) {
 			return __( 'Freemius provider is isolated on the Indonesia Pro channel.', 'archondigital-autoblog' );
 		}
@@ -140,7 +148,7 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 			}
 		}
 
-		return __( 'Freemius SDK is currently unavailable on this channel.', 'archondigital-autoblog' );
+		return __( 'Freemius integration is unavailable because product SDK configuration is incomplete.', 'archondigital-autoblog' );
 	}
 
 	/**
@@ -458,6 +466,10 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 	public function deactivate( array $payload = array() ): array {
 		unset( $payload );
 
+		if ( ! $this->is_valid_channel() ) {
+			return $this->unavailable_result( $this->unavailable_diagnostic_reason() );
+		}
+
 		if ( $this->is_indonesia_channel() ) {
 			return $this->unavailable_result(
 				__( 'Freemius provider is isolated on the Indonesia Pro channel.', 'archondigital-autoblog' )
@@ -502,6 +514,10 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 	 * @return array<string,mixed>
 	 */
 	public function normalize_from_sdk( object $sdk, string $operation = 'get_status', string $raw_key = '' ): array {
+		if ( ! $this->is_valid_channel() ) {
+			return $this->unavailable_result( $this->unavailable_diagnostic_reason() );
+		}
+
 		if ( $this->is_indonesia_channel() ) {
 			return $this->unavailable_result(
 				__( 'Freemius provider is isolated on the Indonesia Pro channel.', 'archondigital-autoblog' )
@@ -1097,16 +1113,20 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 		);
 	}
 
+	private function is_valid_channel(): bool {
+		return FreemiusBootstrap::is_valid_channel( $this->channel_override );
+	}
+
 	private function is_indonesia_channel(): bool {
 		return FreemiusBootstrap::resolve_channel( $this->channel_override ) === UpdateGuard::CHANNEL_INDONESIA_PRO;
 	}
 
 	/**
 	 * Resolve the single Freemius SDK instance owned by `FreemiusBootstrap`.
-	 * Returns null on `indonesia_pro` or whenever `FreemiusBootstrap` has not initialized.
+	 * Returns null on invalid channel, `indonesia_pro`, or whenever `FreemiusBootstrap` has not initialized.
 	 */
 	private function resolve_sdk(): ?object {
-		if ( $this->is_indonesia_channel() ) {
+		if ( ! $this->is_valid_channel() || $this->is_indonesia_channel() ) {
 			return null;
 		}
 

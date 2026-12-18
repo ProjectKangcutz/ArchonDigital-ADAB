@@ -827,14 +827,20 @@ final class LicenseManager {
 				$this->repository->clear_instance_token();
 			}
 
-			$prev_provider = LicenseStatus::migrate_legacy_provider( (string) ( $prev['provider'] ?? LicenseStatus::PROVIDER_NONE ) );
-			$same_provider = ( $prev_provider === $provider->id() );
+			$prev_provider        = LicenseStatus::migrate_legacy_provider( (string) ( $prev['provider'] ?? LicenseStatus::PROVIDER_NONE ) );
+			$same_provider        = ( $prev_provider === $provider->id() );
+			$is_unverified_status = in_array( $rejected_status, array( LicenseStatus::PENDING, LicenseStatus::UNKNOWN ), true );
+			$resolved_type        = $license_type !== LicenseStatus::TYPE_UNKNOWN
+				? $license_type
+				: ( $is_unverified_status
+					? LicenseStatus::TYPE_UNKNOWN
+					: ( $same_provider ? (string) ( $prev['license_type'] ?? LicenseStatus::TYPE_FREE ) : LicenseStatus::TYPE_FREE ) );
 
 			$updated = array(
 				'provider'            => $provider->id(),
 				'checkout_channel'    => isset( $response['checkout_channel'] ) && is_string( $response['checkout_channel'] ) ? $response['checkout_channel'] : ( $same_provider ? (string) ( $prev['checkout_channel'] ?? '' ) : '' ),
 				'status'              => $rejected_status,
-				'license_type'        => $license_type !== LicenseStatus::TYPE_UNKNOWN ? $license_type : ( $same_provider ? (string) ( $prev['license_type'] ?? LicenseStatus::TYPE_FREE ) : LicenseStatus::TYPE_FREE ),
+				'license_type'        => $resolved_type,
 				'plan'                => isset( $response['plan'] ) && is_string( $response['plan'] ) ? $response['plan'] : 'free',
 				'product_id'          => isset( $response['product_id'] ) && is_string( $response['product_id'] ) ? $response['product_id'] : '',
 				'activation_id'       => '',

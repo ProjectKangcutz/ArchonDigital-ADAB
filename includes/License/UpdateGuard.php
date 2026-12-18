@@ -40,21 +40,36 @@ final class UpdateGuard {
 	}
 
 	/**
-	 * Resolve normalized distribution channel build marker.
+	 * Return the raw normalized `ADAB_DISTRIBUTION_CHANNEL` string (empty string if undefined).
 	 * Test channel overrides are ignored outside CLI test execution.
 	 */
-	public static function distribution_channel( ?string $channel_override = null ): string {
-		$raw = self::CHANNEL_WP_ORG_FREE;
+	public static function raw_distribution_channel( ?string $channel_override = null ): string {
+		$raw = '';
 		if ( $channel_override !== null && EntitlementResolver::can_create_test_fixture() ) {
 			$raw = $channel_override;
-		} elseif ( defined( 'ADAB_DISTRIBUTION_CHANNEL' ) && is_string( ADAB_DISTRIBUTION_CHANNEL ) ) {
-			$raw = ADAB_DISTRIBUTION_CHANNEL;
+		} elseif ( defined( 'ADAB_DISTRIBUTION_CHANNEL' ) ) {
+			$raw = is_string( ADAB_DISTRIBUTION_CHANNEL ) ? ADAB_DISTRIBUTION_CHANNEL : '__non_string__';
 		}
 
-		$normalized = strtolower( trim( $raw ) );
+		return strtolower( trim( $raw ) );
+	}
+
+	/**
+	 * Whether the active distribution channel marker is one of the allowed constants.
+	 */
+	public static function is_valid_distribution_channel( ?string $channel_override = null ): bool {
+		return in_array( self::raw_distribution_channel( $channel_override ), self::ALL_CHANNELS, true );
+	}
+
+	/**
+	 * Resolve validated distribution channel build marker, or empty string when invalid/missing.
+	 * Invalid or malformed channels NEVER silently coerce into `wp_org_free`.
+	 */
+	public static function distribution_channel( ?string $channel_override = null ): string {
+		$normalized = self::raw_distribution_channel( $channel_override );
 		return in_array( $normalized, self::ALL_CHANNELS, true )
 			? $normalized
-			: self::CHANNEL_WP_ORG_FREE;
+			: '';
 	}
 
 	/**
@@ -120,6 +135,10 @@ final class UpdateGuard {
 		?LicenseSignatureVerifier $verifier = null,
 		?string $site_url_override = null
 	): bool {
+		if ( ! self::is_valid_distribution_channel( $channel_override ) ) {
+			return true;
+		}
+
 		$channel = self::distribution_channel( $channel_override );
 		if ( $channel === self::CHANNEL_INDONESIA_PRO || $channel === self::CHANNEL_GLOBAL_PRO ) {
 			return true;

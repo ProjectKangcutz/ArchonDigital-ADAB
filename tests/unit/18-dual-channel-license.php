@@ -640,17 +640,42 @@ try {
 		$repo->save_instance_token( 'inst_page_secret_9900', 'act_test_001', LicenseRepository::current_site_hash(), $test_secrets );
 
 		ob_start();
-		LicensePage::render_with_dependencies( $fs_adapter, $ad_default, $fixed_now, $test_secrets, $kp['verifier'], null, null, UpdateGuard::CHANNEL_GLOBAL_PRO );
-		$lic_html = ob_get_clean();
+		try {
+			LicensePage::render_with_dependencies( $fs_adapter, $ad_default, $fixed_now, $test_secrets, $kp['verifier'], null, null, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		} finally {
+			$lic_html = (string) ob_get_clean();
+		}
+
+		ob_start();
+		try {
+			LicensePage::render_with_dependencies( $fs_adapter, $ad_default, $fixed_now, $test_secrets, $kp['verifier'], null, null, UpdateGuard::CHANNEL_INDONESIA_PRO );
+		} finally {
+			$lic_id_html = (string) ob_get_clean();
+		}
 
 		$runner->assert( strpos( $lic_html, 'License &amp; Edition' ) !== false, 'LicensePage renders heading for authorized admin' );
-		$runner->assert( strpos( $lic_html, 'value="freemius"' ) !== false && strpos( $lic_html, 'value="archondigital"' ) !== false, 'LicensePage renders only freemius and archondigital provider options' );
-		$runner->assert( strpos( $lic_html, 'value="woocommerce"' ) === false && strpos( $lic_html, 'value="fluentcart"' ) === false, 'LicensePage never exposes woocommerce or fluentcart as client providers' );
+		$runner->assert(
+			strpos( $lic_html, 'value="freemius"' ) !== false
+				&& strpos( $lic_html, 'value="archondigital"' ) === false
+				&& strpos( $lic_id_html, 'value="archondigital"' ) !== false
+				&& strpos( $lic_id_html, 'value="freemius"' ) === false,
+			'LicensePage strictly isolates Global Pro (freemius only) and Indonesia Pro (archondigital only) UI sections'
+		);
+		$runner->assert(
+			strpos( $lic_html, 'value="woocommerce"' ) === false
+				&& strpos( $lic_html, 'value="fluentcart"' ) === false
+				&& strpos( $lic_id_html, 'value="woocommerce"' ) === false
+				&& strpos( $lic_id_html, 'value="fluentcart"' ) === false,
+			'LicensePage never exposes woocommerce or fluentcart as client providers'
+		);
 		$runner->assert( strpos( $lic_html, 'License Type' ) !== false && strpos( $lic_html, '<code>trial</code>' ) !== false, 'LicensePage renders License Type field' );
 		$runner->assert( strpos( $lic_html, 'Remaining Trial' ) !== false && strpos( $lic_html, '29 days' ) !== false, 'LicensePage renders verified UTC Remaining Trial duration' );
 		$runner->assert( strpos( $lic_html, 'https://checkout.freemius.example/upgrade' ) !== false && strpos( $lic_html, 'admin.php?page=archondigital-autoblog-account' ) !== false, 'LicensePage renders escaped Freemius upgrade and account links' );
 		$runner->assert( strpos( $lic_html, '****-7788' ) !== false, 'LicensePage renders masked key_hint' );
-		$runner->assert( strpos( $lic_html, 'value=""' ) !== false, 'LicensePage keeps password input empty' );
+		$runner->assert(
+			strpos( $lic_html, 'type="password"' ) === false && strpos( $lic_id_html, 'type="password"' ) !== false && strpos( $lic_id_html, 'value=""' ) !== false,
+			'LicensePage removes password input from Global Pro and keeps Indonesia Pro password input empty'
+		);
 		$runner->assert( strpos( $lic_html, 'ADAB-ID-7788-LIVE' ) === false && strpos( $lic_html, 'inst_page_secret_9900' ) === false, 'LicensePage never echoes raw key or encrypted instance token' );
 		$runner->assert( strpos( $lic_html, 'Active' ) !== false, 'LicensePage shows Background Validation Active when ADAB_MASTER_KEY + encrypted token present' );
 

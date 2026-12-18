@@ -785,7 +785,9 @@ try {
 				&& strpos( $html_not_opt, 'Start 30-Day Premium Trial' ) === false
 				&& strpos( $html_used, 'Start 30-Day Premium Trial' ) === false
 				&& strpos( $html_id, 'adab-trial-card' ) === false
-				&& strpos( $html_wp_free, 'adab-trial-card' ) !== false
+				&& strpos( $html_wp_free, 'adab-trial-card' ) === false
+				&& strpos( $html_wp_free, 'adab-wporg-free-card' ) !== false
+				&& strpos( $html_wp_free, 'WordPress.org Free Edition' ) !== false
 				&& strpos( $html_wp_free, 'Start 30-Day Premium Trial' ) === false,
 			'43. LicensePage renders all Global Pro, wp_org_free, and indonesia_pro trial UI states safely without showing Start button when ineligible/isolated'
 		);
@@ -1257,6 +1259,193 @@ try {
 			&& strpos( $code_only, 'new FreemiusLicenseProvider($sdk' ) === false,
 		'R12. Regression: FreemiusTrialService routes all provider instantiation through create_freemius_provider() with separated production/test paths'
 	);
+
+	// R13. Stage 8C-3C.4-R2: All 9 cardless trial UI states, accurate trial/pending key hint, & invalid-channel dispatch_start_trial fail-closed.
+	if ( $admins ) {
+		wp_set_current_user( $admins[0]->ID );
+		$repo->clear( true );
+
+		// R13a: sdk_unavailable (incomplete SDK configuration message).
+		FreemiusBootstrap::boot_for_testing( UpdateGuard::CHANNEL_GLOBAL_PRO, '' );
+		try {
+			$r13_unavail_svc    = new FreemiusTrialService( null, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+			$r13_unavail_status = $r13_unavail_svc->get_status_summary();
+			ob_start();
+			try {
+				LicensePage::render_with_dependencies( null, null, $fixed_now, null, null, null, $r13_unavail_svc, UpdateGuard::CHANNEL_GLOBAL_PRO );
+			} finally {
+				$r13_unavail_html = (string) ob_get_clean();
+			}
+		} finally {
+			FreemiusBootstrap::reset_for_testing();
+		}
+
+		// R13b: not_opted_in & pending_activation.
+		$r13_not_opt_sdk  = $make_trial_sdk( array( 'registered' => false, 'registered_trial' => false, 'anonymous' => false, 'user' => null, 'site' => null ) );
+		$r13_not_opt_stat = ( new FreemiusTrialService( $r13_not_opt_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->get_status_summary();
+
+		$r13_pend_sdk  = $make_trial_sdk( array( 'pending' => true, 'registered' => false, 'registered_trial' => false ) );
+		$r13_pend_svc  = new FreemiusTrialService( $r13_pend_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$r13_pend_stat = $r13_pend_svc->get_status_summary();
+		ob_start();
+		try {
+			LicensePage::render_with_dependencies(
+				new \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider( $r13_pend_sdk, array(), $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ),
+				null,
+				$fixed_now,
+				null,
+				null,
+				null,
+				$r13_pend_svc,
+				UpdateGuard::CHANNEL_GLOBAL_PRO
+			);
+		} finally {
+			$r13_pend_html = (string) ob_get_clean();
+		}
+
+		// R13c: eligible + trial_active (verifies cardless trial hint instead of "None") + trial_expired + paid_active.
+		$r13_elig_stat = ( new FreemiusTrialService( $make_trial_sdk(), $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->get_status_summary();
+
+		$r13_active_sdk = $make_trial_sdk(
+			array(
+				'trial'           => true,
+				'trial_utilized'  => true,
+				'can_use_premium' => true,
+				'site'            => (object) array(
+					'id'             => 5120,
+					'plugin_id'      => 49149,
+					'plan_id'        => 86810,
+					'trial_plan_id'  => 86806,
+					'trial_ends'     => $trial_end,
+					'is_active'      => true,
+					'is_uninstalled' => false,
+				),
+			)
+		);
+		$r13_active_svc  = new FreemiusTrialService( $r13_active_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$r13_active_stat = $r13_active_svc->get_status_summary();
+		ob_start();
+		try {
+			LicensePage::render_with_dependencies(
+				new \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider( $r13_active_sdk, array(), $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ),
+				null,
+				$fixed_now,
+				null,
+				null,
+				null,
+				$r13_active_svc,
+				UpdateGuard::CHANNEL_GLOBAL_PRO
+			);
+		} finally {
+			$r13_active_html = (string) ob_get_clean();
+		}
+		$hint_pos        = strpos( $r13_active_html, 'License Key Hint' );
+		$hint_slice      = $hint_pos !== false ? substr( $r13_active_html, $hint_pos, 320 ) : '';
+
+		$r13_exp_stat  = ( new FreemiusTrialService( $used_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->get_status_summary();
+		$r13_paid_sdk  = $make_trial_sdk( array( 'paying' => true, 'has_active_valid_license' => true, 'can_use_premium' => true ) );
+		$r13_paid_stat = ( new FreemiusTrialService( $r13_paid_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->get_status_summary();
+
+		// R13d: existing_provider_protected blocks trial offer when active AD license exists.
+		$kp_r13 = LicenseTestHelper::generate_keypair();
+		$repo->save(
+			LicenseTestHelper::signed_archondigital_state(
+				array(
+					'status'       => LicenseStatus::ACTIVE,
+					'license_type' => LicenseStatus::TYPE_ANNUAL,
+					'plan'         => LicenseStatus::PLAN_PRO_ANNUAL,
+					'expires_at'   => $trial_end,
+					'key_hint'     => '****-R13A',
+				),
+				$kp_r13['secret_bin'],
+				$fixed_now
+			)
+		);
+		$r13_prot_svc  = new FreemiusTrialService( $make_trial_sdk(), $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$r13_prot_stat = $r13_prot_svc->get_status_summary();
+		ob_start();
+		try {
+			LicensePage::render_with_dependencies( null, null, $fixed_now, null, $kp_r13['verifier'], null, $r13_prot_svc, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		} finally {
+			$r13_prot_html = (string) ob_get_clean();
+		}
+
+		// R13e: remote_sync_unverified blocks trial offer when persisted status === UNKNOWN.
+		$repo->save(
+			array(
+				'provider'         => LicenseStatus::PROVIDER_FREEMIUS,
+				'checkout_channel' => 'freemius',
+				'status'           => LicenseStatus::UNKNOWN,
+				'license_type'     => LicenseStatus::TYPE_UNKNOWN,
+				'plan'             => LicenseStatus::PLAN_FREE,
+				'last_error_code'  => LicenseStatus::ERROR_UNVERIFIED_ENTITLEMENT,
+				'site_hash'        => LicenseRepository::current_site_hash(),
+			)
+		);
+		$r13_unk_svc  = new FreemiusTrialService( $make_trial_sdk(), $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$r13_unk_stat = $r13_unk_svc->get_status_summary();
+		$r13_unk_req  = $r13_unk_svc->request_trial();
+		ob_start();
+		try {
+			LicensePage::render_with_dependencies( null, null, $fixed_now, null, null, null, $r13_unk_svc, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		} finally {
+			$r13_unk_html = (string) ob_get_clean();
+		}
+
+		// R13f: Invalid channel POST Admin::dispatch_start_trial fails closed with HTTP 400 and preserves persisted state.
+		$orig_post_r13   = $_POST;
+		$orig_req_r13    = $_REQUEST;
+		$orig_method_r13 = $_SERVER['REQUEST_METHOD'] ?? null;
+		try {
+			$_SERVER['REQUEST_METHOD'] = 'POST';
+			$_POST                     = array(
+				'action'   => 'adab_start_trial',
+				'_wpnonce' => wp_create_nonce( Admin::LICENSE_START_TRIAL_NONCE ),
+			);
+			$_REQUEST                  = $_POST;
+			$r13_inv_ch_res            = Admin::dispatch_start_trial( null, 'invalid_channel_r13', false );
+		} finally {
+			$_POST    = $orig_post_r13;
+			$_REQUEST = $orig_req_r13;
+			if ( $orig_method_r13 !== null ) {
+				$_SERVER['REQUEST_METHOD'] = $orig_method_r13;
+			} else {
+				unset( $_SERVER['REQUEST_METHOD'] );
+			}
+		}
+
+		$runner->assert(
+			( $r13_unavail_status['ui_state'] ?? '' ) === 'sdk_unavailable'
+				&& strpos( (string) ( $r13_unavail_status['diagnostic_message'] ?? '' ), 'Freemius integration is unavailable because product SDK configuration is incomplete' ) !== false
+				&& strpos( $r13_unavail_html, 'Freemius integration is unavailable because product SDK configuration is incomplete' ) !== false
+				&& ( $r13_not_opt_stat['ui_state'] ?? '' ) === 'not_opted_in'
+				&& ( $r13_pend_stat['ui_state'] ?? '' ) === 'pending_activation'
+				&& strpos( $r13_pend_html, 'Freemius Email Confirmation Pending:' ) !== false
+				&& strpos( $r13_pend_html, 'Pending email confirmation / sync incomplete' ) !== false
+				&& ( $r13_elig_stat['ui_state'] ?? '' ) === 'eligible'
+				&& ( $r13_active_stat['ui_state'] ?? '' ) === 'trial_active'
+				&& strpos( $r13_active_html, 'License Key not required for cardless trial' ) !== false
+				&& $hint_slice !== ''
+				&& strpos( $hint_slice, 'License Key not required for cardless trial' ) !== false
+				&& strpos( $hint_slice, '<code>None</code>' ) === false
+				&& ( $r13_exp_stat['ui_state'] ?? '' ) === 'trial_expired'
+				&& ( $r13_paid_stat['ui_state'] ?? '' ) === 'paid_active'
+				&& ( $r13_prot_stat['ui_state'] ?? '' ) === 'existing_provider_protected'
+				&& empty( $r13_prot_stat['eligible'] )
+				&& strpos( $r13_prot_html, 'Start 30-Day Premium Trial' ) === false
+				&& ( $r13_unk_stat['ui_state'] ?? '' ) === 'remote_sync_unverified'
+				&& empty( $r13_unk_stat['eligible'] )
+				&& empty( $r13_unk_req['ok'] )
+				&& ( $r13_unk_req['reason'] ?? '' ) === 'remote_sync_unverified'
+				&& strpos( $r13_unk_html, 'Start 30-Day Premium Trial' ) === false
+				&& is_array( $r13_inv_ch_res )
+				&& (int) ( $r13_inv_ch_res['http_status'] ?? 0 ) === 400
+				&& ( $r13_inv_ch_res['notice_type'] ?? '' ) === 'error'
+				&& ( $repo->get()['status'] ?? '' ) === LicenseStatus::UNKNOWN,
+			'R13. Regression: All 9 cardless trial UI states, cardless key-hint accuracy, protected/unverified blockers, and invalid-channel dispatch_start_trial HTTP 400 guard work fail-closed'
+		);
+		$repo->clear( true );
+	}
 } finally {
 	wp_set_current_user( 0 );
 	Logger::set_sink( null );

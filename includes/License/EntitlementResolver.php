@@ -238,7 +238,10 @@ final class EntitlementResolver {
 			? strtolower( trim( $state['checkout_channel'] ) )
 			: '';
 		$status           = LicenseStatus::normalize_status( isset( $state['status'] ) && is_string( $state['status'] ) ? $state['status'] : LicenseStatus::FREE );
-		$license_type     = LicenseStatus::normalize_type( isset( $state['license_type'] ) && is_string( $state['license_type'] ) ? $state['license_type'] : LicenseStatus::TYPE_FREE );
+		$default_type     = ( $status === LicenseStatus::PENDING || $status === LicenseStatus::UNKNOWN )
+			? LicenseStatus::TYPE_UNKNOWN
+			: LicenseStatus::TYPE_FREE;
+		$license_type     = LicenseStatus::normalize_type( isset( $state['license_type'] ) && is_string( $state['license_type'] ) ? $state['license_type'] : $default_type );
 		$plan             = isset( $state['plan'] ) && is_string( $state['plan'] )
 			? strtolower( trim( $state['plan'] ) )
 			: LicenseStatus::PLAN_FREE;
@@ -597,7 +600,7 @@ final class EntitlementResolver {
 			'edition'            => FeatureManager::EDITION_FREE,
 			'is_premium'         => false,
 			'status'             => $status,
-			'license_type'       => LicenseStatus::TYPE_FREE,
+			'license_type'       => ( $status === LicenseStatus::PENDING || $status === LicenseStatus::UNKNOWN ) ? LicenseStatus::TYPE_UNKNOWN : LicenseStatus::TYPE_FREE,
 			'provider'           => LicenseStatus::PROVIDER_NONE,
 			'checkout_channel'   => '',
 			'plan'               => LicenseStatus::PLAN_FREE,
@@ -619,7 +622,12 @@ final class EntitlementResolver {
 	 * @return array<string,mixed>
 	 */
 	private function cross_check_live_freemius( array $decision ): array {
-		if ( UpdateGuard::distribution_channel() === UpdateGuard::CHANNEL_INDONESIA_PRO ) {
+		if ( ! UpdateGuard::is_valid_distribution_channel() ) {
+			return $this->fail_closed_free( LicenseStatus::FREE, 'channel_invalid' );
+		}
+
+		$channel = UpdateGuard::distribution_channel();
+		if ( $channel === UpdateGuard::CHANNEL_INDONESIA_PRO ) {
 			return $this->fail_closed_free( LicenseStatus::FREE, 'channel_indonesia_pro_isolated' );
 		}
 
@@ -637,7 +645,7 @@ final class EntitlementResolver {
 			return $this->fail_closed_free( LicenseStatus::FREE, 'freemius_sdk_not_entitled' );
 		}
 
-		if ( UpdateGuard::distribution_channel() === UpdateGuard::CHANNEL_WP_ORG_FREE ) {
+		if ( $channel === UpdateGuard::CHANNEL_WP_ORG_FREE ) {
 			return $this->fail_closed_free( LicenseStatus::FREE, 'channel_wp_org_free_no_premium' );
 		}
 
