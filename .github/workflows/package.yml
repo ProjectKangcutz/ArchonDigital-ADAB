@@ -13,6 +13,7 @@ on:
       - 'vendor/**'
       - 'public/**'
       - 'tools/package-release.py'
+      - 'tests/standalone/**'
       - '.github/workflows/package.yml'
   workflow_dispatch:
   push:
@@ -42,6 +43,8 @@ jobs:
           while IFS= read -r -d '' file; do
             php -l "$file"
           done < <(git ls-files -z '*.php')
+      - name: Run Secure Key Manager regression gate
+        run: php tests/standalone/secure-key-manager.php
       - name: Build and inspect plugin ZIP
         run: python3 tools/package-release.py
       - name: Upload verified package artifact
