@@ -234,12 +234,13 @@ final class FreemiusSyncListener {
 					|| ! LicenseStatus::is_entitling_status( (string) ( $snapshot['status'] ?? '' ) )
 				) {
 					$result = array(
-						'ok'          => false,
-						'status'      => $prev_status,
-						'error_code'  => LicenseStatus::ERROR_UNVERIFIED_ENTITLEMENT,
-						'message'     => __( 'Existing license state preserved because Freemius event did not verify an active Paid or Trial entitlement.', 'archondigital-autoblog' ),
-						'state'       => $prev_state,
-						'entitlement' => $manager->resolve_entitlements(),
+						'ok'                          => false,
+						'preserved_existing_provider' => true,
+						'status'                      => $prev_status,
+						'error_code'                  => LicenseStatus::ERROR_UNVERIFIED_ENTITLEMENT,
+						'message'                     => __( 'Existing license state preserved because Freemius event did not verify an active Paid or Trial entitlement.', 'archondigital-autoblog' ),
+						'state'                       => $prev_state,
+						'entitlement'                 => $manager->resolve_entitlements(),
 					);
 				} else {
 					$result = $manager->switch_provider( LicenseStatus::PROVIDER_FREEMIUS, array() );

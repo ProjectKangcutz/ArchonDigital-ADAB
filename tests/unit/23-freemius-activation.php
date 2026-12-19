@@ -1515,42 +1515,53 @@ PHP;
 			$html_inv_ch = (string) ob_get_clean();
 		}
 
-		$preserved_ad_state = $repo->get();
+		$preserved_ad_state     = $repo->get();
+		$has_tok_after_r27      = $repo->has_encrypted_instance_token( $site_hash_r2 );
+		$r27_checks             = array(
+			'empty_raw_channel'           => array( UpdateGuard::raw_distribution_channel( '' ), '' ),
+			'empty_is_valid'              => array( UpdateGuard::is_valid_distribution_channel( '' ), false ),
+			'unknown_is_valid'            => array( UpdateGuard::is_valid_distribution_channel( 'staging_unknown' ), false ),
+			'unknown_normalized'          => array( UpdateGuard::distribution_channel( 'staging_unknown' ), '' ),
+			'block_updates_null_invalid'  => array( UpdateGuard::should_block_wp_org_updates( null, 'staging_unknown' ), true ),
+			'block_updates_free_invalid'  => array( UpdateGuard::should_block_wp_org_updates( array( 'status' => LicenseStatus::FREE ), 'staging_unknown' ), true ),
+			'allow_updates_wp_org_free'   => array( UpdateGuard::should_block_wp_org_updates( array( 'status' => LicenseStatus::FREE ), UpdateGuard::CHANNEL_WP_ORG_FREE ), false ),
+			'bootstrap_returns_null'      => array( $boot_invalid, null ),
+			'bootstrap_reason'            => array( FreemiusBootstrap::unavailable_reason(), 'channel_invalid' ),
+			'bootstrap_init_count'        => array( FreemiusBootstrap::init_count(), 0 ),
+			'fm_status_ok_false'          => array( ! empty( $fm_inv_status['ok'] ), false ),
+			'fm_status_reason'            => array( $fm_inv_status['reason'] ?? '', 'channel_invalid' ),
+			'fm_activate_ok_false'        => array( ! empty( $fm_inv_act['ok'] ), false ),
+			'fm_deactivate_ok_false'      => array( ! empty( $fm_inv_deact['ok'] ), false ),
+			'ts_elig_false'               => array( ! empty( $ts_inv_elig['eligible'] ), false ),
+			'ts_elig_reason'              => array( $ts_inv_elig['reason'] ?? '', 'channel_invalid' ),
+			'ts_summary_ui_state'         => array( $ts_inv_sum['ui_state'] ?? '', 'channel_invalid' ),
+			'ev_ok_false'                 => array( ! empty( $ev_inv_ch['ok'] ), false ),
+			'ev_reason'                   => array( $ev_inv_ch['reason'] ?? '', 'channel_invalid' ),
+			'post_activate_http_400'      => array( (int) ( $adm_inv_act['http_status'] ?? 0 ), 400 ),
+			'post_deactivate_http_400'    => array( (int) ( $adm_inv_d['http_status'] ?? 0 ), 400 ),
+			'post_refresh_http_400'       => array( (int) ( $adm_inv_r['http_status'] ?? 0 ), 400 ),
+			'post_start_trial_http_400'   => array( (int) ( $adm_inv_t['http_status'] ?? 0 ), 400 ),
+			'ad_provider_preserved'       => array( $preserved_ad_state['provider'] ?? '', LicenseStatus::PROVIDER_ARCHONDIGITAL ),
+			'ad_key_hint_preserved'       => array( $preserved_ad_state['key_hint'] ?? '', '****-R2CH' ),
+			'encrypted_token_preserved'   => array( $has_tok_after_r27, true ),
+			'ui_invalid_notice_visible'   => array( strpos( $html_inv_ch, 'adab-invalid-channel-notice' ) !== false, true ),
+			'ui_invalid_label_visible'    => array( strpos( $html_inv_ch, 'staging_unknown (invalid)' ) !== false, true ),
+			'ui_no_forms'                 => array( strpos( $html_inv_ch, '<form' ) === false, true ),
+			'ui_no_freemius_card'         => array( strpos( $html_inv_ch, 'adab-freemius-card' ) === false, true ),
+			'ui_no_archondigital_card'    => array( strpos( $html_inv_ch, 'adab-archondigital-card' ) === false, true ),
+			'ui_no_trial_card'            => array( strpos( $html_inv_ch, 'adab-trial-card' ) === false, true ),
+			'ui_no_wporg_free_card'       => array( strpos( $html_inv_ch, 'adab-wporg-free-card' ) === false, true ),
+		);
+		$r27_failures = array();
+		foreach ( $r27_checks as $r27_key => $r27_pair ) {
+			if ( $r27_pair[0] !== $r27_pair[1] ) {
+				$r27_failures[] = $r27_key . ': expected=' . wp_json_encode( $r27_pair[1] ) . ', actual=' . wp_json_encode( $r27_pair[0] );
+			}
+		}
 		$runner->assert(
-			UpdateGuard::raw_distribution_channel( '' ) === ''
-				&& UpdateGuard::is_valid_distribution_channel( '' ) === false
-				&& UpdateGuard::is_valid_distribution_channel( 'staging_unknown' ) === false
-				&& UpdateGuard::distribution_channel( 'staging_unknown' ) === ''
-				&& UpdateGuard::should_block_wp_org_updates( null, 'staging_unknown' ) === true
-				&& UpdateGuard::should_block_wp_org_updates( array( 'status' => LicenseStatus::FREE ), 'staging_unknown' ) === true
-				&& UpdateGuard::should_block_wp_org_updates( array( 'status' => LicenseStatus::FREE ), UpdateGuard::CHANNEL_WP_ORG_FREE ) === false
-				&& $boot_invalid === null
-				&& FreemiusBootstrap::unavailable_reason() === 'channel_invalid'
-				&& FreemiusBootstrap::init_count() === 0
-				&& empty( $fm_inv_status['ok'] )
-				&& ( $fm_inv_status['reason'] ?? '' ) === 'channel_invalid'
-				&& empty( $fm_inv_act['ok'] )
-				&& empty( $fm_inv_deact['ok'] )
-				&& empty( $ts_inv_elig['eligible'] )
-				&& ( $ts_inv_elig['reason'] ?? '' ) === 'channel_invalid'
-				&& ( $ts_inv_sum['ui_state'] ?? '' ) === 'channel_invalid'
-				&& empty( $ev_inv_ch['ok'] )
-				&& ( $ev_inv_ch['reason'] ?? '' ) === 'channel_invalid'
-				&& (int) ( $adm_inv_act['http_status'] ?? 0 ) === 400
-				&& (int) ( $adm_inv_d['http_status'] ?? 0 ) === 400
-				&& (int) ( $adm_inv_r['http_status'] ?? 0 ) === 400
-				&& (int) ( $adm_inv_t['http_status'] ?? 0 ) === 400
-				&& ( $preserved_ad_state['provider'] ?? '' ) === LicenseStatus::PROVIDER_ARCHONDIGITAL
-				&& ( $preserved_ad_state['key_hint'] ?? '' ) === '****-R2CH'
-				&& $repo->has_encrypted_instance_token( $site_hash_r2 )
-				&& strpos( $html_inv_ch, 'adab-invalid-channel-notice' ) !== false
-				&& strpos( $html_inv_ch, 'staging_unknown (invalid)' ) !== false
-				&& strpos( $html_inv_ch, '<form' ) === false
-				&& strpos( $html_inv_ch, 'adab-freemius-card' ) === false
-				&& strpos( $html_inv_ch, 'adab-archondigital-card' ) === false
-				&& strpos( $html_inv_ch, 'adab-trial-card' ) === false
-				&& strpos( $html_inv_ch, 'adab-wporg-free-card' ) === false,
+			empty( $r27_failures ),
 			'R2-27. Invalid/empty channel fails closed everywhere, preserves persisted AD license & encrypted token, rejects all 4 admin POSTs with HTTP 400, and hides all activation UI'
+				. ( empty( $r27_failures ) ? '' : ' | Failures: ' . implode( '; ', $r27_failures ) )
 		);
 	} finally {
 		$_POST    = $orig_post;
@@ -1612,33 +1623,73 @@ PHP;
 
 	// R2-29. Freemius SDK incomplete configuration diagnostics (missing key, malformed key, missing vendor/freemius/start.php).
 	try {
+		$r29_missing_path = '/nonexistent/path/vendor/freemius/start.php';
+
 		FreemiusBootstrap::boot_for_testing( UpdateGuard::CHANNEL_GLOBAL_PRO, '' );
-		$diag_missing_msg = FreemiusBootstrap::unavailable_message();
+		$diag_missing_reason = FreemiusBootstrap::unavailable_reason();
+		$diag_missing_msg    = FreemiusBootstrap::unavailable_message();
+		$fm_missing_r29      = new FreemiusLicenseProvider( null, array(), $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$fm_missing_diag     = $fm_missing_r29->unavailable_diagnostic_reason();
+		$fm_missing_status   = $fm_missing_r29->get_status();
+		$ts_missing_r29      = new FreemiusTrialService( null, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$ts_missing_elig     = $ts_missing_r29->check_eligibility();
 
 		FreemiusBootstrap::boot_for_testing( UpdateGuard::CHANNEL_GLOBAL_PRO, 'sk_not_pk_secret_99' );
-		$diag_malformed_msg = FreemiusBootstrap::unavailable_message();
+		$diag_malformed_reason = FreemiusBootstrap::unavailable_reason();
+		$diag_malformed_msg    = FreemiusBootstrap::unavailable_message();
+		$fm_malformed_r29      = new FreemiusLicenseProvider( null, array(), $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$fm_malformed_diag     = $fm_malformed_r29->unavailable_diagnostic_reason();
+		$fm_malformed_status   = $fm_malformed_r29->get_status();
+		$ts_malformed_r29      = new FreemiusTrialService( null, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$ts_malformed_elig     = $ts_malformed_r29->check_eligibility();
 
-		FreemiusBootstrap::set_sdk_path_for_testing( '/nonexistent/path/vendor/freemius/start.php' );
-		FreemiusBootstrap::boot_for_testing( UpdateGuard::CHANNEL_GLOBAL_PRO, 'pk_test_1234567890abcdef' );
+		// Pass missing SDK path directly to boot_for_testing() so reset_for_testing() does not clear the override.
+		FreemiusBootstrap::boot_for_testing( UpdateGuard::CHANNEL_GLOBAL_PRO, 'pk_test_1234567890abcdef', $r29_missing_path );
 		$diag_sdk_path_reason = FreemiusBootstrap::unavailable_reason();
 		$diag_sdk_path_msg    = FreemiusBootstrap::unavailable_message();
 		$fm_sdk_missing       = new FreemiusLicenseProvider( null, array(), $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$fm_sdk_missing_diag  = $fm_sdk_missing->unavailable_diagnostic_reason();
+		$fm_sdk_missing_stat  = $fm_sdk_missing->get_status();
 		$ts_sdk_missing       = new FreemiusTrialService( null, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
+		$ts_sdk_missing_elig  = $ts_sdk_missing->check_eligibility();
 		$ts_diag_sum          = $ts_sdk_missing->get_status_summary();
 
+		$r29_checks = array(
+			'missing_boot_reason'        => array( $diag_missing_reason, 'public_key_missing' ),
+			'missing_boot_msg_prefix'    => array( strpos( $diag_missing_msg, 'Freemius integration is unavailable because product SDK configuration is incomplete' ) !== false, true ),
+			'missing_boot_msg_cause'     => array( strpos( $diag_missing_msg, 'ADAB_FREEMIUS_PUBLIC_KEY is missing' ) !== false, true ),
+			'missing_provider_reason'    => array( $fm_missing_status['reason'] ?? '', 'public_key_missing' ),
+			'missing_provider_diag'      => array( strpos( $fm_missing_diag, 'ADAB_FREEMIUS_PUBLIC_KEY is missing' ) !== false, true ),
+			'missing_trial_msg'          => array( strpos( (string) ( $ts_missing_elig['message'] ?? '' ), 'ADAB_FREEMIUS_PUBLIC_KEY is missing' ) !== false, true ),
+			'malformed_boot_reason'      => array( $diag_malformed_reason, 'public_key_invalid' ),
+			'malformed_boot_msg_prefix'  => array( strpos( $diag_malformed_msg, 'Freemius integration is unavailable because product SDK configuration is incomplete' ) !== false, true ),
+			'malformed_boot_msg_cause'   => array( strpos( $diag_malformed_msg, 'ADAB_FREEMIUS_PUBLIC_KEY is malformed' ) !== false, true ),
+			'malformed_no_secret_boot'   => array( strpos( $diag_malformed_msg, 'sk_not_pk_secret_99' ) === false, true ),
+			'malformed_provider_reason'  => array( $fm_malformed_status['reason'] ?? '', 'public_key_invalid' ),
+			'malformed_no_secret_prov'   => array( strpos( $fm_malformed_diag, 'sk_not_pk_secret_99' ) === false, true ),
+			'malformed_no_secret_trial'  => array( strpos( (string) ( $ts_malformed_elig['message'] ?? '' ), 'sk_not_pk_secret_99' ) === false, true ),
+			'sdk_path_boot_reason'       => array( $diag_sdk_path_reason, 'sdk_file_missing' ),
+			'sdk_path_boot_msg_prefix'   => array( strpos( $diag_sdk_path_msg, 'Freemius integration is unavailable because product SDK configuration is incomplete' ) !== false, true ),
+			'sdk_path_boot_msg_cause'    => array( strpos( $diag_sdk_path_msg, 'vendor/freemius/start.php' ) !== false, true ),
+			'sdk_path_provider_reason'   => array( $fm_sdk_missing_stat['reason'] ?? '', 'sdk_file_missing' ),
+			'sdk_path_provider_diag'     => array( strpos( $fm_sdk_missing_diag, 'vendor/freemius/start.php' ) !== false, true ),
+			'sdk_path_no_key_leak'       => array( strpos( $diag_sdk_path_msg, 'pk_test_1234567890abcdef' ) === false && strpos( $fm_sdk_missing_diag, 'pk_test_1234567890abcdef' ) === false, true ),
+			'sdk_path_trial_elig_reason' => array( $ts_sdk_missing_elig['reason'] ?? '', 'sdk_unavailable' ),
+			'sdk_path_trial_elig_msg'    => array( strpos( (string) ( $ts_sdk_missing_elig['message'] ?? '' ), 'vendor/freemius/start.php' ) !== false, true ),
+			'sdk_path_trial_ui_state'    => array( $ts_diag_sum['ui_state'] ?? '', 'sdk_unavailable' ),
+			'sdk_path_trial_diag_msg'    => array( strpos( (string) ( $ts_diag_sum['diagnostic_message'] ?? '' ), 'vendor/freemius/start.php' ) !== false, true ),
+		);
+		$r29_failures = array();
+		foreach ( $r29_checks as $r29_key => $r29_pair ) {
+			if ( $r29_pair[0] !== $r29_pair[1] ) {
+				$r29_failures[] = $r29_key . ': expected=' . wp_json_encode( $r29_pair[1] ) . ', actual=' . wp_json_encode( $r29_pair[0] );
+			}
+		}
+
 		$runner->assert(
-			strpos( $diag_missing_msg, 'Freemius integration is unavailable because product SDK configuration is incomplete' ) !== false
-				&& strpos( $diag_missing_msg, 'ADAB_FREEMIUS_PUBLIC_KEY is missing' ) !== false
-				&& strpos( $diag_malformed_msg, 'Freemius integration is unavailable because product SDK configuration is incomplete' ) !== false
-				&& strpos( $diag_malformed_msg, 'ADAB_FREEMIUS_PUBLIC_KEY is malformed' ) !== false
-				&& strpos( $diag_malformed_msg, 'sk_not_pk_secret_99' ) === false
-				&& $diag_sdk_path_reason === 'sdk_file_missing'
-				&& strpos( $diag_sdk_path_msg, 'Freemius integration is unavailable because product SDK configuration is incomplete' ) !== false
-				&& strpos( $diag_sdk_path_msg, 'vendor/freemius/start.php' ) !== false
-				&& strpos( $fm_sdk_missing->unavailable_diagnostic_reason(), 'vendor/freemius/start.php' ) !== false
-				&& ( $ts_diag_sum['ui_state'] ?? '' ) === 'sdk_unavailable'
-				&& strpos( (string) ( $ts_diag_sum['diagnostic_message'] ?? '' ), 'vendor/freemius/start.php' ) !== false,
+			empty( $r29_failures ),
 			'R2-29. Freemius SDK diagnostics report incomplete SDK configuration with exact non-secret cause across Bootstrap, Provider, and TrialService'
+				. ( empty( $r29_failures ) ? '' : ' | Failures: ' . implode( '; ', $r29_failures ) )
 		);
 	} finally {
 		FreemiusBootstrap::reset_for_testing();
@@ -1782,27 +1833,47 @@ PHP;
 	$res_ps_free                             = FreemiusSyncListener::sync_from_event( 'after_account_plan_sync', $mgr_plan_sync, $repo, UpdateGuard::CHANNEL_GLOBAL_PRO );
 	$st_ps_free                              = $repo->get();
 
-	// Protected ArchonDigital license preserved on Free after_account_plan_sync.
+	// Protected ArchonDigital license & encrypted instance token preserved on Free after_account_plan_sync.
 	$repo->save( $protected_ad );
+	$site_hash_r31 = LicenseRepository::current_site_hash();
+	$repo->save_instance_token( 'inst_r31_keep_tok', 'act_r31_keep', $site_hash_r31, $test_secrets );
+	$tok_before_r31 = $repo->has_encrypted_instance_token( $site_hash_r31 );
 	$res_ps_keep_ad = FreemiusSyncListener::sync_from_event( 'after_account_plan_sync', $mgr_plan_sync, $repo, UpdateGuard::CHANNEL_GLOBAL_PRO );
 	$st_ps_keep_ad  = $repo->get();
+	$tok_after_r31  = $repo->has_encrypted_instance_token( $site_hash_r31 );
 
 	$real_sync_probe = adab_run_test_subprocess( escapeshellarg( $php_bin ) . ' ' . escapeshellarg( $run_php ) . ' --probe=freemius-sync-listener-real-sdk 2>&1' );
+	$r31_checks      = array(
+		'paid_ok'                      => array( ! empty( $res_ps_paid['ok'] ), true ),
+		'paid_status'                  => array( $st_ps_paid['status'] ?? '', LicenseStatus::ACTIVE ),
+		'paid_type'                    => array( $st_ps_paid['license_type'] ?? '', LicenseStatus::TYPE_ANNUAL ),
+		'trial_ok'                     => array( ! empty( $res_ps_trial['ok'] ), true ),
+		'trial_status'                 => array( $st_ps_trial['status'] ?? '', LicenseStatus::TRIAL_ACTIVE ),
+		'trial_type'                   => array( $st_ps_trial['license_type'] ?? '', LicenseStatus::TYPE_TRIAL ),
+		'free_ok'                      => array( ! empty( $res_ps_free['ok'] ), true ),
+		'free_status'                  => array( $st_ps_free['status'] ?? '', LicenseStatus::FREE ),
+		'free_type'                    => array( $st_ps_free['license_type'] ?? '', LicenseStatus::TYPE_FREE ),
+		'keep_ad_flag'                 => array( ! empty( $res_ps_keep_ad['preserved_existing_provider'] ), true ),
+		'keep_ad_provider'             => array( $st_ps_keep_ad['provider'] ?? '', LicenseStatus::PROVIDER_ARCHONDIGITAL ),
+		'keep_ad_key_hint'             => array( $st_ps_keep_ad['key_hint'] ?? '', '****-R2CH' ),
+		'keep_ad_token_before'         => array( $tok_before_r31, true ),
+		'keep_ad_token_after'          => array( $tok_after_r31, true ),
+		'start_trial_calls_zero'       => array( $sdk_plan_sync->start_trial_calls, 0 ),
+		'sync_licenses_calls_zero'     => array( $sdk_plan_sync->sync_licenses_calls, 0 ),
+		'real_sync_probe_exit_zero'    => array( $real_sync_probe['exit_code'], 0 ),
+		'real_sync_probe_marker_ok'    => array( strpos( $real_sync_probe['output'], 'FREEMIUS_SYNC_REAL_SDK_OK=1' ) !== false, true ),
+	);
+	$r31_failures = array();
+	foreach ( $r31_checks as $r31_key => $r31_pair ) {
+		if ( $r31_pair[0] !== $r31_pair[1] ) {
+			$r31_failures[] = $r31_key . ': expected=' . wp_json_encode( $r31_pair[1] ) . ', actual=' . wp_json_encode( $r31_pair[0] );
+		}
+	}
 	$runner->assert(
-		! empty( $res_ps_paid['ok'] )
-			&& ( $st_ps_paid['status'] ?? '' ) === LicenseStatus::ACTIVE
-			&& ! empty( $res_ps_trial['ok'] )
-			&& ( $st_ps_trial['status'] ?? '' ) === LicenseStatus::TRIAL_ACTIVE
-			&& ! empty( $res_ps_free['ok'] )
-			&& ( $st_ps_free['status'] ?? '' ) === LicenseStatus::FREE
-			&& ! empty( $res_ps_keep_ad['preserved_existing_provider'] )
-			&& ( $st_ps_keep_ad['provider'] ?? '' ) === LicenseStatus::PROVIDER_ARCHONDIGITAL
-			&& ( $st_ps_keep_ad['key_hint'] ?? '' ) === '****-R2CH'
-			&& $sdk_plan_sync->start_trial_calls === 0
-			&& $sdk_plan_sync->sync_licenses_calls === 0
-			&& $real_sync_probe['exit_code'] === 0
-			&& strpos( $real_sync_probe['output'], 'FREEMIUS_SYNC_REAL_SDK_OK=1' ) !== false,
-		'R2-31. after_account_plan_sync syncs Paid/Trial/Free cleanly, preserves active AD state, never calls start_trial/_sync_licenses, and passes real SDK listener probe. Output: ' . trim( $real_sync_probe['output'] )
+		empty( $r31_failures ),
+		'R2-31. after_account_plan_sync syncs Paid/Trial/Free cleanly, preserves active AD state, never calls start_trial/_sync_licenses, and passes real SDK listener probe. Output: '
+			. trim( $real_sync_probe['output'] )
+			. ( empty( $r31_failures ) ? '' : ' | Failures: ' . implode( '; ', $r31_failures ) )
 	);
 
 	// R2-32. Production ADAB_RUNNING_TESTS=false subprocess check for invalid channel & Admin handler LogicException guards.
@@ -1842,26 +1913,55 @@ PHP;
 		}
 	}
 
-	// Dedicated Behavioral Regression Assertions for R2-27, R2-29, and R2-31.
-	$empty_ch_boot = FreemiusBootstrap::boot_for_testing( '', 'pk_test_1234567890abcdef' );
-	$empty_ch_prov = new FreemiusLicenseProvider( null, array(), $clock_fn, '' );
-	$empty_ch_trial = new FreemiusTrialService( null, $repo, null, $clock_fn, '' );
-	$empty_ch_diag = $empty_ch_prov->unavailable_diagnostic_reason();
-	$empty_ch_elig = $empty_ch_trial->check_eligibility();
+	// Dedicated Behavioral Regression Assertions for R2-27, R2-29, and R2-31 (isolated state).
+	$empty_ch_boot   = FreemiusBootstrap::boot_for_testing( '', 'pk_test_1234567890abcdef' );
+	$empty_ch_reason = FreemiusBootstrap::unavailable_reason();
+	$empty_ch_prov   = new FreemiusLicenseProvider( null, array(), $clock_fn, '' );
+	$empty_ch_trial  = new FreemiusTrialService( null, $repo, null, $clock_fn, '' );
+	$empty_ch_stat   = $empty_ch_prov->get_status();
+	$empty_ch_diag   = $empty_ch_prov->unavailable_diagnostic_reason();
+	$empty_ch_elig   = $empty_ch_trial->check_eligibility();
 
+	// 1) Repeated Free after_account_plan_sync while protected AD license + token are persisted -> must preserve both.
+	$repo->save( $protected_ad );
+	$site_hash_reg = LicenseRepository::current_site_hash();
+	$repo->save_instance_token( 'inst_r31_keep_tok', 'act_r31_keep', $site_hash_reg, $test_secrets );
+	$repeat_keep_1 = FreemiusSyncListener::sync_from_event( 'after_account_plan_sync', $mgr_plan_sync, $repo, UpdateGuard::CHANNEL_GLOBAL_PRO );
+	$repeat_keep_2 = FreemiusSyncListener::sync_from_event( 'after_account_plan_sync', $mgr_plan_sync, $repo, UpdateGuard::CHANNEL_GLOBAL_PRO );
+	$kept_after_rp = $repo->get();
+	$tok_after_rp  = $repo->has_encrypted_instance_token( $site_hash_reg );
+
+	// 2) Clear repo so Freemius Free state is isolated, then verify repeated Free after_account_plan_sync is idempotent.
+	$repo->clear( true );
 	$repeat_sync_1 = FreemiusSyncListener::sync_from_event( 'after_account_plan_sync', $mgr_plan_sync, $repo, UpdateGuard::CHANNEL_GLOBAL_PRO );
 	$repeat_sync_2 = FreemiusSyncListener::sync_from_event( 'after_account_plan_sync', $mgr_plan_sync, $repo, UpdateGuard::CHANNEL_GLOBAL_PRO );
+	$free_after_rp = $repo->get();
+
+	$reg_r27_ok = ( $empty_ch_boot === null )
+		&& ( $empty_ch_reason === 'channel_invalid' )
+		&& ( ( $empty_ch_stat['reason'] ?? '' ) === 'channel_invalid' );
+	$reg_r29_ok = ( strpos( $empty_ch_diag, 'channel_invalid' ) !== false || strpos( $empty_ch_diag, 'invalid distribution channel' ) !== false )
+		&& ( ( $empty_ch_elig['reason'] ?? '' ) === 'channel_invalid' )
+		&& ( strpos( $empty_ch_diag, 'pk_test_1234567890abcdef' ) === false );
+	$reg_r31_ok = empty( $repeat_keep_1['ok'] )
+		&& ! empty( $repeat_keep_1['preserved_existing_provider'] )
+		&& empty( $repeat_keep_2['ok'] )
+		&& ! empty( $repeat_keep_2['preserved_existing_provider'] )
+		&& ( $kept_after_rp['provider'] ?? '' ) === LicenseStatus::PROVIDER_ARCHONDIGITAL
+		&& ( $kept_after_rp['key_hint'] ?? '' ) === '****-R2CH'
+		&& $tok_after_rp === true
+		&& ! empty( $repeat_sync_1['ok'] )
+		&& ! empty( $repeat_sync_2['ok'] )
+		&& ( $free_after_rp['status'] ?? '' ) === LicenseStatus::FREE
+		&& $sdk_plan_sync->start_trial_calls === 0
+		&& $sdk_plan_sync->sync_licenses_calls === 0;
 
 	$runner->assert(
-		$empty_ch_boot === null
-			&& FreemiusBootstrap::unavailable_reason() === 'channel_invalid'
-			&& ( strpos( $empty_ch_diag, 'channel_invalid' ) !== false || strpos( $empty_ch_diag, 'invalid distribution channel' ) !== false )
-			&& ( $empty_ch_elig['reason'] ?? '' ) === 'channel_invalid'
-			&& ! empty( $repeat_sync_1['ok'] )
-			&& ! empty( $repeat_sync_2['ok'] )
-			&& $sdk_plan_sync->start_trial_calls === 0
-			&& $sdk_plan_sync->sync_licenses_calls === 0,
+		$reg_r27_ok && $reg_r29_ok && $reg_r31_ok,
 		'Dedicated behavioral regression: R2-27 empty channel fail-closed, R2-29 diagnostic consistency, and R2-31 idempotent plan synchronization without side effects'
+			. ( ( $reg_r27_ok && $reg_r29_ok && $reg_r31_ok ) ? '' : ' | R2-27=' . ( $reg_r27_ok ? 'PASS' : 'FAIL(boot=' . var_export( $empty_ch_boot, true ) . ',reason=' . $empty_ch_reason . ',prov_reason=' . ( $empty_ch_stat['reason'] ?? '' ) . ')' )
+				. ' R2-29=' . ( $reg_r29_ok ? 'PASS' : 'FAIL(elig_reason=' . ( $empty_ch_elig['reason'] ?? '' ) . ')' )
+				. ' R2-31=' . ( $reg_r31_ok ? 'PASS' : 'FAIL(keep1_ok=' . wp_json_encode( $repeat_keep_1['ok'] ?? null ) . ',keep1_pres=' . wp_json_encode( $repeat_keep_1['preserved_existing_provider'] ?? null ) . ',keep2_pres=' . wp_json_encode( $repeat_keep_2['preserved_existing_provider'] ?? null ) . ',ad_prov=' . ( $kept_after_rp['provider'] ?? '' ) . ',tok=' . wp_json_encode( $tok_after_rp ) . ',sync1_ok=' . wp_json_encode( $repeat_sync_1['ok'] ?? null ) . ',sync2_ok=' . wp_json_encode( $repeat_sync_2['ok'] ?? null ) . ',free_status=' . ( $free_after_rp['status'] ?? '' ) . ',start_trial=' . $sdk_plan_sync->start_trial_calls . ',sync_licenses=' . $sdk_plan_sync->sync_licenses_calls . ')' ) )
 	);
 
 	// Zero raw key leakage in captured logs.

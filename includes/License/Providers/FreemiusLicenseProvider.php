@@ -258,7 +258,8 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 		if ( $sdk === null ) {
 			return array(
 				'ok'              => false,
-				'sync_status'     => 'sdk_unavailable',
+				'sync_status'     => ! $this->is_valid_channel() ? 'channel_invalid' : 'sdk_unavailable',
+				'reason'          => $this->resolve_unavailable_reason_code(),
 				'remote_verified' => false,
 				'sync_attempted'  => false,
 				'error_code'      => LicenseStatus::ERROR_PROVIDER_UNAVAILABLE,
@@ -431,9 +432,9 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 		unset( $payload );
 
 		$sync = $this->synchronize_sdk();
-		if ( $sync['sync_status'] === 'sdk_unavailable' ) {
-			$res                         = $this->unavailable_result( (string) $sync['message'] );
-			$res['sync_status']          = 'sdk_unavailable';
+		if ( in_array( $sync['sync_status'], array( 'sdk_unavailable', 'channel_invalid' ), true ) ) {
+			$res                         = $this->unavailable_result( (string) $sync['message'], (string) ( $sync['reason'] ?? '' ) );
+			$res['sync_status']          = (string) $sync['sync_status'];
 			$res['remote_sync_verified'] = false;
 			return $res;
 		}
@@ -467,12 +468,13 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 		unset( $payload );
 
 		if ( ! $this->is_valid_channel() ) {
-			return $this->unavailable_result( $this->unavailable_diagnostic_reason() );
+			return $this->unavailable_result( $this->unavailable_diagnostic_reason(), 'channel_invalid' );
 		}
 
 		if ( $this->is_indonesia_channel() ) {
 			return $this->unavailable_result(
-				__( 'Freemius provider is isolated on the Indonesia Pro channel.', 'archondigital-autoblog' )
+				__( 'Freemius provider is isolated on the Indonesia Pro channel.', 'archondigital-autoblog' ),
+				'channel_indonesia_pro_isolated'
 			);
 		}
 
@@ -515,12 +517,13 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 	 */
 	public function normalize_from_sdk( object $sdk, string $operation = 'get_status', string $raw_key = '' ): array {
 		if ( ! $this->is_valid_channel() ) {
-			return $this->unavailable_result( $this->unavailable_diagnostic_reason() );
+			return $this->unavailable_result( $this->unavailable_diagnostic_reason(), 'channel_invalid' );
 		}
 
 		if ( $this->is_indonesia_channel() ) {
 			return $this->unavailable_result(
-				__( 'Freemius provider is isolated on the Indonesia Pro channel.', 'archondigital-autoblog' )
+				__( 'Freemius provider is isolated on the Indonesia Pro channel.', 'archondigital-autoblog' ),
+				'channel_indonesia_pro_isolated'
 			);
 		}
 
@@ -1211,9 +1214,29 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 	}
 
 	/**
+	 * Resolve a non-secret machine-readable reason code when Freemius is unavailable.
+	 */
+	private function resolve_unavailable_reason_code(): string {
+		if ( ! $this->is_valid_channel() ) {
+			return 'channel_invalid';
+		}
+
+		if ( $this->is_indonesia_channel() ) {
+			return 'channel_indonesia_pro_isolated';
+		}
+
+		$boot_reason = FreemiusBootstrap::unavailable_reason();
+		if ( is_string( $boot_reason ) && $boot_reason !== '' ) {
+			return $boot_reason;
+		}
+
+		return FreemiusBootstrap::is_initialized() ? 'sdk_unavailable' : 'sdk_not_initialized';
+	}
+
+	/**
 	 * @return array<string,mixed>
 	 */
-	private function unavailable_result( string $message ): array {
+	private function unavailable_result( string $message, string $reason = '' ): array {
 		return array(
 			'ok'           => false,
 			'status'       => LicenseStatus::UNKNOWN,
@@ -1221,6 +1244,7 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 			'provider'     => $this->id(),
 			'plan'         => LicenseStatus::PLAN_FREE,
 			'expires_at'   => null,
+			'reason'       => $reason !== '' ? $reason : $this->resolve_unavailable_reason_code(),
 			'error_code'   => LicenseStatus::ERROR_PROVIDER_UNAVAILABLE,
 			'message'      => $message,
 		);
