@@ -1,9 +1,12 @@
 tests/
 docs/
 .git/
+.github/
+tools/
 .gitignore
 .distignore
 .DS_Store
+README.md
 package.json
 dev-server.mjs
 
