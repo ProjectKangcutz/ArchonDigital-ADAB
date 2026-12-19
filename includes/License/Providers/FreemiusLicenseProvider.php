@@ -110,6 +110,13 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 	}
 
 	/**
+	 * Effective validated distribution channel for this provider instance, or empty string if invalid.
+	 */
+	public function effective_channel(): string {
+		return FreemiusBootstrap::resolve_channel( $this->channel_override );
+	}
+
+	/**
 	 * Whether the current site/user has completed Freemius SDK opt-in/registration.
 	 */
 	public function is_sdk_registered(): bool {
@@ -798,7 +805,7 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 			return array(
 				'ok'           => false,
 				'status'       => LicenseStatus::REVOKED,
-				'license_type' => LicenseStatus::TYPE_ANNUAL,
+				'license_type' => ! empty( $snapshot['is_lifetime'] ) ? LicenseStatus::TYPE_LIFETIME : LicenseStatus::TYPE_ANNUAL,
 				'provider'     => $this->id(),
 				'plan'         => LicenseStatus::PLAN_FREE,
 				'product_id'   => self::PRODUCT_ID,
@@ -944,7 +951,7 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 				return array(
 					'ok'           => false,
 					'status'       => LicenseStatus::REVOKED,
-					'license_type' => LicenseStatus::TYPE_ANNUAL,
+					'license_type' => $is_lifetime ? LicenseStatus::TYPE_LIFETIME : LicenseStatus::TYPE_ANNUAL,
 					'provider'     => $this->id(),
 					'plan'         => LicenseStatus::PLAN_FREE,
 					'product_id'   => self::PRODUCT_ID,

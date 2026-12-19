@@ -889,7 +889,34 @@ final class LicenseManager {
 			return $this->invalid_response_failure( $provider->id() );
 		}
 
-		$candidate_state = $this->build_candidate_state( $provider, $response, $raw_key, $now_str, $prev );
+		$is_unverified_fs_validate = (
+			$provider->id() === LicenseStatus::PROVIDER_FREEMIUS
+			&& $operation === 'validate'
+			&& ( $response['sync_status'] ?? '' ) === 'unverified_local'
+			&& empty( $response['remote_sync_verified'] )
+		);
+
+		if ( $is_unverified_fs_validate && $this->is_previous_provider_protected() ) {
+			Logger::warning(
+				'license',
+				'Unverified local Freemius validate response refused to overwrite protected provider state.',
+				array(
+					'provider'  => $provider->id(),
+					'operation' => $operation,
+				)
+			);
+
+			return array(
+				'ok'          => false,
+				'status'      => $prev['status'],
+				'error_code'  => LicenseStatus::ERROR_UNVERIFIED_ENTITLEMENT,
+				'message'     => __( 'Freemius sync could not be verified remotely; preserving existing provider state.', 'archondigital-autoblog' ),
+				'state'       => $prev,
+				'entitlement' => $this->resolver->resolve(),
+			);
+		}
+
+		$candidate_state = $this->build_candidate_state( $provider, $response, $raw_key, $now_str, $prev, $is_unverified_fs_validate );
 
 		// Validate candidate against EntitlementResolver BEFORE persisting if status claims Premium!
 		if ( LicenseStatus::is_entitling_status( $status ) ) {
@@ -951,7 +978,8 @@ final class LicenseManager {
 		array $response,
 		string $raw_key,
 		string $now_str,
-		array $prev_state = array()
+		array $prev_state = array(),
+		bool $preserve_verified_at = false
 	): array {
 		$status        = LicenseStatus::normalize_status( isset( $response['status'] ) && is_string( $response['status'] ) ? $response['status'] : LicenseStatus::FREE );
 		$license_type  = LicenseStatus::normalize_type( isset( $response['license_type'] ) && is_string( $response['license_type'] ) ? $response['license_type'] : LicenseStatus::TYPE_UNKNOWN );
@@ -995,7 +1023,9 @@ final class LicenseManager {
 			'expires_at'          => $response['expires_at'] ?? null,
 			'grace_until'         => $response['grace_until'] ?? null,
 			'offline_ttl_seconds' => $offline_ttl,
-			'verified_at'         => $response['verified_at'] ?? $now_str,
+			'verified_at'         => $preserve_verified_at
+				? ( $same_provider ? ( $prev_state['verified_at'] ?? null ) : null )
+				: ( $response['verified_at'] ?? $now_str ),
 			'last_check_at'       => $now_str,
 			'last_error_code'     => LicenseStatus::ERROR_NONE,
 			'activation_used'     => isset( $response['activation_used'] ) && is_numeric( $response['activation_used'] ) ? (int) $response['activation_used'] : ( $same_provider ? (int) ( $prev_state['activation_used'] ?? 0 ) : 0 ),

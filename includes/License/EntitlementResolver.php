@@ -480,6 +480,9 @@ final class EntitlementResolver {
 				return $deny( LicenseStatus::UNKNOWN, 'lifetime_invalid_status' );
 			}
 			if ( $expires_raw !== null && $expires_raw !== '' ) {
+				if ( $provider === LicenseStatus::PROVIDER_FREEMIUS ) {
+					return $deny( LicenseStatus::UNKNOWN, 'lifetime_invalid_expiry' );
+				}
 				if ( $expires_ts === null ) {
 					return $deny( LicenseStatus::UNKNOWN, 'lifetime_invalid_expiry' );
 				}
