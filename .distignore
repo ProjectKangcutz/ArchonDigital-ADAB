@@ -6,3 +6,21 @@ docs/
 .DS_Store
 package.json
 dev-server.mjs
+
+# Repository diagnostics and temporary test probes.
+stage5-diagnostic-verbose.txt
+stage5-diagnostic.txt
+stage6-test-output.txt
+stage6-validation-after-slot-fix.txt
+stage6-validation.txt
+stage7-diagnostic.txt
+stage7-fatal-error.txt
+stage7-fatal-probe.php
+stage7-shutdown-diagnostic.php
+stage8-full-suite-diagnostic.txt
+stage8-full-suite-rerun.txt
+stage8a-from-k07-diagnostic.txt
+test-run-full.txt
+
+# AI Studio design prototypes; not used by the production admin UI.
+public/assets/aistudio/
