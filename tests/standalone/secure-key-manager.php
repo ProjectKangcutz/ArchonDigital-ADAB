@@ -63,7 +63,7 @@ namespace ArchonDigital\AutoBlog\License {
 }
 
 namespace {
-    require dirname(__DIR__) . '/includes/Security/KeyManager.php';
+    require dirname(__DIR__, 2) . '/includes/Security/KeyManager.php';
 
     use ArchonDigital\AutoBlog\Security\KeyManager;
 
