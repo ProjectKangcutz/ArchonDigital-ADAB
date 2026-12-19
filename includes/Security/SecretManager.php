@@ -61,8 +61,8 @@ final class SecretManager {
 	}
 
 	/**
-	 * Read master key material from wp-config constant or environment.
-	 * Returns null when neither is configured (NOT a fallback to salts).
+	 * Resolve the master key through the Secure Key Manager. The manager
+	 * uses explicit legacy configuration only when no wrapped key exists.
 	 */
 	public static function key_from_config(): ?string {
 		if ( \ArchonDigital\AutoBlog\License\EntitlementResolver::can_create_test_fixture() ) {
