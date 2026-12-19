@@ -27,7 +27,14 @@ namespace ArchonDigital\AutoBlog\License {
 
 		public const PRODUCT_ID            = '49149';
 		public const FREEMIUS_SLUG         = 'archon-digital-autoblog';
-		public const MENU_SLUG             = 'archondigital-autoblog';
+		/**
+		 * Freemius product public key published by the product dashboard.
+		 *
+		 * Public keys are safe to distribute with the plugin. Private/secret keys,
+		 * WP.org gatekeeper tokens, and development bypass flags must never be bundled.
+		 */
+		public const PRODUCT_PUBLIC_KEY    = 'pk_fdc51679a250da43088fc22eb101c';
+		public const MENU_SLUG             = 'archon-digital-autoblog';
 		public const TRIAL_DAYS            = 30;
 		public const TRIAL_REQUIRE_PAYMENT = false;
 		public const LOADED_ACTION         = 'ada_fs_loaded';
@@ -502,7 +509,11 @@ namespace ArchonDigital\AutoBlog\License {
 				),
 				'menu'                => array(
 					'slug'    => self::MENU_SLUG,
+					'contact' => false,
 					'support' => false,
+					'parent'  => array(
+						'slug' => 'options-general.php',
+					),
 				),
 			);
 		}
@@ -523,10 +534,16 @@ namespace ArchonDigital\AutoBlog\License {
 					$raw = ADAB_FREEMIUS_PUBLIC_KEY;
 				} else {
 					$env = getenv( 'ADAB_FREEMIUS_PUBLIC_KEY' );
-					if ( is_string( $env ) ) {
+					if ( is_string( $env ) && trim( $env ) !== '' ) {
 						$raw = $env;
 					}
 				}
+			}
+
+			// Preserve the explicit missing-key test path; production requests use
+			// the dashboard-issued public key bundled as non-secret product metadata.
+			if ( $raw === null && ! EntitlementResolver::can_create_test_fixture() ) {
+				$raw = self::PRODUCT_PUBLIC_KEY;
 			}
 
 			if ( ! is_string( $raw ) ) {

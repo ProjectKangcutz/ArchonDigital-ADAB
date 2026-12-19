@@ -74,12 +74,14 @@ try {
 			'sdk_config() configures 30-day cardless native trial metadata'
 		);
 		$runner->assert_same(
-			array( 'slug' => 'archondigital-autoblog', 'support' => false ),
+			array( 'slug' => 'archon-digital-autoblog', 'contact' => false, 'support' => false, 'parent' => array( 'slug' => 'options-general.php' ) ),
 			$cfg_free['menu'] ?? null,
 			'sdk_config() sets menu.slug => archondigital-autoblog and menu.support => false'
 		);
 		$runner->assert( ! array_key_exists( 'secret_key', $cfg_free ), 'sdk_config() never includes secret_key on wp_org_free' );
 	}
+
+	$runner->assert_same( 'pk_fdc51679a250da43088fc22eb101c', FreemiusBootstrap::PRODUCT_PUBLIC_KEY, 'PRODUCT_PUBLIC_KEY matches the dashboard-issued public key' );
 
 	$cfg_pro = FreemiusBootstrap::sdk_config( UpdateGuard::CHANNEL_GLOBAL_PRO, 'pk_test_1234567890abcdef' );
 	$runner->assert(
