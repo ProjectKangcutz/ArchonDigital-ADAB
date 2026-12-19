@@ -30,11 +30,16 @@ final class KeyManager {
 	private static $last_reason = 'not_initialized';
 
 	/**
-	 * Return the configured legacy key or the installation-scoped generated key.
-	 * Explicit configuration always wins and is never overwritten.
+	 * Return the existing wrapped key, or a configured legacy key when no
+	 * wrapped key exists, or initialize a new installation-scoped key.
 	 */
 	public static function get_master_key(): ?string {
 		if ( ! function_exists( 'get_option' ) || ! function_exists( 'add_option' ) ) {
+			$configured = self::configured_key();
+			if ( $configured !== null ) {
+				self::$last_reason = '';
+				return $configured;
+			}
 			self::$last_reason = 'wordpress_options_unavailable';
 			return null;
 		}
@@ -167,7 +172,7 @@ final class KeyManager {
 
 		global $wpdb;
 		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_var' ) ) {
-			return false;
+			return true;
 		}
 		try {
 			$table = Database::table_name( 'provider_configs' );
