@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       ArchonDigital AutoBlog
  * Plugin URI:        https://archondigital.web.id/
- * Description:       Foundation stage (Tahap 1): database, security, secret manager, feature flags, logging, and admin dashboard. Content generation features arrive in later stages.
+ * Description:       AI-assisted article drafting, optional web research, bulk draft processing, editorial publishing controls, and on-page SEO analysis.
  * Version:           0.1.0
  * Requires at least: 6.8
  * Requires PHP:      8.2
@@ -13,7 +13,7 @@
  * Text Domain:       archondigital-autoblog
  * Domain Path:       /languages
  *
- * @package ArchonDigital\AutoBlog
+ * @package ArchonDigital\\AutoBlog
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -66,10 +66,10 @@ if ( isset( $wp_version ) && version_compare( $wp_version, '6.8', '<' ) ) {
 
 require_once ADAB_PLUGIN_DIR . 'includes/Autoloader.php';
 
-\ArchonDigital\AutoBlog\Autoloader::register();
+\\ArchonDigital\\AutoBlog\\Autoloader::register();
 
-register_activation_hook( __FILE__, array( 'ArchonDigital\\AutoBlog\\Core\\Activator', 'activate' ) );
-register_deactivation_hook( __FILE__, array( 'ArchonDigital\\AutoBlog\\Core\\Plugin', 'deactivate' ) );
+register_activation_hook( __FILE__, array( 'ArchonDigital\\\\AutoBlog\\\\Core\\\\Activator', 'activate' ) );
+register_deactivation_hook( __FILE__, array( 'ArchonDigital\\\\AutoBlog\\\\Core\\\\Plugin', 'deactivate' ) );
 
-\ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot();
-\ArchonDigital\AutoBlog\Core\Plugin::boot();
+\\ArchonDigital\\AutoBlog\\License\\FreemiusBootstrap::boot();
+\\ArchonDigital\\AutoBlog\\Core\\Plugin::boot();
