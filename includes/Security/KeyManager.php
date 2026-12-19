@@ -238,12 +238,12 @@ final class KeyManager {
 		if ( $wrapping_key === null ) {
 			return null;
 		}
-		$nonce = base64_decode( $envelope['nonce'], true );
-		$ciphertext = base64_decode( $envelope['ciphertext'], true );
-		if ( ! is_string( $nonce ) || ! is_string( $ciphertext ) ) {
-			return null;
-		}
 		try {
+			$nonce = base64_decode( $envelope['nonce'], true );
+			$ciphertext = base64_decode( $envelope['ciphertext'], true );
+			if ( ! is_string( $nonce ) || ! is_string( $ciphertext ) ) {
+				return null;
+			}
 			if ( $envelope['alg'] === 'sodium-xchacha20poly1305-ietf'
 				&& function_exists( 'sodium_crypto_aead_xchacha20poly1305_ietf_decrypt' )
 				&& strlen( $nonce ) === SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES ) {
