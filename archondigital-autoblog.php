@@ -3,7 +3,7 @@
  * Plugin Name:       ArchonDigital AutoBlog
  * Plugin URI:        https://archondigital.web.id/
  * Description:       AI-assisted article drafting, optional web research, bulk draft processing, editorial publishing controls, and on-page SEO analysis.
- * Version:           0.1.0
+ * Version:           0.1.1
  * Requires at least: 6.8
  * Requires PHP:      8.2
  * Author:            ArchonDigital
@@ -24,7 +24,7 @@ if ( defined( 'ADAB_PLUGIN_FILE' ) ) {
 
 define( 'ADAB_PLUGIN_FILE', __FILE__ );
 define( 'ADAB_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
-define( 'ADAB_VERSION', '0.1.0' );
+define( 'ADAB_VERSION', '0.1.1' );
 define( 'ADAB_TEXT_DOMAIN', 'archondigital-autoblog' );
 if ( ! defined( 'ADAB_WEBSITE_URL' ) ) {
 	define( 'ADAB_WEBSITE_URL', 'https://archondigital.web.id/' );
@@ -66,10 +66,10 @@ if ( isset( $wp_version ) && version_compare( $wp_version, '6.8', '<' ) ) {
 
 require_once ADAB_PLUGIN_DIR . 'includes/Autoloader.php';
 
-\ArchonDigital\AutoBlog\Autoloader::register();
+\\ArchonDigital\\AutoBlog\\Autoloader::register();
 
-register_activation_hook( __FILE__, array( 'ArchonDigital\\AutoBlog\\Core\\Activator', 'activate' ) );
-register_deactivation_hook( __FILE__, array( 'ArchonDigital\\AutoBlog\\Core\\Plugin', 'deactivate' ) );
+register_activation_hook( __FILE__, array( 'ArchonDigital\\\\AutoBlog\\\\Core\\\\Activator', 'activate' ) );
+register_deactivation_hook( __FILE__, array( 'ArchonDigital\\\\AutoBlog\\\\Core\\\\Plugin', 'deactivate' ) );
 
-\ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot();
-\ArchonDigital\AutoBlog\Core\Plugin::boot();
+\\ArchonDigital\\AutoBlog\\License\\FreemiusBootstrap::boot();
+\\ArchonDigital\\AutoBlog\\Core\\Plugin::boot();
