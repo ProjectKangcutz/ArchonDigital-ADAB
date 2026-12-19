@@ -34,22 +34,24 @@ final class KeyManager {
 	 * Explicit configuration always wins and is never overwritten.
 	 */
 	public static function get_master_key(): ?string {
-		$configured = self::configured_key();
-		if ( $configured !== null ) {
-			self::$last_reason = '';
-			return $configured;
-		}
-
 		if ( ! function_exists( 'get_option' ) || ! function_exists( 'add_option' ) ) {
 			self::$last_reason = 'wordpress_options_unavailable';
 			return null;
 		}
 
+		// Once an automatic key exists, it remains authoritative. Adding an
+		// unrelated override later must not make existing ciphertext unreadable.
 		$stored = get_option( self::OPTION_KEY, null );
 		if ( is_array( $stored ) ) {
 			$key = self::unwrap( $stored );
 			self::$last_reason = $key === null ? 'key_unwrap_failed' : '';
 			return $key;
+		}
+
+		$configured = self::configured_key();
+		if ( $configured !== null ) {
+			self::$last_reason = '';
+			return $configured;
 		}
 
 		if ( self::has_existing_encrypted_data() ) {
@@ -170,10 +172,16 @@ final class KeyManager {
 		try {
 			$table = Database::table_name( 'provider_configs' );
 			$found = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+			if ( ! empty( $wpdb->last_error ) ) {
+				return true;
+			}
 			if ( $found !== $table ) {
 				return false;
 			}
 			$count = $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE encrypted_key IS NOT NULL AND encrypted_key <> ''" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			if ( ! empty( $wpdb->last_error ) || $count === null ) {
+				return true;
+			}
 			return (int) $count > 0;
 		} catch ( Throwable $e ) {
 			// An uncertain database state must not authorize key replacement.
