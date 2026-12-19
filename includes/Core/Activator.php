@@ -24,6 +24,8 @@ final class Activator {
 		$ok = MigrationManager::run_pending();
 
 		if ( $ok ) {
+			// Generate the installation key once; never replace an existing key.
+			KeyManager::initialize();
 			if ( ! BatchCronDispatcher::is_wp_cron_disabled() ) {
 				BatchCronDispatcher::rearm_active_batches();
 			}
