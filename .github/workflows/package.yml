@@ -1,0 +1,53 @@
+name: Plugin Package Verification
+
+on:
+  pull_request:
+    paths:
+      - '.distignore'
+      - 'archondigital-autoblog.php'
+      - 'readme.txt'
+      - 'uninstall.php'
+      - 'includes/**'
+      - 'assets/**'
+      - 'languages/**'
+      - 'vendor/**'
+      - 'public/**'
+      - 'tools/package-release.py'
+      - '.github/workflows/package.yml'
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-package:
+    name: PHP lint and ZIP verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          tools: none
+          coverage: none
+      - name: Lint tracked PHP files
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' file; do
+            php -l "$file"
+          done < <(git ls-files -z '*.php')
+      - name: Build and inspect plugin ZIP
+        run: python3 tools/package-release.py
+      - name: Upload verified package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: archondigital-autoblog-\${{ github.sha }}
+          path: dist/archondigital-autoblog.zip
+          if-no-files-found: error
+          retention-days: 14
