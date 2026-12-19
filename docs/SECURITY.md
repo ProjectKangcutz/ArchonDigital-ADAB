@@ -36,9 +36,10 @@ Provider API keys are encrypted by `Security\SecretManager`.
 
 ### Master key
 The master key is resolved in this order:
-1. Explicit ADAB_MASTER_KEY constant in wp-config.php.
-2. ADAB_MASTER_KEY server environment variable.
-3. The automatic Secure Key Manager.
+1. Existing authenticated wrapped installation key.
+2. Explicit legacy ADAB_MASTER_KEY constant in wp-config.php.
+3. ADAB_MASTER_KEY server environment variable.
+4. Automatic Secure Key Manager initialization.
 
 The Secure Key Manager creates a random 32-byte data-encryption key once. It stores
 only an authenticated envelope in a non-autoloaded WordPress option. The envelope
