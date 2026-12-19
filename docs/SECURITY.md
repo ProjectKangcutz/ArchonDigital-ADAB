@@ -1,221 +1,133 @@
-# ArchonDigital AutoBlog — Security
+# Security Model and Operational Guidance
 
-## Capabilities
+## 1. Security principles
 
-| Capability | Granted to (Stages 1–4) | Intended surface |
-|---|---|---|
-| `manage_adab_settings` | administrator | Dashboard, Providers screen (LLM & Web Research BYOK), diagnostics, and provider save/test/clear actions |
-| `manage_adab_content` | administrator | Generate Article screen, single-article generation endpoint, Draft preview, Edit Draft meta box |
-| `manage_adab_queue` | administrator | Future queue administration |
-| `view_adab_logs` | administrator | Future log viewer |
+ArchonDigital AutoBlog follows these principles:
+- Server-side authorization.
+- Nonce protection for state-changing WordPress actions.
+- Input sanitization and output escaping.
+- Encrypted provider credential storage.
+- Fail-closed secret and entitlement handling.
+- Bounded outbound HTTP requests.
+- Secret-redacted structured logging.
+- Distribution-channel isolation.
 
-Authorization always uses `current_user_can()` with these capabilities —
-never role names — so site owners may compose roles freely. Granting is
-scoped to administrators only (no editor/author grants), keeping
-the initial attack surface minimal.
+## 2. WordPress capabilities
 
-## Request & transport protection
+The plugin defines:
+- `manage_adab_settings`
+- `manage_adab_content`
+- `manage_adab_queue`
+- `view_adab_logs`
 
-- Every runtime PHP file exits immediately when `ABSPATH` is undefined
-  (direct-access blocked; verified per-file in tests).
-- Every state-changing endpoint enforces its dedicated capability AND nonce
-  (`check_admin_referer`): `adab_run_diagnostics`, `adab_save_providers`,
-  `adab_test_provider`, `adab_clear_provider_key`,
-  `adab_save_research_provider`, `adab_test_research_provider`, and
-  `adab_clear_research_key` require `manage_adab_settings`;
-  `adab_generate_article` requires `manage_adab_content`. Failures return a
-  generic 403 without internal detail.
-- All input is sanitized (`sanitize_key`, `sanitize_text_field`, `wp_unslash`,
-  bounds clamping) and all output escaped (`esc_html`/`esc_attr`/`esc_url`).
-- Prompt construction separates trusted system instructions from untrusted user
-  inputs (`<topic_input>`, `<audience_input>`, `<primary_keyword_input>`,
-  `<keyword_intent>`) and untrusted Web Research snippets
-  (`<research_sources type="untrusted_data">`) with `<` and `>` stripped;
-  model-generated HTML is sanitized via `wp_kses_post()` (with `<h1>` demoted to
-  `<h2>`) before storage or preview.
-- **Web Research URL / SSRF hardening & link allowlist**:
-  - WordPress PHP never fetches result URLs returned by Tavily.
-  - `ResearchContextBuilder` validates every source URL: strictly `http`/`https`,
-    no embedded `user:pass@` credentials, blocks `localhost`/`.localhost`/`.local`/
-    `.internal`/`.localdomain`, blocks obfuscated decimal/hex/octal IPv4 forms,
-    rejects private/loopback/link-local/CGNAT/multicast/reserved IPv4 & IPv6
-    ranges (including `::ffff:0:0/96` IPv4-mapped IPv6), and strips `#fragment` +
-    tracking query params (`utm_*`, `fbclid`, `gclid`, etc.).
-  - In `web_research` mode, `ArticleValidator` strips any `<a href>` whose URL is
-    not in the validated source allowlist down to plain inner text, and
-    `ResearchReferenceFormatter` appends links strictly with `esc_url()` +
-    `rel="noopener noreferrer"`.
-- Stored API keys are never rendered into HTML, JavaScript, URLs, logs, or
-  one-shot transient notices. Password inputs always render empty (`value=""`);
-  leaving a key field blank preserves the existing ciphertext.
-- Server-side `sodium_memzero()` is applied best-effort to local plaintext key
-  variables right after encryption or outbound requests (note: PHP cannot
-  guarantee erasure of every copy created earlier by SAPI/string internals).
-- Outbound provider requests use `HttpTransport` (`wp_safe_remote_get()` bounded
-  `5..30s` for metadata/usage tests; `wp_safe_remote_post()` bounded `5..120s`
-  for generation and `5..60s` for Tavily search) with HTTPS-only enforcement,
-  `redirection => 0`, `sslverify => true`, `limit_response_size => 2 MiB + 1`
-  (2 MiB hard body cap), and `0` automatic retries. API keys are sent strictly
-  in HTTP headers (`x-goog-api-key` for Gemini, `Authorization: Bearer` for
-  OpenAI and Tavily), never in URL query strings or paths.
-- Upstream error bodies and request headers are never forwarded into admin
-  notices, exceptions, `adab_usage_logs`, or `adab_logs`.
-- Idempotency guarantees prevent duplicate local draft creation and duplicate
-  re-submissions via `GET_LOCK`, one-time transient token consumption before
-  outbound calls, and `UNIQUE uq_articles_idempotency`. However, if the server
-  crashes *after* the external provider completes and *before* local persistence,
-  external API cost may still have occurred without a saved local draft (no
-  exactly-once guarantee across external HTTP boundaries).
-- The Logger redacts context keys matching
-  `pass|secret|token|api[_-]?key|private[_-]?key|credential|auth|signature|master[_-]?key`
-  (recursively) before persistence; API keys, ciphertext, and master keys
-  must never be passed to it.
+Authorization uses WordPress capability checks, not role-name checks. Activation grants these capabilities to the Administrator role. A custom role must be configured deliberately by a site administrator.
 
-## Secret Manager
+## 3. Request protection
 
-Encryption primitive for provider API keys (`adab_provider_configs`).
+The Admin module uses dedicated nonces for provider configuration, research configuration, generation, bulk operations, publishing, SEO, and license actions.
 
-**Algorithm priority** (detected at runtime):
-1. Sodium XChaCha20-Poly1305-IETF — 24-byte random nonce, AEAD tag embedded.
-2. OpenSSL AES-256-GCM fallback — 12-byte random IV, 16-byte tag stored apart.
+State-changing operations are implemented through WordPress admin-post or AJAX handlers and require the appropriate capability and nonce. Inputs are sanitized and bounded; rendered output is escaped.
 
-Every payload records `v` (format version) + `alg`, so values encrypted
-before a rotation remain decryptable afterwards. Decryption verifies the
-authentication tag; any tampering (ciphertext, nonce, tag, wrong key,
-unknown algorithm) fails closed with a generic exception. There is **no
-plaintext fallback**: without a valid master key or algorithm, encrypt and
-decrypt throw `SecretUnavailableException`.
+Do not create direct database or URL-based shortcuts around these handlers.
 
-### Master key configuration (required before Stage 2 providers)
+## 4. Secret Manager
 
-Generate a 32-byte key:
+Provider API keys are encrypted by `Security\SecretManager`.
 
-```
-php -r "echo base64_encode(random_bytes(32));"
-```
+### Master key
+The master key is read from:
+- `ADAB_MASTER_KEY` in `wp-config.php`, or
+- the `ADAB_MASTER_KEY` server environment variable.
 
-Configure it OUTSIDE the database — either in `wp-config.php`:
+The key must represent 32 bytes and may be supplied as 64-character hex, base64 decoding to 32 bytes, or raw 32-byte material.
 
-```php
-define( 'ADAB_MASTER_KEY', 'paste-base64-key-here' );
-```
+The master key:
+- Is not stored in the plugin database.
+- Must not be committed to Git.
+- Must not be included in screenshots or logs.
+- Must not be shared in support messages.
+- Must be backed up securely and separately from the database.
 
-or as the `ADAB_MASTER_KEY` environment variable (accepted formats:
-base64 of 32 bytes, 64-char hex, or raw 32 bytes).
+WordPress salts are not used as a fallback. There is no plaintext fallback. If the key is absent or invalid, secret operations fail closed.
 
-Rules:
-- Never store the master key in the database or in plugin options.
-- Never derive it from WordPress salts (`AUTH_KEY`, etc.) — the plugin
-  refuses to use salts as a fallback by design.
-- Back it up like any production secret; losing it makes stored provider
-  keys unrecoverable (by design).
-- The dashboard shows only availability status + a machine-readable reason
-  code (`no_master_key`, `invalid_master_key`, `no_supported_algorithm`) —
-  never any key material.
+### Algorithms
+1. Sodium XChaCha20-Poly1305-IETF (preferred when available).
+2. OpenSSL AES-256-GCM (fallback when available).
 
-### Key rotation procedure
+Payloads record a format version and algorithm identifier. Authentication failures, tampering, wrong keys, and unsupported formats fail decryption.
 
-1. Generate a new master key; deploy it as `ADAB_MASTER_KEY` (keep the old
-   key available in a staging config during the transition if the host
-   supports swapping — Stage 2 will add a `key_version` migration tool).
-2. For each `adab_provider_configs` row: decrypt with the old key, then
-   re-encrypt with the new key, updating `encrypted_key`, `key_alg`,
-   `key_nonce`, `key_tag`, and incrementing `key_version`.
-3. Verify each row decrypts under the new key only.
-4. Destroy the old key material.
+### Key rotation
+Do not replace the master key without a migration plan. Existing ciphertext may become unreadable under a different key. Inventory affected encrypted records, maintain a recoverable backup, and follow a tested rotation process. Do not attempt ad hoc SQL updates to ciphertext.
 
-### Known Stage 1 limitation
+## 5. Provider API keys
 
-No associated-data (AAD) binding yet: OpenSSL GCM in PHP cannot take AAD
-via `openssl_encrypt()`. Stage 2 should bind ciphertexts to their config
-row (e.g. provider + name) using Sodium AAD or an encrypt-then-MAC scheme
-for OpenSSL payloads, so a ciphertext cannot be transplanted between rows.
+- API keys are encrypted before persistence.
+- Password fields render empty.
+- Stored plaintext keys are not returned to the browser.
+- Keys are sent in provider request headers, not URL query strings.
+- Leaving a key field blank is intended to preserve the existing stored key.
+- Clearing a key is an explicit action.
+- Never pass raw keys or ciphertext to logs.
 
-## Feature entitlements & License Core (Stage 8A)
+Supported LLM adapters in the current registry are OpenAI and Google Gemini. Tavily is a separate research provider.
 
-`FeatureManager` is the central feature registry and delegates all entitlement
-checks (`entitled()`) to `EntitlementResolver`, while keeping
-`is_implemented()` independent so `is_available() === entitled() && is_implemented()`.
-Legacy production overrides (`ADAB_EDITION` constant, `adab_edition` filter,
-string `'premium'` constructor bypasses, and `EntitlementResolver::from_state()`)
-are removed:
+## 6. HTTP transport and Web Research
 
-- **Strict entitlement map resolution**:
-  - `entitlements === null` (absent) grants implemented Premium features only
-    when the validated provider/plan tuple has explicit policy
-    `grant_all_premium = true`.
-  - `entitlements === []` (empty array) fails closed to zero Premium features.
-  - Any non-array value or any single invalid/unknown feature entry (including
-    mixed valid + invalid maps) causes `LicenseRepository` and
-    `EntitlementResolver` to reject the **entire** map fail-closed to Free.
-- **Test fixture & DI boundary**:
-  - `new FeatureManager()` in normal web runtime always resolves via
-    `EntitlementResolver::from_repository()` (`LicenseRepository`).
-  - `EntitlementResolver::__construct()` is `private`; test fixtures
-    (`for_testing()` and `for_testing_with_repository()`) require
-    `PHP_SAPI === 'cli'` AND `ADAB_RUNNING_TESTS === true` and throw
-    `\LogicException` otherwise (`FeatureManager` also rejects fixture resolvers
-    outside CLI test context).
-  - *Honest PHP single-process boundary*: inside a shared WordPress PHP runtime,
-    any active plugin or `mu-plugin` with filesystem/DB access executes in the
-    same PHP process and cannot be cryptographically isolated from calling
-    arbitrary WordPress options APIs or reflection; the guard prevents accidental
-    or web-exposed runtime fixture injection.
-- **Strict server-issued trial validation**: `trial_active` grants Premium only
-  when `server_issued === true` (strict boolean), both `trial_started_at` and
-  `expires_at` are valid UTC `'Y-m-d H:i:s'` calendar timestamps,
-  `trial_started_at < expires_at`, exact duration `=== 30 days` (`2592000`
-  seconds), and `expires_at > now_utc`. Client clocks never issue trials.
-- **Zero plaintext license keys, secrets, or fingerprints in local storage**:
-  `LicenseRepository` persists non-secret metadata only in
-  `adab_license_state` (`autoload = false`), stripping `license_key`,
-  `key_fingerprint`, `fingerprint`, `api_key`, `secret`, `token`, `auth`, and
-  `signature` fields unconditionally and keeping only masked hints (`****-XXXX`).
-  Fingerprints are treated as sensitive key-derived identifiers, are never
-  treated as proof of license validity, are excluded from storage and logs
-  (`Logger::SECRET_KEY_PATTERN`), and no server secret is embedded in the plugin.
-- **Unimplemented features remain locked**: `image_retrieval`,
-  `ai_image_generation`, `advanced_queue`, and `adsense_optimization` stay
-  `implemented: false` regardless of trial or paid license status.
+The shared HTTP transport applies bounded timeouts, HTTPS verification, redirect restrictions, response-size limits, and no automatic retries.
 
-## Dual-Channel Licensing & Channel Isolation (Stage 8B)
+Research source URLs are validated before use. The plugin blocks local/private/reserved network targets and strips tracking parameters and fragments. WordPress PHP does not fetch arbitrary source URLs returned by Tavily. Research content is treated as untrusted input when added to prompts.
 
-- **Admin surface & endpoints**: The `License` screen
-  (`archondigital-autoblog-license`) and its POST endpoints
-  (`adab_activate_license`, `adab_deactivate_license`, `adab_refresh_license`)
-  strictly require `manage_adab_settings` plus `check_admin_referer()`, render
-  license inputs as empty `type="password"` (`value=""`), apply
-  `sodium_memzero()` to transient plaintext key variables, and never place raw
-  keys in redirect query parameters, HTML, JS, or `adab_logs` (`Logger::scrub()`
-  redacts `consumer_key`, `consumer_secret`, `public_key`, `license_key`, and
-  `secret_key`).
-- **Freemius (Global — USD)**: Integrates with the official Freemius
-  WordPress SDK only when bundled and configured with real product credentials
-  (`ADAB_FREEMIUS_PRODUCT_ID`, `ADAB_FREEMIUS_PUBLIC_KEY`) and explicit
-  Freemius plan ID allowlist mapping (`ADAB_FREEMIUS_PLAN_MAP` /
-  `adab_freemius_plan_map`). `FreemiusLicenseProvider` enforces a static
-  singleton guard so `fs_dynamic_init()` executes at most once per request and
-  fails closed (`provider_unavailable`) when SDK/credentials are absent.
-- **WooCommerce + License Manager (Indonesia — IDR)**: `lmfwc/v2` store REST
-  endpoints require WooCommerce `consumer_key` and `consumer_secret`. Distributed
-  plugin code never embeds or persists WooCommerce REST secrets; runtime calls
-  fail closed (`provider_unavailable`) unless backed by an approved server-side
-  Broker bridge outside the plugin (handling `lmfwc/v2` auth, site URL binding,
-  and rate limiting).
-- **Indonesia 30-day Trial & clock-tamper immunity**: Local or client-clock
-  trial issuance is disabled (`trial_not_eligible`), and plugin activation
-  (`Activator::activate()`) does not grant an unverified local trial. Any active
-  trial still requires strict boolean `server_issued === true` plus verified UTC
-  `trial_started_at` and `expires_at` spanning exactly `2592000` seconds
-  (evaluated against authoritative PHP UTC time and external Trial Authority).
-- **Atomic switching (`switch_provider()`)**: Verifies target license state
-  through `EntitlementResolver::evaluate_state()` before calling `deactivate()`
-  on the previous provider, preventing dual active providers or silent privilege
-  escalation.
-- **Update Guard & anti-tampering (`UpdateGuard`)**: Uses build marker
-  `ADAB_DISTRIBUTION_CHANNEL` (`wp_org_free`, `global_pro`, `indonesia_pro`) so
-  deleting `adab_license_state` cannot expose a Pro build to `wordpress.org`
-  auto-downgrades. On `wp_org_free`, `UpdateGuard` suppresses `wordpress.org`
-  updates for WooCommerce only when `EntitlementResolver` resolves a verified
-  active `woocommerce` license (never trusting an unverified tampered local
-  `'provider' => 'woocommerce'` option alone).
+## 7. Logging
+
+The structured logger recursively redacts context keys matching secret-bearing patterns such as password, secret, token, API key, private key, credential, authorization, signature, and master key.
+
+Do not rely on redaction as permission to log credentials. Never log raw keys, instance tokens, private signing material, request authorization headers, or full upstream error bodies.
+
+## 8. License security
+
+### Entitlement resolution
+`EntitlementResolver` is the single source of truth. Only verified active states can grant Premium. Unknown, malformed, unverified, mismatched, or revoked states fail closed.
+
+### Freemius
+- A single SDK instance is owned by `FreemiusBootstrap`.
+- The plugin does not store Freemius secret keys.
+- Trial enrollment is explicit and user-initiated.
+- Trial state is checked against the SDK; the plugin does not fabricate a trial start timestamp.
+- Freemius SDK vendor files should not be modified.
+
+### ArchonDigital License Server
+- The server URL is controlled by server-side configuration and constrained to the official HTTPS host allowlist.
+- Entitlement-granting responses require valid Ed25519 signatures.
+- Site identity and signed fields are checked.
+- Instance tokens are encrypted at rest.
+- Private signing keys remain on the licensing server, never in the plugin.
+
+### Offline and grace policy
+- Maximum offline TTL: 604,800 seconds (7 days).
+- Maximum grace period: 604,800 seconds (7 days).
+- Exact 30-day trial duration: 2,592,000 seconds.
+- Provider-reported timestamps and successful verification are authoritative.
+
+### Distribution channels
+- `global_pro`: Freemius.
+- `indonesia_pro`: ArchonDigital License Server.
+- `wp_org_free`: Free distribution behavior.
+
+The plugin entry point currently falls back to `global_pro` if no channel constant is defined. Production builds should define the correct channel explicitly. Invalid channel values must not be treated as a valid Premium route.
+
+Legacy WooCommerce LMFWC license state is preserved read-only and does not automatically grant Premium.
+
+## 9. WordPress updates
+
+`License\UpdateGuard` isolates WordPress.org update behavior according to the configured distribution channel. Do not change channel constants to bypass update or entitlement restrictions.
+
+## 10. Incident handling
+
+If a credential may have been exposed:
+1. Revoke or rotate it with the upstream provider.
+2. Update the credential through the plugin's supported settings page.
+3. Review provider account activity.
+4. Review sanitized logs.
+5. Do not paste the exposed credential into an issue or support request.
+
+If a master key may have been exposed, treat all encrypted credentials protected by it as potentially compromised and plan a controlled rotation. Do not publish the old or replacement key.

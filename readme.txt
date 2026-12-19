@@ -1,6 +1,6 @@
 === ArchonDigital AutoBlog ===
 Contributors: archondigital
-Tags: autoblog, ai, content, foundation
+Tags: ai, content, article-generation, wordpress, seo
 Requires at least: 6.8
 Requires PHP: 8.2
 Tested up to: 7.2
@@ -8,63 +8,72 @@ Stable tag: 0.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Foundation stage (Tahap 1) of ArchonDigital AutoBlog: database schema,
-migrations, capabilities, secret encryption primitive, feature entitlements,
-logging, and an admin status dashboard. Content generation, research,
-publishing, and automation arrive in later stages.
+AI-assisted WordPress article drafting with optional web research, draft batch processing, publishing controls, and on-page SEO analysis.
 
 == Description ==
 
-ArchonDigital AutoBlog is developed by ArchonDigital (`https://archondigital.web.id/`).
+ArchonDigital AutoBlog helps WordPress site administrators create and manage AI-assisted article drafts.
 
-* Official Website: https://archondigital.web.id/
-* Author: ArchonDigital
-* Text Domain: archondigital-autoblog
+Features implemented in the repository include:
 
-This release builds the plugin foundation only:
+* Single article generation using configured OpenAI or Google Gemini providers.
+* Optional Tavily web research for eligible Premium sites.
+* Premium bulk generation with up to 50 unique keywords per batch. Batch jobs create WordPress drafts and do not automatically publish.
+* An Article Library for reviewing AutoBlog-managed content and linked WordPress posts.
+* A publishing workflow with a configurable Quality Gate and WordPress scheduling.
+* Deterministic on-page SEO and readability analysis.
+* Optional AI SEO recommendations and internal-link suggestions where the current entitlement allows them.
+* Server-side encrypted provider credentials when a valid ADAB_MASTER_KEY and supported cryptographic algorithm are available.
+* License and entitlement resolution with distribution-channel isolation.
 
-* 10 plugin database tables (InnoDB, dynamic table prefix) created by
-  idempotent, version-guarded migrations.
-* Four plugin capabilities granted to administrators at activation.
-* A Secret Manager (Sodium XChaCha20-Poly1305, OpenSSL AES-256-GCM
-  fallback) for future provider keys. The master key lives outside the
-  database (wp-config.php constant or environment variable).
-* A central Free/Premium feature registry.
-* Structured logging that redacts secret-bearing context keys.
-* An admin dashboard showing foundation, database, and security status.
+AI-generated content requires human review. Neither SEO analysis nor the publishing Quality Gate guarantees factual accuracy or search-engine rankings.
 
-Deactivation and uninstall preserve all data by design.
+The repository currently identifies the plugin as version 0.1.0. This readme does not claim that the plugin is listed in the WordPress.org directory or that a public release has been published.
+
+== Requirements ==
+
+* WordPress 6.8 or newer.
+* PHP 8.2 or newer.
+* A configured ADAB_MASTER_KEY before saving encrypted provider credentials.
+* An API key for the selected AI provider.
+* A Tavily API key only when using Web Research.
 
 == Installation ==
 
-1. Copy the `archondigital-autoblog` folder into `wp-content/plugins/`.
-2. Plugins -> Add New -> Activate (or activate from the Plugins screen).
-   Activation creates the 10 tables and grants capabilities to administrators.
-3. Optional: define the secret master key before Stage 2 provider
-   configuration. Generate one with:
-   `php -r "echo base64_encode(random_bytes(32));"`
-   Then add to wp-config.php (above "That's all, stop editing!"):
-   `define( 'ADAB_MASTER_KEY', 'PASTE_BASE64_KEY_HERE' );`
-   Or set the ADAB_MASTER_KEY environment variable. Never store the key
-   in the database and never reuse WordPress salts as the master key.
-4. Feature entitlements are controlled strictly by `LicenseRepository` and
-   `EntitlementResolver` (`ADAB_EDITION` is ignored). Automated tests use
-   CLI-guarded `EntitlementResolver::for_testing()` fixtures (`php tests/run.php`).
-
-See the `docs/` folder for architecture, database schema, security, and
-testing documentation.
+1. Back up your WordPress files and database.
+2. Upload the `archondigital-autoblog` plugin ZIP through Plugins > Add New > Upload Plugin, or copy the plugin folder into `wp-content/plugins/`.
+3. Activate ArchonDigital AutoBlog from the Plugins screen.
+4. Configure ADAB_MASTER_KEY in wp-config.php before saving provider credentials. Follow the Security documentation in the source repository.
+5. Open AutoBlog > Providers, configure OpenAI or Google Gemini, and test the connection.
+6. Follow the Quick Start and User Guide in the source repository.
 
 == Frequently Asked Questions ==
 
-= Does deactivation or uninstall delete data? =
-No. Both preserve every table, the schema-version option, and granted
-capabilities. Re-activation is safe and idempotent.
+= Does the plugin publish generated articles automatically? =
 
-= Which providers are supported in this release? =
-None yet. Stage 1 ships the encryption primitive only; provider
-configuration arrives in Stage 2.
+Single generation and Bulk Generation create WordPress drafts. Publishing and scheduling are separate workflow actions. Auto-Publish is disabled by default.
+
+= Do I need an AI provider API key? =
+
+Yes. Configure a supported provider (OpenAI or Google Gemini) and supply your own API key. The plugin does not include AI provider usage.
+
+= Is Tavily required? =
+
+No. AI-Only generation is available without Tavily. Web Research requires a configured Tavily key and the relevant Premium entitlement.
+
+= Does the plugin guarantee SEO rankings? =
+
+No. SEO analysis evaluates implemented on-page and readability signals. Search rankings depend on many external factors.
+
+= Does deactivating the plugin delete generated WordPress posts? =
+
+The plugin's deactivation lifecycle is designed to preserve plugin data. Generated WordPress posts remain WordPress content. Always maintain a backup before upgrades, deactivation, or uninstall operations.
+
+= Can a Freemius trial start automatically when the plugin is activated? =
+
+No. The native cardless trial is an explicit, user-initiated action and is subject to Freemius eligibility checks in the Global distribution channel.
 
 == Changelog ==
 
 = 0.1.0 =
-* Initial foundation release (Tahap 1).
+* Repository version identifier. Consult the project repository for the current implementation and release notes.
