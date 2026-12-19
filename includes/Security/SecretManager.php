@@ -2,11 +2,11 @@
 /**
  * Secret Manager — Stage 1 encryption primitive.
  *
- * The master key comes from an explicit ADAB_MASTER_KEY server setting when
- * present, otherwise from Security\\KeyManager. KeyManager generates a
- * random installation key once and stores it only as an authenticated
- * envelope wrapped by standard wp-config.php salts. There is no plaintext
- * fallback: unavailable or invalid key material fails closed.
+ * The master key is resolved by Security\\KeyManager. An existing wrapped
+ * installation key remains authoritative; otherwise an explicit legacy
+ * ADAB_MASTER_KEY setting is honored before a new key is generated. The
+ * generated key is stored only as an authenticated envelope wrapped by
+ * standard wp-config.php salts. There is no plaintext fallback.
  *
  * Algorithms (runtime detection, in priority order):
  *  1. Sodium XChaCha20-Poly1305-IETF (24-byte random nonce, AEAD tag
