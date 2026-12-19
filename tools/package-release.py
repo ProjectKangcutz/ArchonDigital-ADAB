@@ -12,9 +12,12 @@ REQUIRED = (
     "includes/Autoloader.php", "includes/License/FreemiusBootstrap.php",
     "vendor/freemius/start.php",
 )
-FORBIDDEN_PREFIXES = ("tests/", "docs/", ".git/", "public/assets/aistudio/")
+FORBIDDEN_PREFIXES = (
+    "tests/", "docs/", ".git/", ".github/", "tools/",
+    "public/assets/aistudio/",
+)
 FORBIDDEN_FILES = {
-    ".distignore", ".gitignore", "package.json", "dev-server.mjs",
+    ".distignore", ".gitignore", "README.md", "package.json", "dev-server.mjs",
     "stage5-diagnostic-verbose.txt", "stage5-diagnostic.txt",
     "stage6-test-output.txt", "stage6-validation-after-slot-fix.txt",
     "stage6-validation.txt", "stage7-diagnostic.txt", "stage7-fatal-error.txt",
