@@ -26,7 +26,7 @@ final class Activator {
 
 		if ( $ok ) {
 			// Generate the installation key once; never replace an existing key.
-			if ( ! \\ArchonDigital\\AutoBlog\\License\\EntitlementResolver::can_create_test_fixture() ) {
+			if ( ! \ArchonDigital\AutoBlog\License\EntitlementResolver::can_create_test_fixture() ) {
 				KeyManager::initialize();
 			}
 			if ( ! BatchCronDispatcher::is_wp_cron_disabled() ) {
