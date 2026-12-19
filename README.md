@@ -71,7 +71,7 @@ Access to settings and content screens is capability-based. The default activati
 
 ## Architecture and security
 
-The plugin uses a modular PHP architecture under the `ArchonDigital\\AutoBlog` namespace. Database tables use the active WordPress table prefix and schema migrations are versioned through schema version 7.
+The plugin uses a modular PHP architecture under the `ArchonDigital\AutoBlog` namespace. Database tables use the active WordPress table prefix and schema migrations are versioned through schema version 7.
 
 See:
 - [Architecture](docs/ARCHITECTURE.md)
