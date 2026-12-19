@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       ArchonDigital AutoBlog
  * Plugin URI:        https://archondigital.web.id/
- * Description:       Foundation stage (Tahap 1): database, security, secret manager, feature flags, logging, and admin dashboard. Content generation features arrive in later stages.
+ * Description:       AI-assisted article drafting, optional web research, bulk draft processing, editorial publishing controls, and on-page SEO analysis.
  * Version:           0.1.0
  * Requires at least: 6.8
  * Requires PHP:      8.2
