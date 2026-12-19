@@ -65,19 +65,15 @@ final class SecretManager {
 	 * Returns null when neither is configured (NOT a fallback to salts).
 	 */
 	public static function key_from_config(): ?string {
-		if ( defined( 'ADAB_MASTER_KEY' ) && is_string( ADAB_MASTER_KEY ) && trim( ADAB_MASTER_KEY ) !== '' ) {
-			return ADAB_MASTER_KEY;
-		}
-		$env = getenv( 'ADAB_MASTER_KEY' );
-		if ( is_string( $env ) && trim( $env ) !== '' ) {
-			return $env;
-		}
 		if ( \ArchonDigital\AutoBlog\License\EntitlementResolver::can_create_test_fixture() ) {
-			return null;
+			if ( defined( 'ADAB_MASTER_KEY' ) && is_string( ADAB_MASTER_KEY ) && trim( ADAB_MASTER_KEY ) !== '' ) {
+				return ADAB_MASTER_KEY;
+			}
+			$env = getenv( 'ADAB_MASTER_KEY' );
+			return is_string( $env ) && trim( $env ) !== '' ? $env : null;
 		}
 		return KeyManager::get_master_key();
 	}
-
 	/**
 	 * Accept: 64-char hex, base64 (decodes to 32 bytes), or raw 32 bytes.
 	 * Anything else is rejected and the manager reports unavailable.
