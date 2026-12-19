@@ -74,7 +74,7 @@ try {
 			'sdk_config() configures 30-day cardless native trial metadata'
 		);
 		$runner->assert_same(
-			array( 'slug' => 'archon-digital-autoblog', 'contact' => false, 'support' => false, 'parent' => array( 'slug' => 'archondigital-autoblog' ) ),
+			array( 'slug' => 'archondigital-autoblog', 'contact' => false, 'support' => false, 'parent' => array( 'slug' => 'archondigital-autoblog' ) ),
 			$cfg_free['menu'] ?? null,
 			'sdk_config() sets menu.slug => archondigital-autoblog and menu.support => false'
 		);
