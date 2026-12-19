@@ -2,7 +2,7 @@
 /**
  * Secret Manager — Stage 1 encryption primitive.
  *
- * The master key is resolved by Security\\KeyManager. An existing wrapped
+ * The master key is resolved by Security\KeyManager. An existing wrapped
  * installation key remains authoritative; otherwise an explicit legacy
  * ADAB_MASTER_KEY setting is honored before a new key is generated. The
  * generated key is stored only as an authenticated envelope wrapped by
@@ -72,7 +72,7 @@ final class SecretManager {
 		if ( is_string( $env ) && trim( $env ) !== '' ) {
 			return $env;
 		}
-		if ( \\ArchonDigital\\AutoBlog\\License\\EntitlementResolver::can_create_test_fixture() ) {
+		if ( \ArchonDigital\AutoBlog\License\EntitlementResolver::can_create_test_fixture() ) {
 			return null;
 		}
 		return KeyManager::get_master_key();
