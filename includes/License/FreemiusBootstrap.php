@@ -34,7 +34,7 @@ namespace ArchonDigital\AutoBlog\License {
 		 * WP.org gatekeeper tokens, and development bypass flags must never be bundled.
 		 */
 		public const PRODUCT_PUBLIC_KEY    = 'pk_fdc51679a250da43088fc22eb101c';
-		public const MENU_SLUG             = 'archon-digital-autoblog';
+		public const MENU_SLUG             = 'archondigital-autoblog';
 		public const TRIAL_DAYS            = 30;
 		public const TRIAL_REQUIRE_PAYMENT = false;
 		public const LOADED_ACTION         = 'ada_fs_loaded';
