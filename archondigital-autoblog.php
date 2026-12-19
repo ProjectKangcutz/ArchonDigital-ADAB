@@ -66,10 +66,10 @@ if ( isset( $wp_version ) && version_compare( $wp_version, '6.8', '<' ) ) {
 
 require_once ADAB_PLUGIN_DIR . 'includes/Autoloader.php';
 
-\\ArchonDigital\\AutoBlog\\Autoloader::register();
+\ArchonDigital\AutoBlog\Autoloader::register();
 
-register_activation_hook( __FILE__, array( 'ArchonDigital\\\\AutoBlog\\\\Core\\\\Activator', 'activate' ) );
-register_deactivation_hook( __FILE__, array( 'ArchonDigital\\\\AutoBlog\\\\Core\\\\Plugin', 'deactivate' ) );
+register_activation_hook( __FILE__, array( 'ArchonDigital\\AutoBlog\\Core\\Activator', 'activate' ) );
+register_deactivation_hook( __FILE__, array( 'ArchonDigital\\AutoBlog\\Core\\Plugin', 'deactivate' ) );
 
-\\ArchonDigital\\AutoBlog\\License\\FreemiusBootstrap::boot();
-\\ArchonDigital\\AutoBlog\\Core\\Plugin::boot();
+\ArchonDigital\AutoBlog\License\FreemiusBootstrap::boot();
+\ArchonDigital\AutoBlog\Core\Plugin::boot();
