@@ -3,11 +3,11 @@
  * Secure Key Manager: one-time initialization, persistence, and ciphertext safety.
  *
  * @var TestRunner $runner
- * @package ArchonDigital\\AutoBlog
+ * @package ArchonDigital\AutoBlog
  */
 
-use ArchonDigital\\AutoBlog\\Security\\KeyManager;
-use ArchonDigital\\AutoBlog\\Security\\SecretManager;
+use ArchonDigital\AutoBlog\Security\KeyManager;
+use ArchonDigital\AutoBlog\Security\SecretManager;
 
 $runner->suite( '26 Secure Key Manager' );
 
