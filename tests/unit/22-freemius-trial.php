@@ -1029,7 +1029,9 @@ try {
 				&& $ex_plan_sdk->start_trial_calls === 0
 				&& strpos( $html_ex_plan, 'Start 30-Day Premium Trial' ) === false
 				&& strpos( $new_ex_logs, 'Freemius plan lookup threw an exception' ) !== false
-				&& strpos( $new_ex_logs, '[redacted]' ) !== false
+				&& strpos( $new_ex_logs, 'RuntimeException' ) !== false
+				&& strpos( $new_ex_logs, 'exception_code' ) !== false
+				&& strpos( $new_ex_logs, 'Plan sync HTTP error' ) === false
 				&& strpos( $new_ex_logs, 'pk_test_1234567890abcdef' ) === false
 				&& strpos( $new_ex_logs, 'sk_test_secretvalue123' ) === false,
 			'R8. Regression: _get_plan_by_id() exception renders sdk_unavailable safely, scrubs secrets in logs, never starts trial or grants Premium'

@@ -274,12 +274,17 @@ final class LicensePage {
 			<?php endif; ?>
 
 			<?php if ( $raw_status === LicenseStatus::DEACTIVATION_PENDING ) : ?>
+				<?php $show_ad_retry = $is_indonesia && $raw_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL; ?>
 				<div class="notice notice-warning inline adab-notice">
 					<p>
 						<strong><?php echo esc_html__( 'Server Deactivation Pending:', 'archondigital-autoblog' ); ?></strong>
-						<?php echo esc_html__( 'Local Premium features have been disabled, and the plugin will automatically retry releasing this site slot on the ArchonDigital server (or click Retry Deactivation below).', 'archondigital-autoblog' ); ?>
+						<?php if ( $show_ad_retry ) : ?>
+							<?php echo esc_html__( 'Local Premium features have been disabled, and the plugin will automatically retry releasing this site slot on the ArchonDigital server (or click Retry Deactivation below).', 'archondigital-autoblog' ); ?>
+						<?php else : ?>
+							<?php echo esc_html__( 'Local Premium features have been disabled while remote license deactivation remains pending.', 'archondigital-autoblog' ); ?>
+						<?php endif; ?>
 					</p>
-					<?php if ( $is_indonesia && $raw_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL ) : ?>
+					<?php if ( $show_ad_retry ) : ?>
 						<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="adab-inline-form adab-license-form">
 							<input type="hidden" name="action" value="adab_deactivate_license" />
 							<?php wp_nonce_field( Admin::LICENSE_DEACTIVATE_NONCE ); ?>

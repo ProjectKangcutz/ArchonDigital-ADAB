@@ -507,8 +507,17 @@ try {
 			$html_id_pend = (string) ob_get_clean();
 		}
 
+		ob_start();
+		try {
+			LicensePage::render_with_dependencies( $fm_ready_ui, null, $fixed_now, $test_secrets, $kp['verifier'], null, null, UpdateGuard::CHANNEL_WP_ORG_FREE );
+		} finally {
+			$html_wp_pend = (string) ob_get_clean();
+		}
+
 		$runner->assert(
 			strpos( $html_gp_pend, 'Retry Deactivation' ) === false
+				&& strpos( $html_wp_pend, 'Retry Deactivation' ) === false
+				&& strpos( $html_wp_pend, 'Freemius Environment' ) === false
 				&& strpos( $html_id_pend, 'Retry Deactivation' ) !== false
 				&& strpos( $html_gp_pend, 'Freemius Environment' ) !== false
 				&& strpos( $html_gp_pend, 'Sandbox' ) !== false
