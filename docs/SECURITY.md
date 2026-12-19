@@ -35,20 +35,30 @@ Do not create direct database or URL-based shortcuts around these handlers.
 Provider API keys are encrypted by `Security\SecretManager`.
 
 ### Master key
-The master key is read from:
-- `ADAB_MASTER_KEY` in `wp-config.php`, or
-- the `ADAB_MASTER_KEY` server environment variable.
+The master key is resolved in this order:
+1. Existing authenticated wrapped installation key.
+2. Explicit legacy ADAB_MASTER_KEY constant in wp-config.php.
+3. ADAB_MASTER_KEY server environment variable.
+4. Automatic Secure Key Manager initialization.
 
-The key must represent 32 bytes and may be supplied as 64-character hex, base64 decoding to 32 bytes, or raw 32-byte material.
+The Secure Key Manager creates a random 32-byte data-encryption key once. It stores
+only an authenticated envelope in a non-autoloaded WordPress option. The envelope
+is protected with a key derived from the standard WordPress secret constants in
+wp-config.php. Database-only disclosure does not reveal the random data key.
 
-The master key:
-- Is not stored in the plugin database.
-- Must not be committed to Git.
-- Must not be included in screenshots or logs.
-- Must not be shared in support messages.
-- Must be backed up securely and separately from the database.
+The raw data key is never displayed, logged, or stored as a plaintext option.
+Explicit ADAB_MASTER_KEY values retain compatibility with existing installations.
+There is no plaintext fallback; missing or invalid key material fails closed.
 
-WordPress salts are not used as a fallback. There is no plaintext fallback. If the key is absent or invalid, secret operations fail closed.
+Operational requirements:
+- Back up wp-config.php (including all standard WordPress secret constants) and
+  the database together.
+- Keep WordPress salts stable. Changing them without a supported re-wrap procedure
+  makes the automatic data key unavailable.
+- Never delete the wrapped-key option to "reset" encryption.
+- Existing ciphertext without a wrapped key requires the original ADAB_MASTER_KEY;
+  the plugin must not silently generate a replacement.
+- Do not commit key material or include it in screenshots, logs, or support messages.
 
 ### Algorithms
 1. Sodium XChaCha20-Poly1305-IETF (preferred when available).

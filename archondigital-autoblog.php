@@ -3,7 +3,7 @@
  * Plugin Name:       ArchonDigital AutoBlog
  * Plugin URI:        https://archondigital.web.id/
  * Description:       AI-assisted article drafting, optional web research, bulk draft processing, editorial publishing controls, and on-page SEO analysis.
- * Version:           0.1.0
+ * Version:           0.1.1
  * Requires at least: 6.8
  * Requires PHP:      8.2
  * Author:            ArchonDigital
@@ -24,7 +24,7 @@ if ( defined( 'ADAB_PLUGIN_FILE' ) ) {
 
 define( 'ADAB_PLUGIN_FILE', __FILE__ );
 define( 'ADAB_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
-define( 'ADAB_VERSION', '0.1.0' );
+define( 'ADAB_VERSION', '0.1.1' );
 define( 'ADAB_TEXT_DOMAIN', 'archondigital-autoblog' );
 if ( ! defined( 'ADAB_WEBSITE_URL' ) ) {
 	define( 'ADAB_WEBSITE_URL', 'https://archondigital.web.id/' );
