@@ -253,8 +253,8 @@ final class LicensePage {
 			<?php if ( $is_valid_channel && ! $is_wp_org_free && ! $master_key_ready ) : ?>
 				<div class="notice notice-warning inline adab-notice">
 					<p>
-						<strong><?php echo esc_html__( 'Master Key Unavailable (ADAB_MASTER_KEY):', 'archondigital-autoblog' ); ?></strong>
-						<?php echo esc_html__( 'Encrypted instance token storage and scheduled background license validation are inactive until ADAB_MASTER_KEY is configured in wp-config.php or environment variables. Plaintext tokens are never saved.', 'archondigital-autoblog' ); ?>
+						<strong><?php echo esc_html__( 'Secure Key Storage Unavailable:', 'archondigital-autoblog' ); ?></strong>
+						<?php echo esc_html__( 'The installation key could not be initialized or unlocked. Check that the standard WordPress security salts in wp-config.php are present and unchanged, and restore the matching wp-config.php backup if they were rotated. Existing installations with legacy encrypted data may require their original ADAB_MASTER_KEY. Plaintext credentials and tokens are never saved.', 'archondigital-autoblog' ); ?>
 					</p>
 				</div>
 			<?php endif; ?>
