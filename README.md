@@ -71,7 +71,7 @@ Access to settings and content screens is capability-based. The default activati
 
 ## Architecture and security
 
-The plugin uses a modular PHP architecture under the `ArchonDigital\AutoBlog` namespace. Database tables use the active WordPress table prefix and schema migrations are versioned through schema version 7.
+The plugin uses a modular PHP architecture under the `ArchonDigital\\AutoBlog` namespace. Database tables use the active WordPress table prefix and schema migrations are versioned through schema version 7.
 
 See:
 - [Architecture](docs/ARCHITECTURE.md)
@@ -119,4 +119,6 @@ The repository contains 25 numbered test-suite files under `tests/unit/` and a s
 
 ## Distribution note
 
-The repository's `.distignore` excludes `docs/`, `tests/`, Git metadata, and development files from the plugin distribution package. The documentation in this repository is therefore primarily for repository users unless a separate documentation publishing process is established.
+The root `.distignore` file is an exclusion manifest for packaging tools that explicitly support and apply that format. It lists repository-only documentation, tests, diagnostics, temporary probes, and AI Studio prototype assets as files that should not be included in a plugin ZIP.
+
+**Important:** The presence of `.distignore` does not create a ZIP and does not prove that a particular packager honors the file. Before publishing or uploading a release, generate the archive with the chosen release tool and inspect its contents. Confirm that required runtime files (including `vendor/freemius/`, `includes/`, `assets/`, `languages/`, the plugin entry point, `readme.txt`, and `uninstall.php`) are present, and that repository-only files are absent. No automated release archive is currently certified by this repository.
