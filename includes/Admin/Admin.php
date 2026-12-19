@@ -1517,7 +1517,7 @@ final class Admin {
 						$sync_info   = $fm_provider->synchronize_sdk();
 						$sync_status = (string) ( $sync_info['sync_status'] ?? 'remote_failed' );
 
-						if ( $sync_status === 'sdk_unavailable' ) {
+						if ( in_array( $sync_status, array( 'sdk_unavailable', 'channel_invalid' ), true ) ) {
 							$notice_type    = 'error';
 							$notice_message = (string) ( $sync_info['message'] ?? __( 'Freemius SDK is unavailable on this channel.', 'archondigital-autoblog' ) );
 						} elseif ( $sync_status === 'remote_failed' ) {
@@ -1692,6 +1692,23 @@ final class Admin {
 			exit;
 		}
 
+		if ( $cur_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL && $channel !== UpdateGuard::CHANNEL_INDONESIA_PRO ) {
+			$notice_type    = 'error';
+			$notice_message = __( 'ArchonDigital license deactivation is only available on the Indonesia Pro distribution channel.', 'archondigital-autoblog' );
+			self::store_license_notice( $notice_type, $notice_message );
+
+			if ( ! $exit_after_redirect && $is_test_ctx ) {
+				return array(
+					'notice_type' => $notice_type,
+					'message'     => $notice_message,
+					'result'      => null,
+				);
+			}
+
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
+			exit;
+		}
+
 		$result = $manager->deactivate();
 		$status = (string) ( $result['status'] ?? '' );
 
@@ -1771,6 +1788,23 @@ final class Admin {
 		if ( $cur_provider === LicenseStatus::PROVIDER_FREEMIUS && $channel !== UpdateGuard::CHANNEL_GLOBAL_PRO ) {
 			$notice_type    = 'error';
 			$notice_message = __( 'Freemius license refresh is only available on the Global Pro distribution channel.', 'archondigital-autoblog' );
+			self::store_license_notice( $notice_type, $notice_message );
+
+			if ( ! $exit_after_redirect && $is_test_ctx ) {
+				return array(
+					'notice_type' => $notice_type,
+					'message'     => $notice_message,
+					'result'      => null,
+				);
+			}
+
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
+			exit;
+		}
+
+		if ( $cur_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL && $channel !== UpdateGuard::CHANNEL_INDONESIA_PRO ) {
+			$notice_type    = 'error';
+			$notice_message = __( 'ArchonDigital license refresh is only available on the Indonesia Pro distribution channel.', 'archondigital-autoblog' );
 			self::store_license_notice( $notice_type, $notice_message );
 
 			if ( ! $exit_after_redirect && $is_test_ctx ) {

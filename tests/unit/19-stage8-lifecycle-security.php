@@ -564,7 +564,7 @@ try {
 			)
 		);
 		ob_start();
-		LicensePage::render_with_dependencies( new FreemiusLicenseProvider(), $ad_provider, $fixed_now, $test_secrets, $kp['verifier'] );
+		LicensePage::render_with_dependencies( new FreemiusLicenseProvider(), $ad_provider, $fixed_now, $test_secrets, $kp['verifier'], null, null, \ArchonDigital\AutoBlog\License\UpdateGuard::CHANNEL_INDONESIA_PRO );
 		$html_pend = ob_get_clean();
 		$runner->assert(
 			strpos( $html_pend, 'Server Deactivation Pending' ) !== false

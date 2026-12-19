@@ -21,6 +21,7 @@ namespace ArchonDigital\AutoBlog\Admin;
 
 use ArchonDigital\AutoBlog\Features\FeatureManager;
 use ArchonDigital\AutoBlog\License\EntitlementResolver;
+use ArchonDigital\AutoBlog\License\FreemiusBootstrap;
 use ArchonDigital\AutoBlog\License\FreemiusTrialService;
 use ArchonDigital\AutoBlog\License\LicenseRepository;
 use ArchonDigital\AutoBlog\License\LicenseSignatureVerifier;
@@ -181,6 +182,12 @@ final class LicensePage {
 		$fm_account_url    = ( $fm_ready && $fm_registered ) ? $fm_prov->get_account_url() : '';
 		$fm_diag_reason    = ( $is_global_pro && ! $fm_ready ) ? $fm_prov->unavailable_diagnostic_reason() : '';
 		$trial_ui          = $is_global_pro ? (string) ( $trial_status['ui_state'] ?? 'sdk_unavailable' ) : '';
+		$fm_env_mode       = isset( $trial_status['environment_mode'] ) && is_string( $trial_status['environment_mode'] )
+			? $trial_status['environment_mode']
+			: FreemiusBootstrap::environment_mode();
+		$fm_sdk_version    = isset( $trial_status['sdk_version'] ) && is_string( $trial_status['sdk_version'] ) && $trial_status['sdk_version'] !== ''
+			? $trial_status['sdk_version']
+			: FreemiusBootstrap::sdk_version();
 
 		$can_refresh_fm    = $is_global_pro && $fm_ready && $raw_provider === LicenseStatus::PROVIDER_FREEMIUS;
 		$can_deactivate_fm = $is_global_pro
@@ -272,7 +279,7 @@ final class LicensePage {
 						<strong><?php echo esc_html__( 'Server Deactivation Pending:', 'archondigital-autoblog' ); ?></strong>
 						<?php echo esc_html__( 'Local Premium features have been disabled, and the plugin will automatically retry releasing this site slot on the ArchonDigital server (or click Retry Deactivation below).', 'archondigital-autoblog' ); ?>
 					</p>
-					<?php if ( $is_global_pro && $raw_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL ) : ?>
+					<?php if ( $is_indonesia && $raw_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL ) : ?>
 						<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="adab-inline-form adab-license-form">
 							<input type="hidden" name="action" value="adab_deactivate_license" />
 							<?php wp_nonce_field( Admin::LICENSE_DEACTIVATE_NONCE ); ?>
@@ -372,6 +379,20 @@ final class LicensePage {
 								<span><?php echo esc_html__( 'None', 'archondigital-autoblog' ); ?></span>
 							<?php endif; ?>
 						</dd>
+						<?php if ( $is_global_pro && $fm_ready ) : ?>
+							<dt><?php echo esc_html__( 'Freemius Environment', 'archondigital-autoblog' ); ?></dt>
+							<dd>
+								<?php if ( $fm_env_mode === 'sandbox' ) : ?>
+									<span class="adab-badge adab-badge--warn"><?php echo esc_html__( 'Sandbox', 'archondigital-autoblog' ); ?></span>
+								<?php elseif ( $fm_env_mode === 'live' ) : ?>
+									<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Live', 'archondigital-autoblog' ); ?></span>
+								<?php else : ?>
+									<span class="adab-badge adab-badge--warn"><?php echo esc_html__( 'Unverified', 'archondigital-autoblog' ); ?></span>
+								<?php endif; ?>
+							</dd>
+							<dt><?php echo esc_html__( 'Freemius SDK Version', 'archondigital-autoblog' ); ?></dt>
+							<dd><code><?php echo esc_html( $fm_sdk_version !== '' ? $fm_sdk_version : __( 'Unverified', 'archondigital-autoblog' ) ); ?></code></dd>
+						<?php endif; ?>
 					</dl>
 
 					<?php if ( $is_global_pro && ( $fm_upgrade_url !== '' || $fm_account_url !== '' ) ) : ?>
@@ -469,6 +490,13 @@ final class LicensePage {
 						<div class="notice notice-warning inline adab-notice">
 							<p>
 								<?php echo esc_html( (string) ( $trial_status['message'] ?? __( 'Trial start is unavailable because an existing license record is preserved or remote verification is incomplete.', 'archondigital-autoblog' ) ) ); ?>
+							</p>
+						</div>
+					<?php elseif ( $trial_ui === 'sandbox_blocked' ) : ?>
+						<div class="notice notice-warning inline adab-notice">
+							<p>
+								<strong><?php echo esc_html__( 'Sandbox Guard Active:', 'archondigital-autoblog' ); ?></strong>
+								<?php echo esc_html( (string) ( $trial_status['message'] ?? __( 'Trial start is blocked because Freemius sandbox mode could not be verified.', 'archondigital-autoblog' ) ) ); ?>
 							</p>
 						</div>
 					<?php elseif ( $trial_ui === 'in_progress' ) : ?>

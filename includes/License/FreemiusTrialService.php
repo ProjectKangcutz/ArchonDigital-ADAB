@@ -229,6 +229,13 @@ final class FreemiusTrialService {
 			return $base;
 		}
 
+		$tx_guard = FreemiusBootstrap::is_transaction_action_allowed( $sdk );
+		if ( empty( $tx_guard['allowed'] ) ) {
+			$base['reason']  = (string) ( $tx_guard['reason'] ?? 'sandbox_mode_unverified' );
+			$base['message'] = (string) ( $tx_guard['message'] ?? __( 'Trial start is blocked because sandbox mode could not be verified.', 'archondigital-autoblog' ) );
+			return $base;
+		}
+
 		try {
 			$is_anonymous     = method_exists( $sdk, 'is_anonymous' ) ? (bool) $sdk->is_anonymous() : false;
 			$is_pending       = method_exists( $sdk, 'is_pending_activation' ) ? (bool) $sdk->is_pending_activation() : false;
@@ -460,6 +467,16 @@ final class FreemiusTrialService {
 					);
 				}
 
+				$tx_guard_locked = FreemiusBootstrap::is_transaction_action_allowed( $sdk );
+				if ( empty( $tx_guard_locked['allowed'] ) ) {
+					return $this->failure_result(
+						(string) ( $tx_guard_locked['reason'] ?? 'sandbox_mode_unverified' ),
+						(string) ( $tx_guard_locked['message'] ?? __( 'Trial start is blocked because sandbox mode could not be verified.', 'archondigital-autoblog' ) ),
+						LicenseStatus::ERROR_PROVIDER_UNAVAILABLE,
+						$post_lock
+					);
+				}
+
 				try {
 					$started = $sdk->start_trial( $post_lock['plan_name'], false );
 				} catch ( \Throwable $e ) {
@@ -467,9 +484,10 @@ final class FreemiusTrialService {
 						'license',
 						'Freemius start_trial threw an exception.',
 						array(
-							'channel'   => $post_lock['channel'],
-							'plan_id'   => FreemiusLicenseProvider::PREMIUM_PLAN_ID,
-							'exception' => $e->getMessage(),
+							'channel'         => $post_lock['channel'],
+							'plan_id'         => FreemiusLicenseProvider::PREMIUM_PLAN_ID,
+							'exception_class' => get_class( $e ),
+							'exception_code'  => (string) $e->getCode(),
 						)
 					);
 					return $this->failure_result(
@@ -705,6 +723,8 @@ final class FreemiusTrialService {
 			|| ( $eligibility['trial_active'] && ! $is_trial_ok )
 		) {
 			$ui_state = 'trial_expired';
+		} elseif ( in_array( $eligibility['reason'], array( 'sandbox_required_live_detected', 'sandbox_mode_unverified' ), true ) ) {
+			$ui_state = 'sandbox_blocked';
 		} elseif ( $eligibility['reason'] === 'trial_start_in_progress' ) {
 			$ui_state = 'in_progress';
 		} elseif ( $eligibility['eligible'] ) {
@@ -712,6 +732,9 @@ final class FreemiusTrialService {
 		}
 
 		$can_urls = $is_valid_channel && $channel === UpdateGuard::CHANNEL_GLOBAL_PRO && $fm_provider->is_ready();
+		$env_mode = ( $is_valid_channel && $channel === UpdateGuard::CHANNEL_GLOBAL_PRO && $sdk !== null )
+			? FreemiusBootstrap::environment_mode( $sdk )
+			: 'unknown';
 
 		return array(
 			'ui_state'              => $ui_state,
@@ -721,6 +744,9 @@ final class FreemiusTrialService {
 			'diagnostic_message'    => ! $eligibility['sdk_ready'] ? $fm_provider->unavailable_diagnostic_reason() : '',
 			'channel'               => $channel,
 			'sdk_ready'             => $eligibility['sdk_ready'],
+			'environment_mode'      => $env_mode,
+			'sdk_version'           => FreemiusBootstrap::sdk_version(),
+			'sandbox_guard_enabled' => FreemiusBootstrap::is_sandbox_e2e_guard_enabled(),
 			'is_opted_in'           => $eligibility['is_opted_in'],
 			'is_anonymous'          => $eligibility['is_anonymous'],
 			'is_pending_activation' => $eligibility['is_pending_activation'],
@@ -754,6 +780,7 @@ final class FreemiusTrialService {
 			$is_paying    = method_exists( $sdk, 'is_paying' ) ? (bool) $sdk->is_paying() : false;
 			$is_trial     = method_exists( $sdk, 'is_trial' ) ? (bool) $sdk->is_trial() : false;
 			$can_premium  = method_exists( $sdk, 'can_use_premium_code' ) ? (bool) $sdk->can_use_premium_code() : false;
+			$user         = method_exists( $sdk, 'get_user' ) ? $sdk->get_user() : null;
 			$site         = method_exists( $sdk, 'get_site' ) ? $sdk->get_site() : null;
 		} catch ( \Throwable $e ) {
 			return array(
@@ -764,6 +791,10 @@ final class FreemiusTrialService {
 			);
 		}
 
+		$has_valid_user = is_object( $user )
+			&& ( ! isset( $user->id )
+				|| ( is_scalar( $user->id ) && trim( (string) $user->id ) !== '' && (string) $user->id !== '0' ) );
+
 		if (
 			! $is_reg_trial
 			|| $is_anon
@@ -771,6 +802,7 @@ final class FreemiusTrialService {
 			|| $is_paying
 			|| ! $is_trial
 			|| ! $can_premium
+			|| ! $has_valid_user
 			|| ! is_object( $site )
 		) {
 			return array(
@@ -922,7 +954,7 @@ final class FreemiusTrialService {
 					'plan_id'    => FreemiusLicenseProvider::PREMIUM_PLAN_ID,
 					'allow_sync' => $allow_sync,
 					'exception'  => get_class( $e ),
-					'error'      => $e->getMessage(),
+					'exception_code' => (string) $e->getCode(),
 				)
 			);
 			return array(
@@ -940,11 +972,11 @@ final class FreemiusTrialService {
 				'license',
 				'Freemius Premium plan unavailable during trial eligibility lookup.',
 				array(
-					'channel'       => FreemiusBootstrap::resolve_channel( $this->channel_override ),
-					'plan_id'       => FreemiusLicenseProvider::PREMIUM_PLAN_ID,
-					'allow_sync'    => $allow_sync,
-					'returned_type' => gettype( $plan ),
-					'sdk_warning'   => $sdk_warning !== null ? $sdk_warning : '',
+					'channel'              => FreemiusBootstrap::resolve_channel( $this->channel_override ),
+					'plan_id'              => FreemiusLicenseProvider::PREMIUM_PLAN_ID,
+					'allow_sync'           => $allow_sync,
+					'returned_type'        => gettype( $plan ),
+					'sdk_warning_category' => $sdk_warning !== null ? 'sdk_plan_warning' : '',
 				)
 			);
 			return array(
@@ -1285,6 +1317,8 @@ final class FreemiusTrialService {
 			case 'channel_indonesia_pro_isolated':
 			case 'channel_not_global_pro':
 			case 'sdk_unavailable':
+			case 'sandbox_required_live_detected':
+			case 'sandbox_mode_unverified':
 				return LicenseStatus::ERROR_PROVIDER_UNAVAILABLE;
 
 			case 'remote_sync_unverified':

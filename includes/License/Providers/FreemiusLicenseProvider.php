@@ -313,9 +313,9 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 				} elseif ( is_array( $response ) && isset( $response['body'] ) && is_string( $response['body'] ) ) {
 					$body = $response['body'];
 				}
-				if ( $body !== '' ) {
+				if ( trim( $body ) !== '' ) {
 					$decoded = json_decode( $body, true );
-					if ( is_array( $decoded ) && isset( $decoded['error'] ) ) {
+					if ( json_last_error() !== JSON_ERROR_NONE || ! is_array( $decoded ) || isset( $decoded['error'] ) ) {
 						$http_failed = true;
 						return;
 					}
@@ -972,12 +972,14 @@ final class FreemiusLicenseProvider implements LicenseProviderInterface {
 				);
 			}
 
-			// Enforce exact pricing_id -> site_quota mapping (no unknown pricing_id, no unlimited/mismatched quota).
-			$expected_quota = self::PRICING_QUOTA_MAP[ $pricing_id ] ?? null;
-			$quota_matches  = $expected_quota !== null
+			// Enforce exact pricing_id -> site_quota mapping (no unknown pricing_id, no unlimited/float/mismatched quota).
+			$expected_quota      = self::PRICING_QUOTA_MAP[ $pricing_id ] ?? null;
+			$is_strict_int_quota = is_int( $raw_quota )
+				|| ( is_string( $raw_quota ) && ctype_digit( trim( $raw_quota ) ) );
+			$quota_matches       = $expected_quota !== null
 				&& ! $is_unlimited
-				&& is_numeric( $raw_quota )
-				&& (int) $raw_quota === $expected_quota;
+				&& $is_strict_int_quota
+				&& (int) ( is_string( $raw_quota ) ? trim( $raw_quota ) : $raw_quota ) === $expected_quota;
 
 			if ( ! $quota_matches ) {
 				return $this->rejected_result(

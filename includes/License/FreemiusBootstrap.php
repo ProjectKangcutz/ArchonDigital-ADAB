@@ -31,6 +31,7 @@ namespace ArchonDigital\AutoBlog\License {
 		public const TRIAL_DAYS            = 30;
 		public const TRIAL_REQUIRE_PAYMENT = false;
 		public const LOADED_ACTION         = 'ada_fs_loaded';
+		public const MIN_SDK_VERSION       = '2.13.0';
 
 		/** @var object|null */
 		private static ?object $instance = null;
@@ -141,6 +142,177 @@ namespace ArchonDigital\AutoBlog\License {
 
 		public static function unavailable_reason(): ?string {
 			return self::$unavailable_reason;
+		}
+
+		/**
+		 * Return the loaded Freemius SDK version from WP_FS__SDK_VERSION, or empty string if unavailable.
+		 */
+		public static function sdk_version(): string {
+			if ( ! defined( 'WP_FS__SDK_VERSION' ) || ! is_string( WP_FS__SDK_VERSION ) ) {
+				return '';
+			}
+
+			return trim( WP_FS__SDK_VERSION );
+		}
+
+		/**
+		 * Whether the loaded Freemius SDK meets the minimum supported version contract.
+		 */
+		public static function is_sdk_version_compatible(): bool {
+			$version = self::sdk_version();
+			if ( $version === '' ) {
+				return false;
+			}
+
+			return version_compare( $version, self::MIN_SDK_VERSION, '>=' );
+		}
+
+		/**
+		 * Determine authoritative Freemius environment mode (`sandbox`, `live`, or `unknown`)
+		 * solely from SDK runtime flags — never from localhost, WP_DEBUG, or site URL heuristics.
+		 */
+		public static function environment_mode( ?object $sdk = null ): string {
+			$target = func_num_args() > 0 ? $sdk : self::$instance;
+			if ( ! is_object( $target ) ) {
+				return 'unknown';
+			}
+
+			if ( method_exists( $target, 'is_payments_sandbox' ) ) {
+				try {
+					$is_sandbox = $target->is_payments_sandbox();
+					if ( is_bool( $is_sandbox ) ) {
+						return $is_sandbox ? 'sandbox' : 'live';
+					}
+				} catch ( \Throwable $e ) {
+					return 'unknown';
+				}
+			}
+
+			if ( method_exists( $target, 'is_live' ) ) {
+				try {
+					$is_live = $target->is_live();
+					if ( is_bool( $is_live ) ) {
+						return $is_live ? 'live' : 'sandbox';
+					}
+				} catch ( \Throwable $e ) {
+					return 'unknown';
+				}
+			}
+
+			return 'unknown';
+		}
+
+		/**
+		 * Whether strict Sandbox E2E guard mode is enabled via ADAB_FREEMIUS_REQUIRE_SANDBOX.
+		 * Disabled by default so normal production installations are unaffected.
+		 */
+		public static function is_sandbox_e2e_guard_enabled(): bool {
+			$raw = null;
+			if ( defined( 'ADAB_FREEMIUS_REQUIRE_SANDBOX' ) ) {
+				$raw = ADAB_FREEMIUS_REQUIRE_SANDBOX;
+			} else {
+				$env = getenv( 'ADAB_FREEMIUS_REQUIRE_SANDBOX' );
+				if ( is_string( $env ) ) {
+					$raw = $env;
+				}
+			}
+
+			if ( is_bool( $raw ) ) {
+				return $raw;
+			}
+			if ( is_int( $raw ) || is_float( $raw ) ) {
+				return (int) $raw === 1;
+			}
+			if ( is_string( $raw ) ) {
+				return in_array( strtolower( trim( $raw ) ), array( '1', 'true', 'yes', 'on' ), true );
+			}
+
+			return false;
+		}
+
+		/**
+		 * Verify whether a Freemius transaction/trial action is permitted under the active
+		 * Sandbox E2E guard policy.
+		 *
+		 * @return array{allowed:bool,mode:string,guard_enabled:bool,reason:string,message:string}
+		 */
+		public static function is_transaction_action_allowed( ?object $sdk = null ): array {
+			$target        = func_num_args() > 0 ? $sdk : self::$instance;
+			$mode          = self::environment_mode( $target );
+			$guard_enabled = self::is_sandbox_e2e_guard_enabled();
+
+			if ( ! $guard_enabled ) {
+				return array(
+					'allowed'       => true,
+					'mode'          => $mode,
+					'guard_enabled' => false,
+					'reason'        => 'ok',
+					'message'       => '',
+				);
+			}
+
+			if ( $mode === 'sandbox' ) {
+				return array(
+					'allowed'       => true,
+					'mode'          => $mode,
+					'guard_enabled' => true,
+					'reason'        => 'sandbox_verified',
+					'message'       => '',
+				);
+			}
+
+			if ( $mode === 'live' ) {
+				return array(
+					'allowed'       => false,
+					'mode'          => $mode,
+					'guard_enabled' => true,
+					'reason'        => 'sandbox_required_live_detected',
+					'message'       => __( 'Trial and sandbox actions are blocked because ADAB_FREEMIUS_REQUIRE_SANDBOX is enabled while Freemius reports Live mode.', 'archondigital-autoblog' ),
+				);
+			}
+
+			return array(
+				'allowed'       => false,
+				'mode'          => $mode,
+				'guard_enabled' => true,
+				'reason'        => 'sandbox_mode_unverified',
+				'message'       => __( 'Trial and sandbox actions are blocked because ADAB_FREEMIUS_REQUIRE_SANDBOX is enabled and Freemius sandbox mode could not be verified.', 'archondigital-autoblog' ),
+			);
+		}
+
+		/**
+		 * Return non-secret environment and SDK readiness diagnostics for admin display and audits.
+		 *
+		 * @return array{
+		 *     channel: string,
+		 *     channel_valid: bool,
+		 *     sdk_loaded: bool,
+		 *     sdk_version: string,
+		 *     min_sdk_version: string,
+		 *     sdk_version_compatible: bool,
+		 *     environment_mode: string,
+		 *     sandbox_guard_enabled: bool,
+		 *     init_count: int,
+		 *     unavailable_reason: string
+		 * }
+		 */
+		public static function environment_diagnostics( ?object $sdk = null ): array {
+			$target        = func_num_args() > 0 ? $sdk : self::$instance;
+			$channel_valid = self::is_valid_channel();
+			$channel       = $channel_valid ? self::resolve_channel() : '';
+
+			return array(
+				'channel'                => $channel,
+				'channel_valid'          => $channel_valid,
+				'sdk_loaded'             => is_object( $target ),
+				'sdk_version'            => self::sdk_version(),
+				'min_sdk_version'        => self::MIN_SDK_VERSION,
+				'sdk_version_compatible' => self::is_sdk_version_compatible(),
+				'environment_mode'       => self::environment_mode( $target ),
+				'sandbox_guard_enabled'  => self::is_sandbox_e2e_guard_enabled(),
+				'init_count'             => self::$init_count,
+				'unavailable_reason'     => (string) ( self::$unavailable_reason ?? '' ),
+			);
 		}
 
 		/**
