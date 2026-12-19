@@ -104,7 +104,6 @@ $make_license_obj = static function ( array $overrides = array() ) use ( $annual
 		public $activated;
 		public $activated_local;
 		public $is_free_localhost;
-		public $is_unlimited;
 		public $is_cancelled;
 		public $is_block_features;
 		public $expiration;
@@ -114,6 +113,7 @@ $make_license_obj = static function ( array $overrides = array() ) use ( $annual
 		private bool $expired;
 		private bool $valid;
 		private bool $features_enabled;
+		private bool $unlimited;
 
 		/** @param array<string,mixed> $cfg */
 		public function __construct( array $cfg ) {
@@ -124,7 +124,6 @@ $make_license_obj = static function ( array $overrides = array() ) use ( $annual
 			$this->activated         = $cfg['activated'];
 			$this->activated_local   = $cfg['activated_local'];
 			$this->is_free_localhost = $cfg['is_free_localhost'];
-			$this->is_unlimited      = $cfg['is_unlimited'];
 			$this->is_cancelled      = $cfg['is_cancelled'];
 			$this->is_block_features = $cfg['is_block_features'];
 			$this->expiration        = $cfg['expiration'];
@@ -134,12 +133,14 @@ $make_license_obj = static function ( array $overrides = array() ) use ( $annual
 			$this->expired           = (bool) $cfg['is_expired'];
 			$this->valid             = (bool) $cfg['is_valid'];
 			$this->features_enabled  = (bool) $cfg['features_enabled'];
+			$this->unlimited         = (bool) $cfg['is_unlimited'];
 		}
 		public function is_active(): bool { return $this->active; }
 		public function is_lifetime(): bool { return $this->lifetime; }
 		public function is_expired(): bool { return $this->expired; }
 		public function is_valid(): bool { return $this->valid; }
 		public function is_features_enabled(): bool { return $this->features_enabled; }
+		public function is_unlimited(): bool { return $this->unlimited; }
 		public function total_activations(): int { return (int) $this->activated + (int) $this->activated_local; }
 	};
 };
