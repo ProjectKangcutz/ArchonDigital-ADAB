@@ -88,7 +88,8 @@ final class GeneratePage {
 			<?php
 			Admin::render_hero(
 				__( 'Article Generator', 'archondigital-autoblog' ),
-				__( 'Single WordPress Draft Generation · Stage 4 AI & Web Research Engine', 'archondigital-autoblog' )
+				__( 'Single WordPress Draft Generation · Stage 4 AI & Web Research Engine', 'archondigital-autoblog' ),
+				Admin::GENERATE_SLUG
 			);
 			?>
 
@@ -243,20 +244,25 @@ final class GeneratePage {
 						</div>
 					</div>
 
-					<div class="adab-field">
-						<label for="adab-gen-audience">
-							<?php echo esc_html__( 'Target Audience (optional)', 'archondigital-autoblog' ); ?>
-						</label>
-						<input
-							type="text"
-							id="adab-gen-audience"
-							name="audience"
-							value=""
-							maxlength="<?php echo esc_attr( (string) GenerationRequest::MAX_AUDIENCE_LEN ); ?>"
-							class="regular-text"
-							placeholder="<?php echo esc_attr__( 'e.g., Technical leads and independent publishers', 'archondigital-autoblog' ); ?>"
-						/>
-					</div>
+					<details class="adab-details">
+						<summary><?php echo esc_html__( 'Advanced Options (Optional Target Audience)', 'archondigital-autoblog' ); ?></summary>
+						<div class="adab-details-body">
+							<div class="adab-field">
+								<label for="adab-gen-audience">
+									<?php echo esc_html__( 'Target Audience (optional)', 'archondigital-autoblog' ); ?>
+								</label>
+								<input
+									type="text"
+									id="adab-gen-audience"
+									name="audience"
+									value=""
+									maxlength="<?php echo esc_attr( (string) GenerationRequest::MAX_AUDIENCE_LEN ); ?>"
+									class="regular-text"
+									placeholder="<?php echo esc_attr__( 'e.g., Technical leads and independent publishers', 'archondigital-autoblog' ); ?>"
+								/>
+							</div>
+						</div>
+					</details>
 
 					<div class="adab-field">
 						<label><?php echo esc_html__( 'Generation Mode', 'archondigital-autoblog' ); ?></label>
@@ -466,69 +472,82 @@ final class GeneratePage {
 			<?php endif; ?>
 
 			<section class="adab-card adab-card--wide">
-				<h2><?php echo esc_html__( 'Recent Generated Drafts', 'archondigital-autoblog' ); ?></h2>
+				<h2>
+					<span><?php echo esc_html__( 'Recent Generated Drafts', 'archondigital-autoblog' ); ?></span>
+					<a class="button button-small button-secondary" href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::ARTICLES_SLUG ) ); ?>">
+						<?php echo esc_html__( 'Open Article Library', 'archondigital-autoblog' ); ?>
+					</a>
+				</h2>
 				<?php if ( empty( $recent_articles ) ) : ?>
-					<p class="description">
-						<?php echo esc_html__( 'No articles have been generated yet.', 'archondigital-autoblog' ); ?>
-					</p>
+					<div class="adab-empty-state">
+						<div class="adab-empty-state-icon">
+							<?php echo Admin::svg_icon( 'sparkles' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+						</div>
+						<h3><?php echo esc_html__( 'No articles have been generated yet.', 'archondigital-autoblog' ); ?></h3>
+						<p><?php echo esc_html__( 'Fill out your primary keyword and topic above to create your first WordPress Draft.', 'archondigital-autoblog' ); ?></p>
+					</div>
 				<?php else : ?>
-					<table class="widefat striped adab-usage-table">
-						<thead>
-							<tr>
-								<th><?php echo esc_html__( 'ID', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Title', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Primary Keyword', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Status', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Created (UTC)', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Actions', 'archondigital-autoblog' ); ?></th>
-							</tr>
-						</thead>
-						<tbody>
-							<?php foreach ( $recent_articles as $row ) : ?>
-								<?php
-								$row_id      = isset( $row['id'] ) ? (int) $row['id'] : 0;
-								$row_post_id = isset( $row['public_post_id'] ) ? (int) $row['public_post_id'] : 0;
-								$row_keyword = ArticleRepository::get_primary_keyword( $row_post_id );
-								$edit_url    = ( $row_post_id > 0 && function_exists( 'get_edit_post_link' ) )
-									? get_edit_post_link( $row_post_id, 'raw' )
-									: null;
-								$preview_url = add_query_arg(
-									array(
-										'page'       => Admin::GENERATE_SLUG,
-										'article_id' => $row_id,
-									),
-									admin_url( 'admin.php' )
-								);
-								?>
+					<div class="adab-table-wrap">
+						<table class="widefat striped adab-usage-table">
+							<thead>
 								<tr>
-									<td><?php echo esc_html( (string) $row_id ); ?></td>
-									<td><?php echo esc_html( (string) ( $row['title'] ?? '' ) ); ?></td>
-									<td><?php echo $row_keyword !== '' ? '<code>' . esc_html( $row_keyword ) . '</code>' : '—'; ?></td>
-									<td>
-										<span class="adab-badge adab-badge--ok">
-											<?php echo esc_html( (string) ( $row['status'] ?? 'draft' ) ); ?>
-										</span>
-									</td>
-									<td><?php echo esc_html( (string) ( $row['created_at'] ?? '' ) ); ?></td>
-									<td>
-										<a class="button button-small" href="<?php echo esc_url( $preview_url ); ?>">
-											<?php echo esc_html__( 'Preview', 'archondigital-autoblog' ); ?>
-										</a>
-										<?php if ( is_string( $edit_url ) && $edit_url !== '' ) : ?>
-											<a class="button button-small" href="<?php echo esc_url( $edit_url ); ?>">
-												<?php echo esc_html__( 'Edit Draft', 'archondigital-autoblog' ); ?>
-											</a>
-										<?php endif; ?>
-										<?php if ( $row_post_id > 0 && $features->is_available( 'basic_seo_analysis' ) ) : ?>
-											<a class="button button-small" href="<?php echo esc_url( add_query_arg( array( 'page' => Admin::SEO_SLUG, 'post_id' => $row_post_id ), admin_url( 'admin.php' ) ) ); ?>">
-												<?php echo esc_html__( 'Analyze SEO', 'archondigital-autoblog' ); ?>
-											</a>
-										<?php endif; ?>
-									</td>
+									<th><?php echo esc_html__( 'ID', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Title', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Primary Keyword', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Status', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Created (UTC)', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Actions', 'archondigital-autoblog' ); ?></th>
 								</tr>
-							<?php endforeach; ?>
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								<?php foreach ( $recent_articles as $row ) : ?>
+									<?php
+									$row_id      = isset( $row['id'] ) ? (int) $row['id'] : 0;
+									$row_post_id = isset( $row['public_post_id'] ) ? (int) $row['public_post_id'] : 0;
+									$row_keyword = ArticleRepository::get_primary_keyword( $row_post_id );
+									$edit_url    = ( $row_post_id > 0 && function_exists( 'get_edit_post_link' ) )
+										? get_edit_post_link( $row_post_id, 'raw' )
+										: null;
+									$preview_url = add_query_arg(
+										array(
+											'page'       => Admin::GENERATE_SLUG,
+											'article_id' => $row_id,
+										),
+										admin_url( 'admin.php' )
+									);
+									?>
+									<tr>
+										<td class="adab-mono">#<?php echo esc_html( (string) $row_id ); ?></td>
+										<td><strong><?php echo esc_html( (string) ( $row['title'] ?? '' ) ); ?></strong></td>
+										<td><?php echo $row_keyword !== '' ? '<code>' . esc_html( $row_keyword ) . '</code>' : '—'; ?></td>
+										<td>
+											<span class="adab-badge adab-badge--ok">
+												<?php echo esc_html( (string) ( $row['status'] ?? 'draft' ) ); ?>
+											</span>
+										</td>
+										<td class="adab-mono"><?php echo esc_html( (string) ( $row['created_at'] ?? '' ) ); ?></td>
+										<td>
+											<div class="adab-row-actions">
+												<a class="button button-small" href="<?php echo esc_url( $preview_url ); ?>">
+													<?php echo esc_html__( 'Preview', 'archondigital-autoblog' ); ?>
+												</a>
+												<?php if ( is_string( $edit_url ) && $edit_url !== '' ) : ?>
+													<a class="button button-small" href="<?php echo esc_url( $edit_url ); ?>">
+														<?php echo esc_html__( 'Edit Draft', 'archondigital-autoblog' ); ?>
+													</a>
+												<?php endif; ?>
+												<?php if ( $row_post_id > 0 && $features->is_available( 'basic_seo_analysis' ) ) : ?>
+													<a class="button button-small" href="<?php echo esc_url( add_query_arg( array( 'page' => Admin::SEO_SLUG, 'post_id' => $row_post_id ), admin_url( 'admin.php' ) ) ); ?>">
+														<?php echo esc_html__( 'Analyze SEO', 'archondigital-autoblog' ); ?>
+													</a>
+												<?php endif; ?>
+											</div>
+										</td>
+									</tr>
+								<?php endforeach; ?>
+							</tbody>
+						</table>
+					</div>
 				<?php endif; ?>
 			</section>
 		</div>

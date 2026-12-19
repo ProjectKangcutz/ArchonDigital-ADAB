@@ -60,7 +60,8 @@ final class ProvidersPage {
 			<?php
 			Admin::render_hero(
 				__( 'AI Providers (BYOK)', 'archondigital-autoblog' ),
-				__( 'Server-side Bring Your Own Key configuration · Stage 2 Foundation', 'archondigital-autoblog' )
+				__( 'Server-side Bring Your Own Key configuration · Stage 2 Foundation', 'archondigital-autoblog' ),
+				Admin::PROVIDERS_SLUG
 			);
 			?>
 
@@ -138,6 +139,7 @@ final class ProvidersPage {
 							<p>
 								<?php if ( $has_key ) : ?>
 									<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Configured (encrypted)', 'archondigital-autoblog' ); ?></span>
+									<span class="adab-secret-mask" aria-label="<?php echo esc_attr__( 'Stored key hidden', 'archondigital-autoblog' ); ?>">••••••••</span>
 									<?php if ( ! empty( $cfg['key_alg'] ) ) : ?>
 										<code><?php echo esc_html( (string) $cfg['key_alg'] ); ?></code>
 									<?php endif; ?>
@@ -283,7 +285,13 @@ final class ProvidersPage {
 										<input type="hidden" name="action" value="adab_clear_provider_key" />
 										<input type="hidden" name="provider" value="<?php echo esc_attr( $id ); ?>" />
 										<?php wp_nonce_field( Admin::PROVIDERS_CLEAR_NONCE ); ?>
-										<button type="submit" class="button adab-btn-danger adab-submit-btn">
+										<button
+											type="submit"
+											class="button adab-btn-danger adab-submit-btn"
+											data-adab-confirm-title="<?php echo esc_attr__( 'Clear Stored API Key', 'archondigital-autoblog' ); ?>"
+											data-adab-confirm-body="<?php echo esc_attr( sprintf( __( 'This will permanently delete the encrypted API key stored for %s. You will need to enter a new key to generate articles with this provider.', 'archondigital-autoblog' ), $adapter->label() ) ); ?>"
+											data-adab-confirm-label="<?php echo esc_attr__( 'Clear Key', 'archondigital-autoblog' ); ?>"
+										>
 											<?php echo esc_html__( 'Clear Stored Key', 'archondigital-autoblog' ); ?>
 										</button>
 									</form>
@@ -322,6 +330,7 @@ final class ProvidersPage {
 							<?php endif; ?>
 							<?php if ( $res_has_key ) : ?>
 								<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Configured (encrypted)', 'archondigital-autoblog' ); ?></span>
+								<span class="adab-secret-mask" aria-label="<?php echo esc_attr__( 'Stored key hidden', 'archondigital-autoblog' ); ?>">••••••••</span>
 								<?php if ( ! empty( $res_cfg['key_alg'] ) ) : ?>
 									<code><?php echo esc_html( (string) $res_cfg['key_alg'] ); ?></code>
 								<?php endif; ?>
@@ -437,7 +446,13 @@ final class ProvidersPage {
 									<input type="hidden" name="action" value="adab_clear_research_key" />
 									<input type="hidden" name="research_provider" value="<?php echo esc_attr( $res_id ); ?>" />
 									<?php wp_nonce_field( Admin::RESEARCH_CLEAR_NONCE ); ?>
-									<button type="submit" class="button adab-btn-danger adab-submit-btn">
+									<button
+										type="submit"
+										class="button adab-btn-danger adab-submit-btn"
+										data-adab-confirm-title="<?php echo esc_attr__( 'Clear Research API Key', 'archondigital-autoblog' ); ?>"
+										data-adab-confirm-body="<?php echo esc_attr( sprintf( __( 'This will permanently delete the encrypted research API key stored for %s.', 'archondigital-autoblog' ), $res_adapter->label() ) ); ?>"
+										data-adab-confirm-label="<?php echo esc_attr__( 'Clear Key', 'archondigital-autoblog' ); ?>"
+									>
 										<?php echo esc_html__( 'Clear Research Key', 'archondigital-autoblog' ); ?>
 									</button>
 								</form>
@@ -450,45 +465,49 @@ final class ProvidersPage {
 			<section class="adab-card adab-card--wide">
 				<h2><?php echo esc_html__( 'Recent Connection Tests & Usage', 'archondigital-autoblog' ); ?></h2>
 				<?php if ( empty( $recent_logs ) ) : ?>
-					<p class="description">
-						<?php echo esc_html__( 'No provider requests have been recorded yet.', 'archondigital-autoblog' ); ?>
-					</p>
+					<div class="adab-empty-state">
+						<p class="description">
+							<?php echo esc_html__( 'No provider requests have been recorded yet.', 'archondigital-autoblog' ); ?>
+						</p>
+					</div>
 				<?php else : ?>
-					<table class="widefat striped adab-usage-table">
-						<thead>
-							<tr>
-								<th><?php echo esc_html__( 'Time (UTC)', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Provider', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Model', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Operation', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Status', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Duration', 'archondigital-autoblog' ); ?></th>
-							</tr>
-						</thead>
-						<tbody>
-							<?php foreach ( $recent_logs as $row ) : ?>
+					<div class="adab-table-wrap">
+						<table class="widefat striped adab-usage-table">
+							<thead>
 								<tr>
-									<td><?php echo esc_html( (string) ( $row['created_at'] ?? '' ) ); ?></td>
-									<td><?php echo esc_html( (string) ( $row['provider'] ?? '' ) ); ?></td>
-									<td><code><?php echo esc_html( isset( $row['model'] ) && $row['model'] !== null ? (string) $row['model'] : '—' ); ?></code></td>
-									<td><?php echo esc_html( (string) ( $row['operation'] ?? '' ) ); ?></td>
-									<td>
-										<?php $is_ok = isset( $row['status'] ) && $row['status'] === 'success'; ?>
-										<span class="adab-badge adab-badge--<?php echo $is_ok ? 'ok' : 'warn'; ?>">
-											<?php echo esc_html( (string) ( $row['status'] ?? '' ) ); ?>
-										</span>
-									</td>
-									<td>
-										<?php
-										echo isset( $row['duration_ms'] ) && $row['duration_ms'] !== null
-											? esc_html( (string) (int) $row['duration_ms'] . ' ms' )
-											: '—';
-										?>
-									</td>
+									<th><?php echo esc_html__( 'Time (UTC)', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Provider', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Model', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Operation', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Status', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Duration', 'archondigital-autoblog' ); ?></th>
 								</tr>
-							<?php endforeach; ?>
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								<?php foreach ( $recent_logs as $row ) : ?>
+									<tr>
+										<td><?php echo esc_html( (string) ( $row['created_at'] ?? '' ) ); ?></td>
+										<td><?php echo esc_html( (string) ( $row['provider'] ?? '' ) ); ?></td>
+										<td><code><?php echo esc_html( isset( $row['model'] ) && $row['model'] !== null ? (string) $row['model'] : '—' ); ?></code></td>
+										<td><?php echo esc_html( (string) ( $row['operation'] ?? '' ) ); ?></td>
+										<td>
+											<?php $is_ok = isset( $row['status'] ) && $row['status'] === 'success'; ?>
+											<span class="adab-badge adab-badge--<?php echo $is_ok ? 'ok' : 'warn'; ?>">
+												<?php echo esc_html( (string) ( $row['status'] ?? '' ) ); ?>
+											</span>
+										</td>
+										<td>
+											<?php
+											echo isset( $row['duration_ms'] ) && $row['duration_ms'] !== null
+												? esc_html( (string) (int) $row['duration_ms'] . ' ms' )
+												: '—';
+											?>
+										</td>
+									</tr>
+								<?php endforeach; ?>
+							</tbody>
+						</table>
+					</div>
 				<?php endif; ?>
 			</section>
 		</div>

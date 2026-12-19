@@ -54,6 +54,7 @@ final class Admin {
 	public const PROVIDERS_SLUG        = 'archondigital-autoblog-providers';
 	public const GENERATE_SLUG         = 'archondigital-autoblog-generate';
 	public const BULK_SLUG             = 'archondigital-autoblog-bulk';
+	public const ARTICLES_SLUG         = 'archondigital-autoblog-articles';
 	public const PUBLISHING_SLUG       = 'archondigital-autoblog-publishing';
 	public const SEO_SLUG              = 'archondigital-autoblog-seo';
 	public const LICENSE_SLUG          = 'archondigital-autoblog-license';
@@ -145,9 +146,12 @@ final class Admin {
 		return (string) plugins_url( $filename, ADAB_PLUGIN_FILE );
 	}
 
-	public static function render_hero( string $title, string $subtitle ): void {
+	public static function render_hero( string $title, string $subtitle, string $active_slug = '' ): void {
 		$icon_url = self::icon_url( 128 );
 		$site_url = self::website_url();
+		if ( $active_slug === '' && isset( $_GET['page'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$active_slug = sanitize_key( (string) wp_unslash( $_GET['page'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		}
 		?>
 		<header class="adab-hero">
 			<div class="adab-hero-brand">
@@ -171,7 +175,77 @@ final class Admin {
 				</a>
 			</div>
 		</header>
+		<?php self::render_subnav( $active_slug ); ?>
 		<?php
+	}
+
+	/**
+	 * Render capability-scoped navigation tabs linking all 8 AutoBlog admin pages.
+	 */
+	public static function render_subnav( string $active_slug = '' ): void {
+		$can_settings = Capabilities::can( Capabilities::MANAGE_SETTINGS );
+		$can_content  = Capabilities::can( Capabilities::MANAGE_CONTENT );
+		if ( ! $can_settings && ! $can_content ) {
+			return;
+		}
+
+		$items = array();
+		if ( $can_settings ) {
+			$items[] = array( 'slug' => self::MENU_SLUG, 'label' => __( 'Dashboard', 'archondigital-autoblog' ), 'icon' => 'dashboard' );
+		}
+		if ( $can_content ) {
+			$items[] = array( 'slug' => self::GENERATE_SLUG, 'label' => __( 'Generate', 'archondigital-autoblog' ), 'icon' => 'sparkles' );
+			$items[] = array( 'slug' => self::BULK_SLUG, 'label' => __( 'Bulk', 'archondigital-autoblog' ), 'icon' => 'layers' );
+			$items[] = array( 'slug' => self::ARTICLES_SLUG, 'label' => __( 'Articles', 'archondigital-autoblog' ), 'icon' => 'file' );
+			$items[] = array( 'slug' => self::PUBLISHING_SLUG, 'label' => __( 'Publishing', 'archondigital-autoblog' ), 'icon' => 'calendar' );
+			$items[] = array( 'slug' => self::SEO_SLUG, 'label' => __( 'SEO', 'archondigital-autoblog' ), 'icon' => 'search' );
+		}
+		if ( $can_settings ) {
+			$items[] = array( 'slug' => self::PROVIDERS_SLUG, 'label' => __( 'Providers', 'archondigital-autoblog' ), 'icon' => 'key' );
+			$items[] = array( 'slug' => self::LICENSE_SLUG, 'label' => __( 'License', 'archondigital-autoblog' ), 'icon' => 'shield' );
+		}
+		if ( empty( $items ) ) {
+			return;
+		}
+		?>
+		<nav class="adab-subnav" aria-label="<?php echo esc_attr__( 'ArchonDigital AutoBlog Navigation', 'archondigital-autoblog' ); ?>">
+			<?php foreach ( $items as $item ) : ?>
+				<?php
+				$is_active = ( $active_slug === $item['slug'] );
+				$url       = admin_url( 'admin.php?page=' . $item['slug'] );
+				?>
+				<a
+					href="<?php echo esc_url( $url ); ?>"
+					class="adab-subnav-link<?php echo $is_active ? ' is-active' : ''; ?>"
+					<?php echo $is_active ? 'aria-current="page"' : ''; ?>
+				>
+					<?php echo self::svg_icon( $item['icon'], 'adab-subnav-icon' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+					<span><?php echo esc_html( $item['label'] ); ?></span>
+				</a>
+			<?php endforeach; ?>
+		</nav>
+		<?php
+	}
+
+	/**
+	 * Return a safe static inline SVG icon (no external CDN dependencies).
+	 */
+	public static function svg_icon( string $name, string $class = '' ): string {
+		$paths = array(
+			'dashboard' => '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
+			'sparkles'  => '<path d="M12 3l1.9 5.8L20 10.7l-6.1 1.9L12 18.5l-1.9-5.9L4 10.7l6.1-1.9L12 3z"/><path d="M19 3v4M21 5h-4"/>',
+			'layers'    => '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+			'file'      => '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/>',
+			'calendar'  => '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+			'search'    => '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+			'key'       => '<path d="M21 2l-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>',
+			'shield'    => '<path d="M12 2l7 4v6c0 5-3.5 9.5-7 10-3.5-.5-7-5-7-10V6l7-4z"/><polyline points="9 12 11 14 15 10"/>',
+			'check'     => '<polyline points="20 6 9 17 4 12"/>',
+			'arrow'     => '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
+		);
+		$inner = $paths[ $name ] ?? $paths['file'];
+		$cls   = $class !== '' ? ' class="' . esc_attr( $class ) . '"' : '';
+		return '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"' . $cls . '>' . $inner . '</svg>';
 	}
 
 	/**
@@ -272,6 +346,15 @@ final class Admin {
 
 		add_submenu_page(
 			self::MENU_SLUG,
+			__( 'Article Library — ArchonDigital AutoBlog', 'archondigital-autoblog' ),
+			__( 'Article Library', 'archondigital-autoblog' ),
+			Capabilities::MANAGE_CONTENT,
+			self::ARTICLES_SLUG,
+			array( ArticlesPage::class, 'render' )
+		);
+
+		add_submenu_page(
+			self::MENU_SLUG,
 			__( 'Publishing & Scheduling — ArchonDigital AutoBlog', 'archondigital-autoblog' ),
 			__( 'Publishing & Scheduling', 'archondigital-autoblog' ),
 			Capabilities::MANAGE_CONTENT,
@@ -309,6 +392,7 @@ final class Admin {
 			&& strpos( $hook_suffix, self::PROVIDERS_SLUG ) === false
 			&& strpos( $hook_suffix, self::GENERATE_SLUG ) === false
 			&& strpos( $hook_suffix, self::BULK_SLUG ) === false
+			&& strpos( $hook_suffix, self::ARTICLES_SLUG ) === false
 			&& strpos( $hook_suffix, self::PUBLISHING_SLUG ) === false
 			&& strpos( $hook_suffix, self::SEO_SLUG ) === false
 			&& strpos( $hook_suffix, self::LICENSE_SLUG ) === false
@@ -2227,6 +2311,7 @@ final class Admin {
 					|| strpos( (string) $screen->id, self::PROVIDERS_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::GENERATE_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::BULK_SLUG ) !== false
+					|| strpos( (string) $screen->id, self::ARTICLES_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::PUBLISHING_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::SEO_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::LICENSE_SLUG ) !== false;
@@ -2239,6 +2324,7 @@ final class Admin {
 				|| $page === self::PROVIDERS_SLUG
 				|| $page === self::GENERATE_SLUG
 				|| $page === self::BULK_SLUG
+				|| $page === self::ARTICLES_SLUG
 				|| $page === self::PUBLISHING_SLUG
 				|| $page === self::SEO_SLUG
 				|| $page === self::LICENSE_SLUG;

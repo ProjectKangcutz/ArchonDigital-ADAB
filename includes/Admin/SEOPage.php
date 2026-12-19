@@ -150,7 +150,8 @@ final class SEOPage {
 			<?php
 			Admin::render_hero(
 				__( 'SEO Optimization & Content Intelligence', 'archondigital-autoblog' ),
-				__( 'Stage 7 · Deterministic SEO Checks, Language-Aware Readability, Weighted Scoring & Safe Metadata Integration', 'archondigital-autoblog' )
+				__( 'Stage 7 · Deterministic SEO Checks, Language-Aware Readability, Weighted Scoring & Safe Metadata Integration', 'archondigital-autoblog' ),
+				Admin::SEO_SLUG
 			);
 			?>
 
@@ -406,49 +407,51 @@ final class SEOPage {
 
 				<section class="adab-card adab-card--wide">
 					<h2><?php echo esc_html__( 'Deterministic SEO & Readability Checks', 'archondigital-autoblog' ); ?></h2>
-					<table class="widefat striped adab-usage-table">
-						<thead>
-							<tr>
-								<th><?php echo esc_html__( 'Check', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Category', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Status', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Points', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Details', 'archondigital-autoblog' ); ?></th>
-							</tr>
-						</thead>
-						<tbody>
-							<?php foreach ( $res_checks as $chk ) : ?>
-								<?php
-								$chk_arr    = is_array( $chk ) ? $chk : ( $chk instanceof SEOCheckResult ? $chk->to_array() : array() );
-								$chk_status = (string) ( $chk_arr['status'] ?? '' );
-								$chk_score  = isset( $chk_arr['score'] ) ? (float) $chk_arr['score'] : 0.0;
-								$chk_max    = isset( $chk_arr['max_score'] ) ? (float) $chk_arr['max_score'] : 0.0;
-								?>
+					<div class="adab-table-wrap">
+						<table class="widefat striped adab-usage-table">
+							<thead>
 								<tr>
-									<td>
-										<strong><?php echo esc_html( (string) ( $chk_arr['label'] ?? '' ) ); ?></strong>
-										<?php if ( ! empty( $chk_arr['critical'] ) && $chk_status === SEOCheckResult::STATUS_FAIL ) : ?>
-											<span class="adab-badge adab-badge--quarantined"><?php echo esc_html__( 'Critical', 'archondigital-autoblog' ); ?></span>
-										<?php endif; ?>
-									</td>
-									<td><?php echo esc_html( self::format_category_label( (string) ( $chk_arr['category'] ?? '' ) ) ); ?></td>
-									<td>
-										<span class="adab-badge <?php echo esc_attr( self::check_badge_class( $chk_status ) ); ?>">
-											<?php echo esc_html( ucwords( str_replace( '_', ' ', $chk_status ) ) ); ?>
-										</span>
-									</td>
-									<td>
-										<?php
-										echo $chk_status === SEOCheckResult::STATUS_NOT_APPLICABLE
-											? esc_html__( 'N/A', 'archondigital-autoblog' )
-											: esc_html( number_format( $chk_score, 1 ) . ' / ' . number_format( $chk_max, 1 ) );
-										?>
-									</td>
-									<td><?php echo esc_html( (string) ( $chk_arr['message'] ?? '' ) ); ?></td>
+									<th><?php echo esc_html__( 'Check', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Category', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Status', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Points', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Details', 'archondigital-autoblog' ); ?></th>
 								</tr>
-							<?php endforeach; ?>
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								<?php foreach ( $res_checks as $chk ) : ?>
+									<?php
+									$chk_arr    = is_array( $chk ) ? $chk : ( $chk instanceof SEOCheckResult ? $chk->to_array() : array() );
+									$chk_status = (string) ( $chk_arr['status'] ?? '' );
+									$chk_score  = isset( $chk_arr['score'] ) ? (float) $chk_arr['score'] : 0.0;
+									$chk_max    = isset( $chk_arr['max_score'] ) ? (float) $chk_arr['max_score'] : 0.0;
+									?>
+									<tr>
+										<td>
+											<strong><?php echo esc_html( (string) ( $chk_arr['label'] ?? '' ) ); ?></strong>
+											<?php if ( ! empty( $chk_arr['critical'] ) && $chk_status === SEOCheckResult::STATUS_FAIL ) : ?>
+												<span class="adab-badge adab-badge--quarantined"><?php echo esc_html__( 'Critical', 'archondigital-autoblog' ); ?></span>
+											<?php endif; ?>
+										</td>
+										<td><?php echo esc_html( self::format_category_label( (string) ( $chk_arr['category'] ?? '' ) ) ); ?></td>
+										<td>
+											<span class="adab-badge <?php echo esc_attr( self::check_badge_class( $chk_status ) ); ?>">
+												<?php echo esc_html( ucwords( str_replace( '_', ' ', $chk_status ) ) ); ?>
+											</span>
+										</td>
+										<td>
+											<?php
+											echo $chk_status === SEOCheckResult::STATUS_NOT_APPLICABLE
+												? esc_html__( 'N/A', 'archondigital-autoblog' )
+												: esc_html( number_format( $chk_score, 1 ) . ' / ' . number_format( $chk_max, 1 ) );
+											?>
+										</td>
+										<td><?php echo esc_html( (string) ( $chk_arr['message'] ?? '' ) ); ?></td>
+									</tr>
+								<?php endforeach; ?>
+							</tbody>
+						</table>
+					</div>
 				</section>
 
 				<section class="adab-card adab-card--wide">
@@ -511,35 +514,37 @@ final class SEOPage {
 					<?php if ( empty( $res_recs ) ) : ?>
 						<p class="description"><?php echo esc_html__( 'No actionable recommendations required — all deterministic checks look strong.', 'archondigital-autoblog' ); ?></p>
 					<?php else : ?>
-						<table class="widefat striped adab-usage-table">
-							<thead>
-								<tr>
-									<th><?php echo esc_html__( 'Priority', 'archondigital-autoblog' ); ?></th>
-									<th><?php echo esc_html__( 'Source', 'archondigital-autoblog' ); ?></th>
-									<th><?php echo esc_html__( 'Issue', 'archondigital-autoblog' ); ?></th>
-									<th><?php echo esc_html__( 'Actionable Suggestion', 'archondigital-autoblog' ); ?></th>
-									<th><?php echo esc_html__( 'Reason', 'archondigital-autoblog' ); ?></th>
-								</tr>
-							</thead>
-							<tbody>
-								<?php foreach ( $res_recs as $rec ) : ?>
-									<?php $priority = (string) ( $rec['priority'] ?? 'medium' ); ?>
+						<div class="adab-table-wrap">
+							<table class="widefat striped adab-usage-table">
+								<thead>
 									<tr>
-										<td>
-											<span class="adab-badge <?php echo esc_attr( self::priority_badge_class( $priority ) ); ?>">
-												<?php echo esc_html( ucfirst( $priority ) ); ?>
-											</span>
-										</td>
-										<td>
-											<code><?php echo esc_html( (string) ( $rec['source'] ?? 'local' ) ); ?></code>
-										</td>
-										<td><strong><?php echo esc_html( (string) ( $rec['issue'] ?? '' ) ); ?></strong></td>
-										<td><?php echo esc_html( (string) ( $rec['suggestion'] ?? '' ) ); ?></td>
-										<td><?php echo esc_html( (string) ( $rec['reason'] ?? '' ) ); ?></td>
+										<th><?php echo esc_html__( 'Priority', 'archondigital-autoblog' ); ?></th>
+										<th><?php echo esc_html__( 'Source', 'archondigital-autoblog' ); ?></th>
+										<th><?php echo esc_html__( 'Issue', 'archondigital-autoblog' ); ?></th>
+										<th><?php echo esc_html__( 'Actionable Suggestion', 'archondigital-autoblog' ); ?></th>
+										<th><?php echo esc_html__( 'Reason', 'archondigital-autoblog' ); ?></th>
 									</tr>
-								<?php endforeach; ?>
-							</tbody>
-						</table>
+								</thead>
+								<tbody>
+									<?php foreach ( $res_recs as $rec ) : ?>
+										<?php $priority = (string) ( $rec['priority'] ?? 'medium' ); ?>
+										<tr>
+											<td>
+												<span class="adab-badge <?php echo esc_attr( self::priority_badge_class( $priority ) ); ?>">
+													<?php echo esc_html( ucfirst( $priority ) ); ?>
+												</span>
+											</td>
+											<td>
+												<code><?php echo esc_html( (string) ( $rec['source'] ?? 'local' ) ); ?></code>
+											</td>
+											<td><strong><?php echo esc_html( (string) ( $rec['issue'] ?? '' ) ); ?></strong></td>
+											<td><?php echo esc_html( (string) ( $rec['suggestion'] ?? '' ) ); ?></td>
+											<td><?php echo esc_html( (string) ( $rec['reason'] ?? '' ) ); ?></td>
+										</tr>
+									<?php endforeach; ?>
+								</tbody>
+							</table>
+						</div>
 					<?php endif; ?>
 
 					<h3><?php echo esc_html__( 'Apply Recommended SEO Metadata (Explicit Action)', 'archondigital-autoblog' ); ?></h3>
@@ -577,6 +582,9 @@ final class SEOPage {
 									maxlength="160"
 									value="<?php echo esc_attr( (string) ( $res_meta_snap['seo_title'] ?? '' ) ); ?>"
 								/>
+								<div class="adab-counter-row">
+									<span class="adab-char-counter" data-adab-count-for="adab-apply-seo-title" data-adab-rec="60" data-adab-max="160">0 / 60 (max 160)</span>
+								</div>
 							</div>
 
 							<div class="adab-field">
@@ -599,6 +607,9 @@ final class SEOPage {
 								rows="3"
 								maxlength="320"
 							><?php echo esc_textarea( (string) ( $res_meta_snap['seo_description'] ?? '' ) ); ?></textarea>
+							<div class="adab-counter-row">
+								<span class="adab-char-counter" data-adab-count-for="adab-apply-seo-desc" data-adab-rec="160" data-adab-max="320">0 / 160 (max 320)</span>
+							</div>
 						</div>
 
 						<div class="adab-field">
@@ -636,37 +647,39 @@ final class SEOPage {
 						<p class="description">
 							<?php echo esc_html__( 'Suggestions only — links are never inserted automatically into your WordPress content.', 'archondigital-autoblog' ); ?>
 						</p>
-						<table class="widefat striped adab-usage-table">
-							<thead>
-								<tr>
-									<th><?php echo esc_html__( 'Target Post', 'archondigital-autoblog' ); ?></th>
-									<th><?php echo esc_html__( 'Score', 'archondigital-autoblog' ); ?></th>
-									<th><?php echo esc_html__( 'Suggested Anchor Text', 'archondigital-autoblog' ); ?></th>
-									<th><?php echo esc_html__( 'Relevance Reason', 'archondigital-autoblog' ); ?></th>
-								</tr>
-							</thead>
-							<tbody>
-								<?php foreach ( $res_links as $lnk ) : ?>
-									<?php
-									$lnk_url = esc_url( (string) ( $lnk['url'] ?? '' ), array( 'http', 'https' ) );
-									?>
+						<div class="adab-table-wrap">
+							<table class="widefat striped adab-usage-table">
+								<thead>
 									<tr>
-										<td>
-											<?php if ( $lnk_url !== '' ) : ?>
-												<a href="<?php echo $lnk_url; ?>" target="_blank" rel="noopener noreferrer">
-													<?php echo esc_html( (string) ( $lnk['title'] ?? '' ) ); ?>
-												</a>
-											<?php else : ?>
-												<?php echo esc_html( (string) ( $lnk['title'] ?? '' ) ); ?>
-											<?php endif; ?>
-										</td>
-										<td><strong><?php echo esc_html( (string) (int) ( $lnk['internal_score'] ?? 0 ) ); ?> / 100</strong></td>
-										<td><code><?php echo esc_html( (string) ( $lnk['suggested_anchor_text'] ?? '' ) ); ?></code></td>
-										<td><?php echo esc_html( (string) ( $lnk['relevance_reason'] ?? '' ) ); ?></td>
+										<th><?php echo esc_html__( 'Target Post', 'archondigital-autoblog' ); ?></th>
+										<th><?php echo esc_html__( 'Score', 'archondigital-autoblog' ); ?></th>
+										<th><?php echo esc_html__( 'Suggested Anchor Text', 'archondigital-autoblog' ); ?></th>
+										<th><?php echo esc_html__( 'Relevance Reason', 'archondigital-autoblog' ); ?></th>
 									</tr>
-								<?php endforeach; ?>
-							</tbody>
-						</table>
+								</thead>
+								<tbody>
+									<?php foreach ( $res_links as $lnk ) : ?>
+										<?php
+										$lnk_url = esc_url( (string) ( $lnk['url'] ?? '' ), array( 'http', 'https' ) );
+										?>
+										<tr>
+											<td>
+												<?php if ( $lnk_url !== '' ) : ?>
+													<a href="<?php echo $lnk_url; ?>" target="_blank" rel="noopener noreferrer">
+														<?php echo esc_html( (string) ( $lnk['title'] ?? '' ) ); ?>
+													</a>
+												<?php else : ?>
+													<?php echo esc_html( (string) ( $lnk['title'] ?? '' ) ); ?>
+												<?php endif; ?>
+											</td>
+											<td><strong><?php echo esc_html( (string) (int) ( $lnk['internal_score'] ?? 0 ) ); ?> / 100</strong></td>
+											<td><code><?php echo esc_html( (string) ( $lnk['suggested_anchor_text'] ?? '' ) ); ?></code></td>
+											<td><?php echo esc_html( (string) ( $lnk['relevance_reason'] ?? '' ) ); ?></td>
+										</tr>
+									<?php endforeach; ?>
+								</tbody>
+							</table>
+						</div>
 					<?php endif; ?>
 				</section>
 			<?php endif; ?>
@@ -689,62 +702,64 @@ final class SEOPage {
 					</p>
 				<?php else : ?>
 					<?php $hdata = $history_res['data']; ?>
-					<table class="widefat striped adab-usage-table">
-						<thead>
-							<tr>
-								<th><?php echo esc_html__( 'ID', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Post', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Keyword', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Lang', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Score', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Classification', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Created (UTC)', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Action', 'archondigital-autoblog' ); ?></th>
-							</tr>
-						</thead>
-						<tbody>
-							<?php foreach ( $hdata['items'] as $hrow ) : ?>
-								<?php
-								$hid         = (int) $hrow['id'];
-								$hscore      = $hrow['overall_score'] !== null ? number_format( (float) $hrow['overall_score'], 1 ) : 'N/A';
-								$hclass      = (string) ( $hrow['classification'] ?? 'Unavailable' );
-								$inspect_url = add_query_arg(
-									array(
-										'page'        => Admin::SEO_SLUG,
-										'analysis_id' => $hid,
-									),
-									admin_url( 'admin.php' )
-								);
-								?>
+					<div class="adab-table-wrap">
+						<table class="widefat striped adab-usage-table">
+							<thead>
 								<tr>
-									<td>#<?php echo esc_html( (string) $hid ); ?></td>
-									<td>
-										<?php echo esc_html( (string) $hrow['post_title'] ); ?>
-										<?php if ( empty( $hrow['post_exists'] ) ) : ?>
-											<span class="adab-badge adab-badge--cancelled"><?php echo esc_html__( 'Deleted Post', 'archondigital-autoblog' ); ?></span>
-										<?php endif; ?>
-									</td>
-									<td>
-										<?php $hkw = (string) ( $hrow['target_keyword'] ?? '' ); ?>
-										<?php echo $hkw !== '' ? '<code>' . esc_html( $hkw ) . '</code>' : '—'; ?>
-									</td>
-									<td><code><?php echo esc_html( (string) ( $hrow['language'] ?? 'en' ) ); ?></code></td>
-									<td><strong><?php echo esc_html( $hscore ); ?></strong></td>
-									<td>
-										<span class="adab-badge <?php echo esc_attr( self::classification_badge_class( $hclass ) ); ?>">
-											<?php echo esc_html( $hclass ); ?>
-										</span>
-									</td>
-									<td><?php echo esc_html( (string) $hrow['created_at'] ); ?></td>
-									<td>
-										<a class="button button-small" href="<?php echo esc_url( $inspect_url ); ?>">
-											<?php echo esc_html__( 'Inspect', 'archondigital-autoblog' ); ?>
-										</a>
-									</td>
+									<th><?php echo esc_html__( 'ID', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Post', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Keyword', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Lang', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Score', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Classification', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Created (UTC)', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Action', 'archondigital-autoblog' ); ?></th>
 								</tr>
-							<?php endforeach; ?>
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								<?php foreach ( $hdata['items'] as $hrow ) : ?>
+									<?php
+									$hid         = (int) $hrow['id'];
+									$hscore      = $hrow['overall_score'] !== null ? number_format( (float) $hrow['overall_score'], 1 ) : 'N/A';
+									$hclass      = (string) ( $hrow['classification'] ?? 'Unavailable' );
+									$inspect_url = add_query_arg(
+										array(
+											'page'        => Admin::SEO_SLUG,
+											'analysis_id' => $hid,
+										),
+										admin_url( 'admin.php' )
+									);
+									?>
+									<tr>
+										<td>#<?php echo esc_html( (string) $hid ); ?></td>
+										<td>
+											<?php echo esc_html( (string) $hrow['post_title'] ); ?>
+											<?php if ( empty( $hrow['post_exists'] ) ) : ?>
+												<span class="adab-badge adab-badge--cancelled"><?php echo esc_html__( 'Deleted Post', 'archondigital-autoblog' ); ?></span>
+											<?php endif; ?>
+										</td>
+										<td>
+											<?php $hkw = (string) ( $hrow['target_keyword'] ?? '' ); ?>
+											<?php echo $hkw !== '' ? '<code>' . esc_html( $hkw ) . '</code>' : '—'; ?>
+										</td>
+										<td><code><?php echo esc_html( (string) ( $hrow['language'] ?? 'en' ) ); ?></code></td>
+										<td><strong><?php echo esc_html( $hscore ); ?></strong></td>
+										<td>
+											<span class="adab-badge <?php echo esc_attr( self::classification_badge_class( $hclass ) ); ?>">
+												<?php echo esc_html( $hclass ); ?>
+											</span>
+										</td>
+										<td><?php echo esc_html( (string) $hrow['created_at'] ); ?></td>
+										<td>
+											<a class="button button-small" href="<?php echo esc_url( $inspect_url ); ?>">
+												<?php echo esc_html__( 'Inspect', 'archondigital-autoblog' ); ?>
+											</a>
+										</td>
+									</tr>
+								<?php endforeach; ?>
+							</tbody>
+						</table>
+					</div>
 
 					<?php if ( (int) $hdata['total_pages'] > 1 ) : ?>
 						<p class="adab-pagination">

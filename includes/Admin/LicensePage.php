@@ -213,7 +213,8 @@ final class LicensePage {
 			<?php
 			Admin::render_hero(
 				__( 'License & Edition', 'archondigital-autoblog' ),
-				__( 'Dual-Channel Licensing · Global (Freemius USD) & Indonesia (ArchonDigital IDR)', 'archondigital-autoblog' )
+				__( 'Dual-Channel Licensing · Global (Freemius USD) & Indonesia (ArchonDigital IDR)', 'archondigital-autoblog' ),
+				Admin::LICENSE_SLUG
 			);
 			?>
 
@@ -540,7 +541,13 @@ final class LicensePage {
 								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="adab-inline-form adab-license-form">
 									<input type="hidden" name="action" value="adab_deactivate_license" />
 									<?php wp_nonce_field( Admin::LICENSE_DEACTIVATE_NONCE ); ?>
-									<button type="submit" class="button adab-btn-danger adab-submit-btn">
+									<button
+										type="submit"
+										class="button adab-btn-danger adab-submit-btn"
+										data-adab-confirm-title="<?php echo esc_attr__( 'Disconnect Freemius License', 'archondigital-autoblog' ); ?>"
+										data-adab-confirm-body="<?php echo esc_attr__( 'This will disconnect the Freemius license on this site and revert Premium features back to the Free edition.', 'archondigital-autoblog' ); ?>"
+										data-adab-confirm-label="<?php echo esc_attr__( 'Disconnect', 'archondigital-autoblog' ); ?>"
+									>
 										<?php echo esc_html__( 'Disconnect Freemius License', 'archondigital-autoblog' ); ?>
 									</button>
 								</form>
@@ -581,7 +588,13 @@ final class LicensePage {
 								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="adab-inline-form adab-license-form">
 									<input type="hidden" name="action" value="adab_deactivate_license" />
 									<?php wp_nonce_field( Admin::LICENSE_DEACTIVATE_NONCE ); ?>
-									<button type="submit" class="button adab-btn-danger adab-submit-btn">
+									<button
+										type="submit"
+										class="button adab-btn-danger adab-submit-btn"
+										data-adab-confirm-title="<?php echo esc_attr__( 'Disconnect Freemius License', 'archondigital-autoblog' ); ?>"
+										data-adab-confirm-body="<?php echo esc_attr__( 'This will disconnect the Freemius license on this site and revert Premium features back to the Free edition.', 'archondigital-autoblog' ); ?>"
+										data-adab-confirm-label="<?php echo esc_attr__( 'Disconnect', 'archondigital-autoblog' ); ?>"
+									>
 										<?php echo esc_html__( 'Disconnect Freemius License', 'archondigital-autoblog' ); ?>
 									</button>
 								</form>
@@ -654,7 +667,16 @@ final class LicensePage {
 						<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="adab-inline-form adab-license-form">
 							<input type="hidden" name="action" value="adab_deactivate_license" />
 							<?php wp_nonce_field( Admin::LICENSE_DEACTIVATE_NONCE ); ?>
-							<button type="submit" class="button adab-btn-danger adab-submit-btn" <?php disabled( ! $can_deactivate_ad ); ?>>
+							<button
+								type="submit"
+								class="button adab-btn-danger adab-submit-btn"
+								<?php disabled( ! $can_deactivate_ad ); ?>
+								<?php if ( $raw_status !== LicenseStatus::DEACTIVATION_PENDING ) : ?>
+									data-adab-confirm-title="<?php echo esc_attr__( 'Deactivate License', 'archondigital-autoblog' ); ?>"
+									data-adab-confirm-body="<?php echo esc_attr__( 'This will deactivate the ArchonDigital license for this site and disable Premium features until re-activated.', 'archondigital-autoblog' ); ?>"
+									data-adab-confirm-label="<?php echo esc_attr__( 'Deactivate', 'archondigital-autoblog' ); ?>"
+								<?php endif; ?>
+							>
 								<?php echo $raw_status === LicenseStatus::DEACTIVATION_PENDING ? esc_html__( 'Retry Deactivation', 'archondigital-autoblog' ) : esc_html__( 'Deactivate License', 'archondigital-autoblog' ); ?>
 							</button>
 						</form>
@@ -664,38 +686,40 @@ final class LicensePage {
 
 			<section class="adab-card adab-card--wide">
 				<h2><?php echo esc_html__( 'Resolved Feature Entitlements', 'archondigital-autoblog' ); ?></h2>
-				<table class="widefat striped adab-usage-table">
-					<thead>
-						<tr>
-							<th><?php echo esc_html__( 'Feature', 'archondigital-autoblog' ); ?></th>
-							<th><?php echo esc_html__( 'Minimum Edition', 'archondigital-autoblog' ); ?></th>
-							<th><?php echo esc_html__( 'Stage', 'archondigital-autoblog' ); ?></th>
-							<th><?php echo esc_html__( 'Runtime Status', 'archondigital-autoblog' ); ?></th>
-						</tr>
-					</thead>
-					<tbody>
-						<?php foreach ( FeatureManager::registry() as $feature_key => $meta ) : ?>
-							<?php
-							$available   = $features->is_available( $feature_key );
-							$implemented = $features->is_implemented( $feature_key );
-							?>
+				<div class="adab-table-wrap">
+					<table class="widefat striped adab-usage-table">
+						<thead>
 							<tr>
-								<td><code><?php echo esc_html( $feature_key ); ?></code></td>
-								<td><?php echo esc_html( strtoupper( $meta['min'] ) ); ?></td>
-								<td><?php echo esc_html( (string) $meta['stage'] ); ?></td>
-								<td>
-									<?php if ( ! $implemented ) : ?>
-										<span class="adab-badge adab-badge--cancelled"><?php echo esc_html__( 'Unimplemented', 'archondigital-autoblog' ); ?></span>
-									<?php elseif ( $available ) : ?>
-										<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Enabled', 'archondigital-autoblog' ); ?></span>
-									<?php else : ?>
-										<span class="adab-badge adab-badge--warn"><?php echo esc_html__( 'Locked (Premium Required)', 'archondigital-autoblog' ); ?></span>
-									<?php endif; ?>
-								</td>
+								<th><?php echo esc_html__( 'Feature', 'archondigital-autoblog' ); ?></th>
+								<th><?php echo esc_html__( 'Minimum Edition', 'archondigital-autoblog' ); ?></th>
+								<th><?php echo esc_html__( 'Stage', 'archondigital-autoblog' ); ?></th>
+								<th><?php echo esc_html__( 'Runtime Status', 'archondigital-autoblog' ); ?></th>
 							</tr>
-						<?php endforeach; ?>
-					</tbody>
-				</table>
+						</thead>
+						<tbody>
+							<?php foreach ( FeatureManager::registry() as $feature_key => $meta ) : ?>
+								<?php
+								$available   = $features->is_available( $feature_key );
+								$implemented = $features->is_implemented( $feature_key );
+								?>
+								<tr>
+									<td><code><?php echo esc_html( $feature_key ); ?></code></td>
+									<td><?php echo esc_html( strtoupper( $meta['min'] ) ); ?></td>
+									<td><?php echo esc_html( (string) $meta['stage'] ); ?></td>
+									<td>
+										<?php if ( ! $implemented ) : ?>
+											<span class="adab-badge adab-badge--cancelled"><?php echo esc_html__( 'Unimplemented', 'archondigital-autoblog' ); ?></span>
+										<?php elseif ( $available ) : ?>
+											<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Enabled', 'archondigital-autoblog' ); ?></span>
+										<?php else : ?>
+											<span class="adab-badge adab-badge--warn"><?php echo esc_html__( 'Locked (Premium Required)', 'archondigital-autoblog' ); ?></span>
+										<?php endif; ?>
+									</td>
+								</tr>
+							<?php endforeach; ?>
+						</tbody>
+					</table>
+				</div>
 			</section>
 		</div>
 		<?php

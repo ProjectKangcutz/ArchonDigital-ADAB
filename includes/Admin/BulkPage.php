@@ -60,7 +60,8 @@ final class BulkPage {
 				<?php
 				Admin::render_hero(
 					__( 'Bulk Generation & Batch Processing', 'archondigital-autoblog' ),
-					__( 'Stage 5 Premium Feature · Draft-Only Queue Engine', 'archondigital-autoblog' )
+					__( 'Stage 5 Premium Feature · Draft-Only Queue Engine', 'archondigital-autoblog' ),
+					Admin::BULK_SLUG
 				);
 				?>
 				<section class="adab-card adab-card--wide">
@@ -162,7 +163,8 @@ final class BulkPage {
 			<?php
 			Admin::render_hero(
 				__( 'Bulk Generation & Batch Queue', 'archondigital-autoblog' ),
-				__( 'Stage 5 Premium Batch Engine · Draft-Only · 0 Auto-Retries · InnoDB Transaction Safety', 'archondigital-autoblog' )
+				__( 'Stage 5 Premium Batch Engine · Draft-Only · 0 Auto-Retries · InnoDB Transaction Safety', 'archondigital-autoblog' ),
+				Admin::BULK_SLUG
 			);
 			?>
 
@@ -349,7 +351,13 @@ final class BulkPage {
 								<input type="hidden" name="batch_id" value="<?php echo esc_attr( (string) $bid ); ?>" />
 								<input type="hidden" name="batch_action" value="cancel" />
 								<?php wp_nonce_field( Admin::BULK_ACTION_NONCE ); ?>
-								<button type="submit" class="button adab-btn-danger">
+								<button
+									type="submit"
+									class="button adab-btn-danger"
+									data-adab-confirm-title="<?php echo esc_attr__( 'Cancel Batch?', 'archondigital-autoblog' ); ?>"
+									data-adab-confirm-body="<?php echo esc_attr__( 'Queued jobs in this batch will be cancelled. Already completed WordPress Drafts remain intact.', 'archondigital-autoblog' ); ?>"
+									data-adab-confirm-label="<?php echo esc_attr__( 'Cancel Batch', 'archondigital-autoblog' ); ?>"
+								>
 									<?php echo esc_html__( 'Cancel Batch', 'archondigital-autoblog' ); ?>
 								</button>
 							</form>
@@ -379,6 +387,7 @@ final class BulkPage {
 
 					<p class="description adab-live-status" id="adab-live-status" aria-live="polite"></p>
 
+					<div class="adab-table-wrap">
 					<table class="widefat striped adab-usage-table">
 						<thead>
 							<tr>
@@ -458,6 +467,7 @@ final class BulkPage {
 							<?php endforeach; ?>
 						</tbody>
 					</table>
+					</div>
 
 					<?php if ( (int) $selected_jobs['total_pages'] > 1 ) : ?>
 						<p class="adab-pagination">
@@ -517,6 +527,12 @@ final class BulkPage {
 							class="large-text code"
 							placeholder="<?php echo esc_attr__( "core web vitals wordpress\ninternally linking strategy\nschema markup faq", 'archondigital-autoblog' ); ?>"
 						></textarea>
+						<div class="adab-counter-row">
+							<span id="adab-bulk-keyword-counter" class="adab-char-counter">0 / 50 unique</span>
+							<button type="button" id="adab-bulk-dedupe-btn" class="button button-small button-secondary" disabled>
+								<?php echo esc_html__( 'Remove Duplicates', 'archondigital-autoblog' ); ?>
+							</button>
+						</div>
 						<p class="description">
 							<?php echo esc_html__( 'Each line must be 2–120 characters. Duplicate keywords are deduplicated via normalized SHA-256 hash; any invalid line rejects the entire submission safely.', 'archondigital-autoblog' ); ?>
 						</p>
@@ -636,10 +652,15 @@ final class BulkPage {
 			<section class="adab-card adab-card--wide">
 				<h2><?php echo esc_html__( 'Batch History', 'archondigital-autoblog' ); ?></h2>
 				<?php if ( empty( $history['items'] ) ) : ?>
-					<p class="description">
-						<?php echo esc_html__( 'No bulk batches have been created yet.', 'archondigital-autoblog' ); ?>
-					</p>
+					<div class="adab-empty-state">
+						<div class="adab-empty-state-icon">
+							<?php echo Admin::svg_icon( 'layers' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+						</div>
+						<h3><?php echo esc_html__( 'No bulk batches have been created yet.', 'archondigital-autoblog' ); ?></h3>
+						<p><?php echo esc_html__( 'Paste up to 50 unique keywords above to create your first draft-only batch queue.', 'archondigital-autoblog' ); ?></p>
+					</div>
 				<?php else : ?>
+					<div class="adab-table-wrap">
 					<table class="widefat striped adab-usage-table">
 						<thead>
 							<tr>
@@ -690,6 +711,7 @@ final class BulkPage {
 							<?php endforeach; ?>
 						</tbody>
 					</table>
+					</div>
 
 					<?php if ( (int) $history['total_pages'] > 1 ) : ?>
 						<p class="adab-pagination">

@@ -1,26 +1,160 @@
 /*
  * ArchonDigital AutoBlog — admin script.
- * Handles double-submit protection for diagnostics/provider forms and
- * toggles custom model input emphasis on the Providers screen.
+ * Handles:
+ * - Double-submit protection for plugin POST forms.
+ * - Accessible native <dialog> confirmation modal for destructive/risky actions.
+ * - Providers custom model toggle.
+ * - Generate/Bulk Web Research options toggle.
+ * - Bulk keyword live counter (max 50 unique) and real Deduplicate helper.
+ * - SEO metadata live character counters (title/description).
+ * - Copy-to-clipboard buttons with inline confirmation feedback.
+ * - Bulk batch AJAX status polling & single-step execution.
  */
 (function () {
 	'use strict';
 
+	/* ------------------------------------------------------------------ */
+	/* 1. Accessible confirmation modal (no window.alert / window.confirm) */
+	/* ------------------------------------------------------------------ */
+	var pendingConfirmForm = null;
+	var pendingConfirmBtn = null;
+	var modalEl = null;
+	var modalTitleEl = null;
+	var modalBodyEl = null;
+	var modalConfirmBtn = null;
+	var modalCancelBtn = null;
+
+	function ensureConfirmModal() {
+		if (modalEl) {
+			return modalEl;
+		}
+		var wrap = document.querySelector('.adab-wrap') || document.body;
+		modalEl = document.createElement('dialog');
+		modalEl.className = 'adab-modal';
+		modalEl.setAttribute('aria-modal', 'true');
+
+		var card = document.createElement('div');
+		card.className = 'adab-modal-card';
+
+		modalTitleEl = document.createElement('h3');
+		modalBodyEl = document.createElement('p');
+
+		var actions = document.createElement('div');
+		actions.className = 'adab-modal-actions';
+
+		modalCancelBtn = document.createElement('button');
+		modalCancelBtn.type = 'button';
+		modalCancelBtn.className = 'button button-secondary';
+		modalCancelBtn.textContent = 'Cancel';
+
+		modalConfirmBtn = document.createElement('button');
+		modalConfirmBtn.type = 'button';
+		modalConfirmBtn.className = 'button button-primary';
+		modalConfirmBtn.textContent = 'Confirm';
+
+		actions.appendChild(modalCancelBtn);
+		actions.appendChild(modalConfirmBtn);
+		card.appendChild(modalTitleEl);
+		card.appendChild(modalBodyEl);
+		card.appendChild(actions);
+		modalEl.appendChild(card);
+		wrap.appendChild(modalEl);
+
+		modalCancelBtn.addEventListener('click', function () {
+			closeConfirmModal();
+		});
+
+		modalEl.addEventListener('click', function (event) {
+			if (event.target === modalEl) {
+				closeConfirmModal();
+			}
+		});
+
+		modalEl.addEventListener('cancel', function () {
+			pendingConfirmForm = null;
+			pendingConfirmBtn = null;
+		});
+
+		modalConfirmBtn.addEventListener('click', function () {
+			var form = pendingConfirmForm;
+			var btn = pendingConfirmBtn;
+			closeConfirmModal();
+			if (!form) {
+				return;
+			}
+			if (btn) {
+				btn.setAttribute('data-adab-confirmed', '1');
+			}
+			if (typeof form.requestSubmit === 'function' && btn) {
+				form.requestSubmit(btn);
+			} else {
+				form.submit();
+			}
+		});
+
+		return modalEl;
+	}
+
+	function closeConfirmModal() {
+		pendingConfirmForm = null;
+		pendingConfirmBtn = null;
+		if (modalEl) {
+			if (typeof modalEl.close === 'function' && modalEl.open) {
+				modalEl.close();
+			} else {
+				modalEl.removeAttribute('open');
+			}
+		}
+	}
+
+	function openConfirmModal(btn, form) {
+		var dialog = ensureConfirmModal();
+		pendingConfirmForm = form;
+		pendingConfirmBtn = btn;
+		modalTitleEl.textContent = btn.getAttribute('data-adab-confirm-title') || 'Confirm Action';
+		modalBodyEl.textContent = btn.getAttribute('data-adab-confirm-body') || 'Are you sure you want to continue?';
+		modalConfirmBtn.textContent = btn.getAttribute('data-adab-confirm-label') || 'Confirm';
+		if (btn.classList.contains('adab-btn-danger')) {
+			modalConfirmBtn.className = 'button adab-btn-danger';
+		} else {
+			modalConfirmBtn.className = 'button button-primary';
+		}
+
+		if (typeof dialog.showModal === 'function') {
+			dialog.showModal();
+		} else {
+			dialog.setAttribute('open', 'open');
+		}
+		modalCancelBtn.focus();
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* 2. Double-submit protection + confirm interception                 */
+	/* ------------------------------------------------------------------ */
 	var diagForm = document.querySelector('.adab-diag-form');
 	if (diagForm) {
 		diagForm.addEventListener('submit', function () {
 			var button = diagForm.querySelector('.adab-diag-btn');
-			if (button) {
+			if (button && !button.disabled) {
 				button.disabled = true;
 				button.textContent = button.textContent.trim() + ' …';
 			}
 		});
 	}
 
-	var providerForms = document.querySelectorAll('.adab-providers-form, .adab-inline-form, .adab-generate-form, .adab-bulk-create-form, .adab-publishing-form, .adab-publish-now-form, .adab-bulk-schedule-form, .adab-pub-settings-form, .adab-seo-analyze-form, .adab-seo-meta-form, .adab-seo-settings-form, .adab-license-form');
-	providerForms.forEach(function (form) {
+	var managedForms = document.querySelectorAll('.adab-providers-form, .adab-inline-form, .adab-generate-form, .adab-bulk-create-form, .adab-publishing-form, .adab-publish-now-form, .adab-bulk-schedule-form, .adab-pub-settings-form, .adab-seo-analyze-form, .adab-seo-meta-form, .adab-seo-settings-form, .adab-license-form');
+	managedForms.forEach(function (form) {
 		form.addEventListener('submit', function (event) {
 			var submitter = event.submitter || form.querySelector('.adab-submit-btn');
+			if (
+				submitter
+				&& submitter.hasAttribute('data-adab-confirm-title')
+				&& submitter.getAttribute('data-adab-confirmed') !== '1'
+			) {
+				event.preventDefault();
+				openConfirmModal(submitter, form);
+				return;
+			}
 			if (submitter && !submitter.disabled) {
 				submitter.disabled = true;
 				submitter.textContent = submitter.textContent.trim() + ' …';
@@ -28,6 +162,9 @@
 		});
 	});
 
+	/* ------------------------------------------------------------------ */
+	/* 3. Providers custom model toggle                                   */
+	/* ------------------------------------------------------------------ */
 	var presetSelects = document.querySelectorAll('.adab-model-preset');
 	presetSelects.forEach(function (select) {
 		var provider = select.getAttribute('data-provider');
@@ -47,6 +184,9 @@
 		select.addEventListener('change', sync);
 	});
 
+	/* ------------------------------------------------------------------ */
+	/* 4. Web Research options visibility toggle                          */
+	/* ------------------------------------------------------------------ */
 	var modeRadios = document.querySelectorAll('.adab-gen-mode-radio');
 	var researchOptions = document.getElementById('adab-research-options');
 	if (modeRadios.length > 0 && researchOptions) {
@@ -66,6 +206,149 @@
 		});
 	}
 
+	/* ------------------------------------------------------------------ */
+	/* 5. Bulk keyword live counter + deduplicate helper (max 50 unique)  */
+	/* ------------------------------------------------------------------ */
+	var bulkKeywordsEl = document.getElementById('adab-bulk-keywords');
+	var bulkCounterEl = document.getElementById('adab-bulk-keyword-counter');
+	var bulkDedupeBtn = document.getElementById('adab-bulk-dedupe-btn');
+
+	function analyzeKeywords(raw) {
+		var lines = String(raw || '').split(/\r\n|\r|\n/);
+		var seen = Object.create(null);
+		var unique = [];
+		var duplicateCount = 0;
+		var invalidCount = 0;
+
+		lines.forEach(function (line) {
+			var trimmed = line.replace(/\s+/g, ' ').trim();
+			if (trimmed === '') {
+				return;
+			}
+			var key = trimmed.toLowerCase();
+			if (Object.prototype.hasOwnProperty.call(seen, key)) {
+				duplicateCount++;
+				return;
+			}
+			seen[key] = true;
+			unique.push(trimmed);
+			if (trimmed.length < 2 || trimmed.length > 120) {
+				invalidCount++;
+			}
+		});
+
+		return {
+			unique: unique,
+			uniqueCount: unique.length,
+			duplicateCount: duplicateCount,
+			invalidCount: invalidCount
+		};
+	}
+
+	if (bulkKeywordsEl && bulkCounterEl) {
+		var updateBulkCounter = function () {
+			var stats = analyzeKeywords(bulkKeywordsEl.value);
+			var parts = [stats.uniqueCount + ' / 50 unique'];
+			if (stats.duplicateCount > 0) {
+				parts.push(stats.duplicateCount + ' duplicate');
+			}
+			if (stats.invalidCount > 0) {
+				parts.push(stats.invalidCount + ' invalid length (2-120)');
+			}
+			bulkCounterEl.textContent = parts.join(' · ');
+			bulkCounterEl.classList.remove('is-ok', 'is-warn', 'is-error');
+			if (stats.uniqueCount > 50 || stats.invalidCount > 0) {
+				bulkCounterEl.classList.add('is-error');
+			} else if (stats.duplicateCount > 0) {
+				bulkCounterEl.classList.add('is-warn');
+			} else if (stats.uniqueCount > 0) {
+				bulkCounterEl.classList.add('is-ok');
+			}
+			if (bulkDedupeBtn) {
+				bulkDedupeBtn.disabled = stats.duplicateCount === 0;
+			}
+		};
+
+		updateBulkCounter();
+		bulkKeywordsEl.addEventListener('input', updateBulkCounter);
+
+		if (bulkDedupeBtn) {
+			bulkDedupeBtn.addEventListener('click', function () {
+				var stats = analyzeKeywords(bulkKeywordsEl.value);
+				bulkKeywordsEl.value = stats.unique.join('\n');
+				updateBulkCounter();
+			});
+		}
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* 6. SEO metadata live character counters                            */
+	/* ------------------------------------------------------------------ */
+	var counters = document.querySelectorAll('[data-adab-count-for]');
+	counters.forEach(function (counterEl) {
+		var targetId = counterEl.getAttribute('data-adab-count-for');
+		var recommended = parseInt(counterEl.getAttribute('data-adab-rec') || '60', 10);
+		var maxLen = parseInt(counterEl.getAttribute('data-adab-max') || '160', 10);
+		var inputEl = targetId ? document.getElementById(targetId) : null;
+		if (!inputEl) {
+			return;
+		}
+		var updateCount = function () {
+			var len = inputEl.value.length;
+			counterEl.textContent = len + ' / ' + recommended + ' (max ' + maxLen + ')';
+			counterEl.classList.remove('is-ok', 'is-warn', 'is-error');
+			if (len > maxLen) {
+				counterEl.classList.add('is-error');
+			} else if (len > recommended) {
+				counterEl.classList.add('is-warn');
+			} else if (len > 0) {
+				counterEl.classList.add('is-ok');
+			}
+		};
+		updateCount();
+		inputEl.addEventListener('input', updateCount);
+	});
+
+	/* ------------------------------------------------------------------ */
+	/* 7. Copy-to-clipboard buttons                                       */
+	/* ------------------------------------------------------------------ */
+	var copyButtons = document.querySelectorAll('[data-adab-copy]');
+	copyButtons.forEach(function (btn) {
+		btn.addEventListener('click', function () {
+			var text = btn.getAttribute('data-adab-copy') || '';
+			if (!text) {
+				return;
+			}
+			var orig = btn.textContent;
+			var done = function () {
+				btn.textContent = 'Copied';
+				window.setTimeout(function () {
+					btn.textContent = orig;
+				}, 1500);
+			};
+			if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+				navigator.clipboard.writeText(text).then(done).catch(function () {});
+			} else {
+				var ta = document.createElement('textarea');
+				ta.value = text;
+				ta.style.position = 'fixed';
+				ta.style.opacity = '0';
+				document.body.appendChild(ta);
+				ta.select();
+				try {
+					document.execCommand('copy');
+					done();
+				} catch (e) {
+					// Ignore copy fallback failure.
+				}
+				document.body.removeChild(ta);
+			}
+		});
+	});
+
+	/* ------------------------------------------------------------------ */
+	/* 8. Bulk batch AJAX monitoring & single-step execution              */
+	/* ------------------------------------------------------------------ */
 	var monitor = document.getElementById('adab-bulk-monitor');
 	if (monitor && typeof window.fetch === 'function') {
 		var batchId = parseInt(monitor.getAttribute('data-batch-id') || '0', 10);
