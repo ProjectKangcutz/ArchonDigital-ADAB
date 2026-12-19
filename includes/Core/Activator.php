@@ -13,6 +13,7 @@ use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\License\LicenseCronScheduler;
 use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Security\Capabilities;
+use ArchonDigital\AutoBlog\Security\KeyManager;
 
 defined( 'ABSPATH' ) || exit;
 
