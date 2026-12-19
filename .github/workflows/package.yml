@@ -47,7 +47,7 @@ jobs:
       - name: Upload verified package artifact
         uses: actions/upload-artifact@v4
         with:
-          name: archondigital-autoblog-\${{ github.sha }}
+          name: archondigital-autoblog-${{ github.sha }}
           path: dist/archondigital-autoblog.zip
           if-no-files-found: error
           retention-days: 14
