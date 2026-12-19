@@ -32,6 +32,16 @@ if ( $key_one === null ) {
 	if ( is_array( $wrapped ) ) {
 		$runner->assert_same( 1, (int) ( $wrapped['v'] ?? 0 ), 'wrapped key envelope has a supported version' );
 		$runner->assert( ! in_array( bin2hex( $key_one ), $wrapped, true ), 'raw key is not stored as a plaintext envelope field' );
+
+		// A damaged envelope must fail closed and must not trigger key regeneration.
+		$tampered = $wrapped;
+		$ciphertext = (string) ( $tampered['ciphertext'] ?? '' );
+		$tampered['ciphertext'] = base64_encode( $ciphertext . 'tamper' );
+		update_option( KeyManager::OPTION_KEY, $tampered, false );
+		$runner->assert_same( null, KeyManager::get_master_key(), 'tampered wrapped key is rejected without replacement' );
+		$runner->assert_same( 'key_unwrap_failed', KeyManager::status(), 'tampered wrapped key reports a non-secret failure code' );
+		update_option( KeyManager::OPTION_KEY, $wrapped, false );
+		$runner->assert_same( $key_one, KeyManager::get_master_key(), 'restoring the original envelope restores key access' );
 	} else {
 		// A legacy ADAB_MASTER_KEY installation intentionally has no wrapped option.
 		$runner->assert(
