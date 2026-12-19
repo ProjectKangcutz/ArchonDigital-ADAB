@@ -11,13 +11,13 @@
  * never silently re-keyed. They must retain/configure their original
  * ADAB_MASTER_KEY until a separately tested migration is performed.
  *
- * @package ArchonDigital\\AutoBlog
+ * @package ArchonDigital\AutoBlog
  */
 
-namespace ArchonDigital\\AutoBlog\\Security;
+namespace ArchonDigital\AutoBlog\Security;
 
-use ArchonDigital\\AutoBlog\\Database\\Database;
-use ArchonDigital\\AutoBlog\\License\\LicenseRepository;
+use ArchonDigital\AutoBlog\Database\Database;
+use ArchonDigital\AutoBlog\License\LicenseRepository;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -119,7 +119,7 @@ final class KeyManager {
 
 			self::$last_reason = 'key_persistence_failed';
 			return null;
-		} catch ( Throwable $e ) {
+		} catch ( \Throwable $e ) {
 			self::$last_reason = 'key_initialization_failed';
 			return null;
 		} finally {
@@ -183,7 +183,7 @@ final class KeyManager {
 				return true;
 			}
 			return (int) $count > 0;
-		} catch ( Throwable $e ) {
+		} catch ( \Throwable $e ) {
 			// An uncertain database state must not authorize key replacement.
 			return true;
 		}
@@ -260,7 +260,7 @@ final class KeyManager {
 				$key = false;
 			}
 			return is_string( $key ) && strlen( $key ) === self::KEY_BYTES ? $key : null;
-		} catch ( Throwable $e ) {
+		} catch ( \Throwable $e ) {
 			return null;
 		} finally {
 			if ( function_exists( 'sodium_memzero' ) ) {
