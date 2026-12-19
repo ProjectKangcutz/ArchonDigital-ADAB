@@ -512,7 +512,8 @@ namespace ArchonDigital\AutoBlog\License {
 					'contact' => false,
 					'support' => false,
 					'parent'  => array(
-						'slug' => 'options-general.php',
+						// Freemius Connect must override the existing AutoBlog Dashboard submenu.
+						'slug' => 'archondigital-autoblog',
 					),
 				),
 			);
