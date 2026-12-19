@@ -521,6 +521,9 @@ try {
 	);
 
 	if ( ! LicenseCronScheduler::is_wp_cron_disabled() ) {
+		if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
+			wp_clear_scheduled_hook( LicenseCronScheduler::CRON_HOOK );
+		}
 		LicenseCronScheduler::ensure_scheduled( true, $fixed_now );
 		$next_cron = wp_next_scheduled( LicenseCronScheduler::CRON_HOOK );
 		$runner->assert( is_int( $next_cron ) && $next_cron >= ( $fixed_now + 60 ) && $next_cron <= ( $fixed_now + 900 ), 'ensure_scheduled() schedules adab_license_sync_cron with bounded jitter' );

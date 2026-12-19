@@ -131,6 +131,7 @@ $make_trial_sdk = static function ( array $overrides = array() ) use ( $make_pla
 		'activation_url'         => 'https://example.org/wp-admin/admin.php?page=archondigital-autoblog',
 		'upgrade_url'            => 'https://checkout.freemius.example/adab',
 		'account_url'            => 'https://example.org/wp-admin/admin.php?page=archondigital-autoblog-account',
+		'is_payments_sandbox'    => true,
 	);
 
 	$cfg = array_merge( $defaults, $overrides );
@@ -200,6 +201,7 @@ $make_trial_sdk = static function ( array $overrides = array() ) use ( $make_pla
 		public function get_activation_url(): string { return (string) $this->cfg['activation_url']; }
 		public function get_upgrade_url(): string { return (string) $this->cfg['upgrade_url']; }
 		public function get_account_url(): string { return (string) $this->cfg['account_url']; }
+		public function is_payments_sandbox(): bool { return (bool) $this->cfg['is_payments_sandbox']; }
 	};
 };
 
@@ -419,6 +421,7 @@ try {
 		public function start_trial( $plan_name = false, $add_sticky_notice = false ): bool {
 			return $this->inner->start_trial( $plan_name, $add_sticky_notice );
 		}
+		public function is_payments_sandbox(): bool { return $this->inner->is_payments_sandbox(); }
 	};
 	$toctou_res = ( new FreemiusTrialService( $toctou_wrapper, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO ) )->request_trial();
 	$runner->assert(
@@ -868,6 +871,7 @@ try {
 			public function get_activation_url(): string { return $this->inner->get_activation_url(); }
 			public function get_upgrade_url(): string { return $this->inner->get_upgrade_url(); }
 			public function get_account_url(): string { return $this->inner->get_account_url(); }
+			public function is_payments_sandbox(): bool { return $this->inner->is_payments_sandbox(); }
 		};
 		$false_plan_svc    = new FreemiusTrialService( $false_plan_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
 		$false_plan_status = $false_plan_svc->get_status_summary();
@@ -935,6 +939,7 @@ try {
 			public function get_activation_url(): string { return $this->inner->get_activation_url(); }
 			public function get_upgrade_url(): string { return $this->inner->get_upgrade_url(); }
 			public function get_account_url(): string { return $this->inner->get_account_url(); }
+			public function is_payments_sandbox(): bool { return $this->inner->is_payments_sandbox(); }
 		};
 		$unrelated_warnings     = array();
 		$leaked_foreach_warning = false;
@@ -1013,6 +1018,7 @@ try {
 			public function get_activation_url(): string { return $this->inner->get_activation_url(); }
 			public function get_upgrade_url(): string { return $this->inner->get_upgrade_url(); }
 			public function get_account_url(): string { return $this->inner->get_account_url(); }
+			public function is_payments_sandbox(): bool { return $this->inner->is_payments_sandbox(); }
 		};
 		$ex_plan_svc    = new FreemiusTrialService( $ex_plan_sdk, $repo, null, $clock_fn, UpdateGuard::CHANNEL_GLOBAL_PRO );
 		$ex_plan_status = $ex_plan_svc->get_status_summary();

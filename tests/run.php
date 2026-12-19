@@ -40,6 +40,7 @@ foreach ( $argv_list as $i => $cli_arg ) {
 }
 
 $real_sdk_isolated_probes = array(
+	'freemius-single-init',
 	'freemius-provider-real-sdk',
 	'freemius-trial-real-sdk',
 	'freemius-sync-listener-real-sdk',
@@ -571,7 +572,16 @@ function run_probe( string $probe ): void {
 		if ( $r1 && $r2 && $ok_res && $calls === 1 && $count === 1 ) {
 			echo "FREEMIUS_SINGLE_INIT_OK=1\n";
 		} else {
-			echo "FREEMIUS_SINGLE_INIT_FAIL calls={$calls} count={$count}\n";
+			echo sprintf(
+				"FREEMIUS_SINGLE_INIT_FAIL calls=%d count=%d r1=%d r2=%d s1_ok=%d s1_status=%s s2_status=%s\n",
+				$calls,
+				$count,
+				$r1 ? 1 : 0,
+				$r2 ? 1 : 0,
+				! empty( $s1['ok'] ) ? 1 : 0,
+				(string) ( $s1['status'] ?? '' ),
+				(string) ( $s2['status'] ?? '' )
+			);
 		}
 		return;
 	}
@@ -1018,14 +1028,21 @@ function run_probe( string $probe ): void {
 			$req           = $trial_service->request_trial();
 			$ent           = \ArchonDigital\AutoBlog\License\EntitlementResolver::from_repository()->resolve();
 
-			$check_ready  = ! empty( $elig['sdk_ready'] ) ? 1 : 0;
-			$check_elig   = ( isset( $elig['eligible'] ) && $elig['eligible'] === false ) ? 1 : 0;
-			$check_reason = ( ( $elig['reason'] ?? '' ) === 'not_opted_in' ) ? 1 : 0;
-			$check_ui     = ( ( $summary['ui_state'] ?? '' ) === 'not_opted_in' ) ? 1 : 0;
-			$check_tr_act = ( isset( $summary['trial_active'] ) && $summary['trial_active'] === false ) ? 1 : 0;
-			$check_req_emp= empty( $req['ok'] ) ? 1 : 0;
-			$check_req_rsn= ( ( $req['reason'] ?? '' ) === 'not_opted_in' ) ? 1 : 0;
-			$check_ent_prem= empty( $ent['is_premium'] ) ? 1 : 0;
+			$guard_blocks  = \ArchonDigital\AutoBlog\License\FreemiusBootstrap::is_sandbox_e2e_guard_enabled()
+				&& \ArchonDigital\AutoBlog\License\FreemiusBootstrap::environment_mode( $sdk ) !== 'sandbox';
+			$expected_rsns = $guard_blocks
+				? array( 'sandbox_required_live_detected', 'sandbox_mode_unverified' )
+				: array( 'not_opted_in' );
+			$expected_ui   = $guard_blocks ? 'sandbox_blocked' : 'not_opted_in';
+
+			$check_ready    = ! empty( $elig['sdk_ready'] ) ? 1 : 0;
+			$check_elig     = ( isset( $elig['eligible'] ) && $elig['eligible'] === false ) ? 1 : 0;
+			$check_reason   = in_array( (string) ( $elig['reason'] ?? '' ), $expected_rsns, true ) ? 1 : 0;
+			$check_ui       = ( ( $summary['ui_state'] ?? '' ) === $expected_ui ) ? 1 : 0;
+			$check_tr_act   = ( isset( $summary['trial_active'] ) && $summary['trial_active'] === false ) ? 1 : 0;
+			$check_req_emp  = empty( $req['ok'] ) ? 1 : 0;
+			$check_req_rsn  = in_array( (string) ( $req['reason'] ?? '' ), $expected_rsns, true ) ? 1 : 0;
+			$check_ent_prem = empty( $ent['is_premium'] ) ? 1 : 0;
 
 			$ok = $check_ready
 				&& $check_elig
