@@ -26,7 +26,7 @@ This is a release-candidate build for controlled WordPress testing. It is not a 
 
 * WordPress 6.8 or newer.
 * PHP 8.2 or newer.
-* A configured ADAB_MASTER_KEY before saving encrypted provider credentials or activating the ArchonDigital license-server provider.
+* Standard WordPress security salts configured in wp-config.php; the plugin creates its installation key automatically. Existing installations with a legacy ADAB_MASTER_KEY should keep that same value.
 * An API key for the selected AI provider.
 * A Tavily API key only when using Web Research.
 
@@ -36,10 +36,9 @@ The Global Freemius Public Key is bundled in the plugin and can optionally be ov
 
 1. Back up your WordPress files and database.
 2. Upload the archondigital-autoblog plugin ZIP through Plugins > Add New > Upload Plugin, or copy the plugin folder into wp-content/plugins/.
-3. Configure ADAB_MASTER_KEY in wp-config.php or the server environment before saving encrypted provider credentials. Follow docs/PRODUCTION-CONFIGURATION.md in the source repository.
-4. Activate ArchonDigital AutoBlog from the Plugins screen.
-5. Open AutoBlog > License & Edition and verify that the Freemius SDK loads on the Global channel.
-6. Open AutoBlog > Providers, configure OpenAI or Google Gemini, and test the connection.
+3. Activate ArchonDigital AutoBlog; the Secure Key Manager initializes automatically.
+4. Open AutoBlog > License & Edition and verify that the Freemius SDK loads on the Global channel and secure key storage is available.
+5. Open AutoBlog > Providers, configure OpenAI or Google Gemini, and test the connection.
 
 == Frequently Asked Questions ==
 
@@ -63,9 +62,9 @@ The plugin's deactivation lifecycle is designed to preserve plugin data. Generat
 
 No. The native cardless trial is an explicit, user-initiated action and is subject to Freemius eligibility checks in the Global distribution channel.
 
-= Why does the License page report Master Key Unavailable? =
+= Does the client need to configure ADAB_MASTER_KEY manually? =
 
-The server has not supplied a valid ADAB_MASTER_KEY. Configure it as described in the production configuration guide. The plugin deliberately does not fall back to WordPress salts or plaintext storage.
+No. New installations initialize a random key automatically using the Secure Key Manager. Existing installations that already encrypted data with a manually configured ADAB_MASTER_KEY must retain that same key until a supported migration is completed.
 
 = Why does the License page report Freemius SDK Unavailable? =
 

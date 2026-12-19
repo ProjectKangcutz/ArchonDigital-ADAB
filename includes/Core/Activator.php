@@ -13,6 +13,7 @@ use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\License\LicenseCronScheduler;
 use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Security\Capabilities;
+use ArchonDigital\AutoBlog\Security\KeyManager;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -24,6 +25,10 @@ final class Activator {
 		$ok = MigrationManager::run_pending();
 
 		if ( $ok ) {
+			// Generate the installation key once; never replace an existing key.
+			if ( ! \ArchonDigital\AutoBlog\License\EntitlementResolver::can_create_test_fixture() ) {
+				KeyManager::initialize();
+			}
 			if ( ! BatchCronDispatcher::is_wp_cron_disabled() ) {
 				BatchCronDispatcher::rearm_active_batches();
 			}
