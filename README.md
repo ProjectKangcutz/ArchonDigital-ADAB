@@ -78,6 +78,7 @@ See:
 - [Database](docs/DATABASE.md)
 - [Security](docs/SECURITY.md)
 - [Testing](docs/TESTING.md)
+- [Software Versioning & Release Management](docs/SOFTWARE-VERSIONING-RELEASE-MANAGEMENT.md)
 
 ## Licensing
 
@@ -95,7 +96,7 @@ Freemius native cardless trial enrollment is user-initiated and available only i
 
 The repository contains 25 numbered test-suite files under `tests/unit/` and a standalone runner at `tests/run.php`. See [Testing](docs/TESTING.md) for local commands and safety notes.
 
-**Latest reported result:** `2088 PASS / 0 FAIL`, as reported by the project owner. This documentation author did not independently execute the suite.
+**Latest owner-reported local result:** `2095 PASS / 2 FAIL`. The suite is not clean; the two reported failures concern the Stage 8 LicensePage warning and Stage 26 Secure Key Manager key-length contract. This documentation change did not independently execute the suite.
 
 ## Project limitations and cautions
 
