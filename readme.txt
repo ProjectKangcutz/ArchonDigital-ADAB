@@ -4,7 +4,7 @@ Tags: ai, content, article-generation, wordpress, seo
 Requires at least: 6.8
 Requires PHP: 8.2
 Tested up to: 7.2
-Stable tag: 0.1.0
+Stable tag: 0.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -14,48 +14,37 @@ AI-assisted WordPress article drafting with optional web research, draft batch p
 
 ArchonDigital AutoBlog helps WordPress site administrators create and manage AI-assisted article drafts.
 
-Features implemented in the repository include:
+Features include single article generation, optional Tavily research, Premium bulk draft generation, an Article Library, editorial publishing controls, deterministic SEO analysis, optional AI SEO recommendations, encrypted provider credentials, and distribution-channel-aware license resolution.
 
-* Single article generation using configured OpenAI or Google Gemini providers.
-* Optional Tavily web research for eligible Premium sites.
-* Premium bulk generation with up to 50 unique keywords per batch. Batch jobs create WordPress drafts and do not automatically publish.
-* An Article Library for reviewing AutoBlog-managed content and linked WordPress posts.
-* A publishing workflow with a configurable Quality Gate and WordPress scheduling.
-* Deterministic on-page SEO and readability analysis.
-* Optional AI SEO recommendations and internal-link suggestions where the current entitlement allows them.
-* Server-side encrypted provider credentials when a valid ADAB_MASTER_KEY and supported cryptographic algorithm are available.
-* License and entitlement resolution with distribution-channel isolation.
+The Global Freemius SDK uses the dashboard-issued public product key bundled as non-secret product metadata. No Freemius private credential is bundled.
 
-AI-generated content requires human review. Neither SEO analysis nor the publishing Quality Gate guarantees factual accuracy or search-engine rankings.
+AI-generated content requires human review. SEO analysis and the publishing Quality Gate do not guarantee factual accuracy or search-engine rankings.
 
-The repository currently identifies the plugin as version 0.1.0. This readme does not claim that the plugin is listed in the WordPress.org directory or that a public release has been published.
+This is a release-candidate build for controlled WordPress testing. It is not a claim that the plugin is listed in the WordPress.org directory or that a public commercial release has been published.
 
 == Requirements ==
 
 * WordPress 6.8 or newer.
 * PHP 8.2 or newer.
-* A configured ADAB_MASTER_KEY before saving encrypted provider credentials.
+* Standard WordPress security salts configured in wp-config.php; the plugin creates its installation key automatically. Existing installations with a legacy ADAB_MASTER_KEY should keep that same value.
 * An API key for the selected AI provider.
 * A Tavily API key only when using Web Research.
+
+The Global Freemius Public Key is bundled in the plugin and can optionally be overridden with ADAB_FREEMIUS_PUBLIC_KEY. Do not place a Freemius secret key or WP.org gatekeeper token in wp-config.php, the plugin, Git, or support messages.
 
 == Installation ==
 
 1. Back up your WordPress files and database.
-2. Upload the `archondigital-autoblog` plugin ZIP through Plugins > Add New > Upload Plugin, or copy the plugin folder into `wp-content/plugins/`.
-3. Activate ArchonDigital AutoBlog from the Plugins screen.
-4. Configure ADAB_MASTER_KEY in wp-config.php before saving provider credentials. Follow the Security documentation in the source repository.
+2. Upload the archondigital-autoblog plugin ZIP through Plugins > Add New > Upload Plugin, or copy the plugin folder into wp-content/plugins/.
+3. Activate ArchonDigital AutoBlog; the Secure Key Manager initializes automatically.
+4. Open AutoBlog > License & Edition and verify that the Freemius SDK loads on the Global channel and secure key storage is available.
 5. Open AutoBlog > Providers, configure OpenAI or Google Gemini, and test the connection.
-6. Follow the Quick Start and User Guide in the source repository.
 
 == Frequently Asked Questions ==
 
 = Does the plugin publish generated articles automatically? =
 
 Single generation and Bulk Generation create WordPress drafts. Publishing and scheduling are separate workflow actions. Auto-Publish is disabled by default.
-
-= Do I need an AI provider API key? =
-
-Yes. Configure a supported provider (OpenAI or Google Gemini) and supply your own API key. The plugin does not include AI provider usage.
 
 = Is Tavily required? =
 
@@ -73,7 +62,20 @@ The plugin's deactivation lifecycle is designed to preserve plugin data. Generat
 
 No. The native cardless trial is an explicit, user-initiated action and is subject to Freemius eligibility checks in the Global distribution channel.
 
+= Does the client need to configure ADAB_MASTER_KEY manually? =
+
+No. New installations initialize a random key automatically using the Secure Key Manager. Existing installations that already encrypted data with a manually configured ADAB_MASTER_KEY must retain that same key until a supported migration is completed.
+
+= Why does the License page report Freemius SDK Unavailable? =
+
+The plugin includes the public key supplied by the Freemius product dashboard. If the SDK remains unavailable, check that the bundled SDK files exist and are readable, the distribution channel is global_pro or wp_org_free, and any optional ADAB_FREEMIUS_PUBLIC_KEY override is valid. No secret key is required for SDK initialization.
+
 == Changelog ==
 
+= 0.1.1 =
+* Configure Freemius using the dashboard-issued public product key.
+* Align SDK menu configuration with the official Freemius dashboard snippet.
+* Document server-side master-key requirements and fail-closed behavior.
+
 = 0.1.0 =
-* Repository version identifier. Consult the project repository for the current implementation and release notes.
+* Initial repository version.

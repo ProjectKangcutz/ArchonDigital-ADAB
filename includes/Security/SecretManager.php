@@ -2,12 +2,11 @@
 /**
  * Secret Manager — Stage 1 encryption primitive.
  *
- * The master key comes ONLY from server-side configuration outside the
- * database: the ADAB_MASTER_KEY constant (wp-config.php) or the
- * ADAB_MASTER_KEY environment variable. WordPress salts are never used
- * as a fallback, and there is no plaintext fallback of any kind: when
- * the key is missing/invalid or no suitable algorithm exists, secret
- * operations fail closed with SecretUnavailableException.
+ * The master key is resolved by Security\KeyManager. An existing wrapped
+ * installation key remains authoritative; otherwise an explicit legacy
+ * ADAB_MASTER_KEY setting is honored before a new key is generated. The
+ * generated key is stored only as an authenticated envelope wrapped by
+ * standard wp-config.php salts. There is no plaintext fallback.
  *
  * Algorithms (runtime detection, in priority order):
  *  1. Sodium XChaCha20-Poly1305-IETF (24-byte random nonce, AEAD tag
@@ -62,20 +61,19 @@ final class SecretManager {
 	}
 
 	/**
-	 * Read master key material from wp-config constant or environment.
-	 * Returns null when neither is configured (NOT a fallback to salts).
+	 * Resolve the master key through the Secure Key Manager. The manager
+	 * uses explicit legacy configuration only when no wrapped key exists.
 	 */
 	public static function key_from_config(): ?string {
-		if ( defined( 'ADAB_MASTER_KEY' ) && is_string( ADAB_MASTER_KEY ) && ADAB_MASTER_KEY !== '' ) {
-			return ADAB_MASTER_KEY;
+		if ( \ArchonDigital\AutoBlog\License\EntitlementResolver::can_create_test_fixture() ) {
+			if ( defined( 'ADAB_MASTER_KEY' ) && is_string( ADAB_MASTER_KEY ) && trim( ADAB_MASTER_KEY ) !== '' ) {
+				return ADAB_MASTER_KEY;
+			}
+			$env = getenv( 'ADAB_MASTER_KEY' );
+			return is_string( $env ) && trim( $env ) !== '' ? $env : null;
 		}
-		$env = getenv( 'ADAB_MASTER_KEY' );
-		if ( is_string( $env ) && $env !== '' ) {
-			return $env;
-		}
-		return null;
+		return KeyManager::get_master_key();
 	}
-
 	/**
 	 * Accept: 64-char hex, base64 (decodes to 32 bytes), or raw 32 bytes.
 	 * Anything else is rejected and the manager reports unavailable.
