@@ -28,6 +28,8 @@ final class Database {
 		'batches',
 		'publication_events',
 		'seo_analyses',
+		'prompts',
+		'prompt_versions',
 	);
 
 	/**

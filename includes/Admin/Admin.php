@@ -32,6 +32,8 @@ use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
+use ArchonDigital\AutoBlog\PromptStudio\PromptStudioRequest;
+use ArchonDigital\AutoBlog\PromptStudio\PromptStudioService;
 use ArchonDigital\AutoBlog\Publishing\PublishingService;
 use ArchonDigital\AutoBlog\Publishing\PublishingSettings;
 use ArchonDigital\AutoBlog\Research\ResearchConfigRepository;
@@ -52,6 +54,7 @@ final class Admin {
 
 	public const MENU_SLUG             = 'archondigital-autoblog';
 	public const PROVIDERS_SLUG        = 'archondigital-autoblog-providers';
+	public const PROMPT_STUDIO_SLUG    = 'archondigital-autoblog-prompt-studio';
 	public const GENERATE_SLUG         = 'archondigital-autoblog-generate';
 	public const BULK_SLUG             = 'archondigital-autoblog-bulk';
 	public const ARTICLES_SLUG         = 'archondigital-autoblog-articles';
@@ -65,6 +68,11 @@ final class Admin {
 	public const RESEARCH_SAVE_NONCE   = 'adab_save_research_provider';
 	public const RESEARCH_TEST_NONCE   = 'adab_test_research_provider';
 	public const RESEARCH_CLEAR_NONCE  = 'adab_clear_research_key';
+	public const PROMPT_STUDIO_CREATE_NONCE  = 'adab_prompt_create';
+	public const PROMPT_STUDIO_EDIT_NONCE    = 'adab_prompt_edit';
+	public const PROMPT_STUDIO_REGEN_NONCE   = 'adab_prompt_regenerate';
+	public const PROMPT_STUDIO_APPROVE_NONCE = 'adab_prompt_approve';
+	public const PROMPT_STUDIO_ARCHIVE_NONCE = 'adab_prompt_archive';
 	public const GENERATE_NONCE        = 'adab_generate_article';
 	public const BULK_CREATE_NONCE     = 'adab_create_batch';
 	public const BULK_ACTION_NONCE     = 'adab_batch_action';
@@ -90,6 +98,11 @@ final class Admin {
 		add_action( 'admin_post_adab_save_research_provider', array( self::class, 'handle_save_research_provider' ) );
 		add_action( 'admin_post_adab_test_research_provider', array( self::class, 'handle_test_research_provider' ) );
 		add_action( 'admin_post_adab_clear_research_key', array( self::class, 'handle_clear_research_key' ) );
+		add_action( 'admin_post_adab_prompt_create', array( self::class, 'handle_prompt_create' ) );
+		add_action( 'admin_post_adab_prompt_edit', array( self::class, 'handle_prompt_edit' ) );
+		add_action( 'admin_post_adab_prompt_regenerate', array( self::class, 'handle_prompt_regenerate' ) );
+		add_action( 'admin_post_adab_prompt_approve', array( self::class, 'handle_prompt_approve' ) );
+		add_action( 'admin_post_adab_prompt_archive', array( self::class, 'handle_prompt_archive' ) );
 		add_action( 'admin_post_adab_generate_article', array( self::class, 'handle_generate_article' ) );
 		add_action( 'admin_post_adab_create_batch', array( self::class, 'handle_create_batch' ) );
 		add_action( 'admin_post_adab_batch_action', array( self::class, 'handle_batch_action' ) );
@@ -194,6 +207,7 @@ final class Admin {
 			$items[] = array( 'slug' => self::MENU_SLUG, 'label' => __( 'Dashboard', 'archondigital-autoblog' ), 'icon' => 'dashboard' );
 		}
 		if ( $can_content ) {
+			$items[] = array( 'slug' => self::PROMPT_STUDIO_SLUG, 'label' => __( 'Prompt Studio', 'archondigital-autoblog' ), 'icon' => 'file' );
 			$items[] = array( 'slug' => self::GENERATE_SLUG, 'label' => __( 'Generate', 'archondigital-autoblog' ), 'icon' => 'sparkles' );
 			$items[] = array( 'slug' => self::BULK_SLUG, 'label' => __( 'Bulk', 'archondigital-autoblog' ), 'icon' => 'layers' );
 			$items[] = array( 'slug' => self::ARTICLES_SLUG, 'label' => __( 'Articles', 'archondigital-autoblog' ), 'icon' => 'file' );
@@ -328,6 +342,15 @@ final class Admin {
 
 		add_submenu_page(
 			self::MENU_SLUG,
+			__( 'Prompt Studio — ArchonDigital AutoBlog', 'archondigital-autoblog' ),
+			__( 'Prompt Studio', 'archondigital-autoblog' ),
+			Capabilities::MANAGE_CONTENT,
+			self::PROMPT_STUDIO_SLUG,
+			array( PromptStudioPage::class, 'render' )
+		);
+
+		add_submenu_page(
+			self::MENU_SLUG,
 			__( 'Generate Article — ArchonDigital AutoBlog', 'archondigital-autoblog' ),
 			__( 'Generate Article', 'archondigital-autoblog' ),
 			Capabilities::MANAGE_CONTENT,
@@ -390,6 +413,7 @@ final class Admin {
 		if (
 			strpos( $hook_suffix, self::MENU_SLUG ) === false
 			&& strpos( $hook_suffix, self::PROVIDERS_SLUG ) === false
+			&& strpos( $hook_suffix, self::PROMPT_STUDIO_SLUG ) === false
 			&& strpos( $hook_suffix, self::GENERATE_SLUG ) === false
 			&& strpos( $hook_suffix, self::BULK_SLUG ) === false
 			&& strpos( $hook_suffix, self::ARTICLES_SLUG ) === false
@@ -990,6 +1014,131 @@ final class Admin {
 		}
 
 		wp_safe_redirect( add_query_arg( $redirect_args, admin_url( 'admin.php' ) ) );
+		exit;
+	}
+
+	/**
+	 * Stage 9.10 Prompt Studio: create a new draft prompt (deterministic or AI-assisted).
+	 */
+	public static function handle_prompt_create(): void {
+		self::require_content_capability();
+		check_admin_referer( self::PROMPT_STUDIO_CREATE_NONCE );
+
+		$raw_post = wp_unslash( $_POST ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		try {
+			$request = PromptStudioRequest::from_array( is_array( $raw_post ) ? $raw_post : array() );
+		} catch ( \InvalidArgumentException $e ) {
+			self::store_prompt_studio_notice( 'error', $e->getMessage() );
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROMPT_STUDIO_SLUG ) );
+			exit;
+		}
+
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		$result  = ( new PromptStudioService() )->create_prompt( $request, $user_id );
+		self::store_prompt_studio_notice( ! empty( $result['ok'] ) ? 'success' : 'error', (string) ( $result['message'] ?? '' ) );
+
+		$args = array( 'page' => self::PROMPT_STUDIO_SLUG );
+		if ( ! empty( $result['prompt_id'] ) ) {
+			$args['prompt_id'] = (int) $result['prompt_id'];
+		}
+		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) );
+		exit;
+	}
+
+	/**
+	 * Stage 9.10 Prompt Studio: edit prompt text (saves new version and invalidates approval).
+	 */
+	public static function handle_prompt_edit(): void {
+		self::require_content_capability();
+		check_admin_referer( self::PROMPT_STUDIO_EDIT_NONCE );
+
+		$prompt_id     = isset( $_POST['prompt_id'] ) ? absint( $_POST['prompt_id'] ) : 0;
+		$system_prompt = isset( $_POST['system_prompt'] ) ? (string) wp_unslash( $_POST['system_prompt'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$user_prompt   = isset( $_POST['user_prompt'] ) ? (string) wp_unslash( $_POST['user_prompt'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$change_note   = isset( $_POST['change_note'] ) ? sanitize_text_field( (string) wp_unslash( $_POST['change_note'] ) ) : '';
+		$user_id       = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+
+		$result = ( new PromptStudioService() )->edit_prompt( $prompt_id, $system_prompt, $user_prompt, $change_note, $user_id );
+		self::store_prompt_studio_notice( ! empty( $result['ok'] ) ? 'success' : 'error', (string) ( $result['message'] ?? '' ) );
+
+		wp_safe_redirect(
+			add_query_arg(
+				array(
+					'page'      => self::PROMPT_STUDIO_SLUG,
+					'prompt_id' => $prompt_id,
+				),
+				admin_url( 'admin.php' )
+			)
+		);
+		exit;
+	}
+
+	/**
+	 * Stage 9.10 Prompt Studio: regenerate prompt version (invalidates approval).
+	 */
+	public static function handle_prompt_regenerate(): void {
+		self::require_content_capability();
+		check_admin_referer( self::PROMPT_STUDIO_REGEN_NONCE );
+
+		$prompt_id = isset( $_POST['prompt_id'] ) ? absint( $_POST['prompt_id'] ) : 0;
+		$method    = isset( $_POST['generation_method'] ) ? sanitize_key( (string) wp_unslash( $_POST['generation_method'] ) ) : PromptStudioRequest::METHOD_DETERMINISTIC;
+		$user_id   = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+
+		$result = ( new PromptStudioService() )->regenerate_prompt( $prompt_id, $method, $user_id );
+		self::store_prompt_studio_notice( ! empty( $result['ok'] ) ? 'success' : 'error', (string) ( $result['message'] ?? '' ) );
+
+		wp_safe_redirect(
+			add_query_arg(
+				array(
+					'page'      => self::PROMPT_STUDIO_SLUG,
+					'prompt_id' => $prompt_id,
+				),
+				admin_url( 'admin.php' )
+			)
+		);
+		exit;
+	}
+
+	/**
+	 * Stage 9.10 Prompt Studio: explicit approval creating an immutable snapshot.
+	 */
+	public static function handle_prompt_approve(): void {
+		self::require_content_capability();
+		check_admin_referer( self::PROMPT_STUDIO_APPROVE_NONCE );
+
+		$prompt_id = isset( $_POST['prompt_id'] ) ? absint( $_POST['prompt_id'] ) : 0;
+		$version   = isset( $_POST['version_number'] ) ? absint( $_POST['version_number'] ) : 0;
+		$user_id   = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+
+		$result = ( new PromptStudioService() )->approve_prompt( $prompt_id, $version, $user_id );
+		self::store_prompt_studio_notice( ! empty( $result['ok'] ) ? 'success' : 'error', (string) ( $result['message'] ?? '' ) );
+
+		wp_safe_redirect(
+			add_query_arg(
+				array(
+					'page'      => self::PROMPT_STUDIO_SLUG,
+					'prompt_id' => $prompt_id,
+				),
+				admin_url( 'admin.php' )
+			)
+		);
+		exit;
+	}
+
+	/**
+	 * Stage 9.10 Prompt Studio: archive prompt record.
+	 */
+	public static function handle_prompt_archive(): void {
+		self::require_content_capability();
+		check_admin_referer( self::PROMPT_STUDIO_ARCHIVE_NONCE );
+
+		$prompt_id = isset( $_POST['prompt_id'] ) ? absint( $_POST['prompt_id'] ) : 0;
+		$user_id   = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+
+		$result = ( new PromptStudioService() )->archive_prompt( $prompt_id, $user_id );
+		self::store_prompt_studio_notice( ! empty( $result['ok'] ) ? 'success' : 'error', (string) ( $result['message'] ?? '' ) );
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROMPT_STUDIO_SLUG ) );
 		exit;
 	}
 
@@ -2138,6 +2287,14 @@ final class Admin {
 	}
 
 	/**
+	 * Per-user one-shot transient key for Prompt Studio feedback.
+	 */
+	public static function prompt_studio_notice_key(): string {
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		return 'adab_ps_notice_' . $user_id;
+	}
+
+	/**
 	 * Per-user one-shot transient key for Generate Article feedback.
 	 */
 	public static function generate_notice_key(): string {
@@ -2205,6 +2362,19 @@ final class Admin {
 		if ( function_exists( 'set_transient' ) ) {
 			set_transient(
 				self::providers_notice_key(),
+				array(
+					'type'    => $type,
+					'message' => $message,
+				),
+				60
+			);
+		}
+	}
+
+	private static function store_prompt_studio_notice( string $type, string $message ): void {
+		if ( function_exists( 'set_transient' ) ) {
+			set_transient(
+				self::prompt_studio_notice_key(),
 				array(
 					'type'    => $type,
 					'message' => $message,

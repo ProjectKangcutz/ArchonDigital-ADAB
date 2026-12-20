@@ -21,6 +21,9 @@ use ArchonDigital\AutoBlog\Features\FeatureManager;
 use ArchonDigital\AutoBlog\Generation\ArticleRepository;
 use ArchonDigital\AutoBlog\Generation\GenerationRequest;
 use ArchonDigital\AutoBlog\Logging\Logger;
+use ArchonDigital\AutoBlog\PromptStudio\PromptRepository;
+use ArchonDigital\AutoBlog\PromptStudio\PromptStudioRequest;
+use ArchonDigital\AutoBlog\PromptStudio\PromptStudioService;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
 use ArchonDigital\AutoBlog\Providers\TextGenerationInterface;
@@ -146,6 +149,29 @@ final class BatchService {
 			);
 		}
 
+		// Stage 9.10: verify & freeze shared approved Prompt Studio snapshot BEFORE consuming token.
+		if ( $request->approved_prompt_id !== null ) {
+			$ps_service = new PromptStudioService( null, $this->features );
+			$resolved   = $ps_service->resolve_approved_snapshot_for_execution(
+				$request->approved_prompt_id,
+				$request->approved_snapshot_hash !== '' ? $request->approved_snapshot_hash : null,
+				PromptStudioRequest::SCOPE_BULK,
+				$user_id
+			);
+			if ( ! $resolved['ok'] || ! is_array( $resolved['snapshot'] ) ) {
+				return array(
+					'ok'         => false,
+					'error_code' => $resolved['error_code'],
+					'message'    => $resolved['message'],
+				);
+			}
+			$request = $request->with_approved_snapshot(
+				$request->approved_prompt_id,
+				$resolved['snapshot_hash'],
+				$resolved['snapshot']
+			);
+		}
+
 		// Preflight active LLM & Research credentials BEFORE consuming the token.
 		$preflight_err = $this->preflight_providers( $request->generation_mode );
 		if ( $preflight_err !== null ) {
@@ -184,6 +210,9 @@ final class BatchService {
 		}
 
 		$batch_id = (int) $batch['id'];
+		if ( $request->approved_prompt_id !== null ) {
+			( new PromptRepository() )->mark_used( $request->approved_prompt_id );
+		}
 		if ( function_exists( 'set_transient' ) ) {
 			set_transient(
 				$tok_key,

@@ -38,7 +38,15 @@ final class GenerationRequest {
 	public readonly string $search_depth;
 	public readonly int $max_results;
 	public readonly ?string $time_range;
+	public readonly ?int $approved_prompt_id;
+	public readonly string $approved_snapshot_hash;
+	public readonly bool $require_approved_prompt;
+	/** @var array<string,mixed>|null */
+	public readonly ?array $approved_prompt_snapshot;
 
+	/**
+	 * @param array<string,mixed>|null $approved_prompt_snapshot
+	 */
 	public function __construct(
 		string $topic,
 		string $language,
@@ -50,19 +58,28 @@ final class GenerationRequest {
 		string $generation_mode = self::MODE_AI_ONLY,
 		string $search_depth = ResearchRequest::DEFAULT_SEARCH_DEPTH,
 		int $max_results = ResearchRequest::DEFAULT_MAX_RESULTS,
-		?string $time_range = null
+		?string $time_range = null,
+		?int $approved_prompt_id = null,
+		string $approved_snapshot_hash = '',
+		bool $require_approved_prompt = false,
+		?array $approved_prompt_snapshot = null
 	) {
-		$this->topic           = $topic;
-		$this->language        = $language;
-		$this->length          = $length;
-		$this->style           = $style;
-		$this->audience        = $audience;
-		$this->idempotency_key = $idempotency_key;
-		$this->keyword         = $keyword;
-		$this->generation_mode = in_array( $generation_mode, self::MODES, true ) ? $generation_mode : self::MODE_AI_ONLY;
-		$this->search_depth    = in_array( $search_depth, ResearchRequest::DEPTHS, true ) ? $search_depth : ResearchRequest::DEFAULT_SEARCH_DEPTH;
-		$this->max_results     = max( ResearchRequest::MIN_RESULTS, min( ResearchRequest::MAX_RESULTS, $max_results ) );
-		$this->time_range      = ( $time_range !== null && in_array( $time_range, ResearchRequest::TIME_RANGES, true ) ) ? $time_range : null;
+		$this->topic                    = $topic;
+		$this->language                 = $language;
+		$this->length                   = $length;
+		$this->style                    = $style;
+		$this->audience                 = $audience;
+		$this->idempotency_key          = $idempotency_key;
+		$this->keyword                  = $keyword;
+		$this->generation_mode          = in_array( $generation_mode, self::MODES, true ) ? $generation_mode : self::MODE_AI_ONLY;
+		$this->search_depth             = in_array( $search_depth, ResearchRequest::DEPTHS, true ) ? $search_depth : ResearchRequest::DEFAULT_SEARCH_DEPTH;
+		$this->max_results              = max( ResearchRequest::MIN_RESULTS, min( ResearchRequest::MAX_RESULTS, $max_results ) );
+		$this->time_range               = ( $time_range !== null && in_array( $time_range, ResearchRequest::TIME_RANGES, true ) ) ? $time_range : null;
+		$this->approved_prompt_id       = ( $approved_prompt_id !== null && $approved_prompt_id > 0 ) ? $approved_prompt_id : null;
+		$clean_hash                     = strtolower( trim( $approved_snapshot_hash ) );
+		$this->approved_snapshot_hash   = preg_match( '/^[a-f0-9]{64}$/', $clean_hash ) === 1 ? $clean_hash : '';
+		$this->require_approved_prompt  = $require_approved_prompt;
+		$this->approved_prompt_snapshot = $approved_prompt_snapshot;
 	}
 
 	/**
@@ -159,6 +176,19 @@ final class GenerationRequest {
 			throw new \InvalidArgumentException( __( 'Missing or invalid generation submission token. Reload the form and try again.', 'archondigital-autoblog' ) );
 		}
 
+		$approved_prompt_id = isset( $input['approved_prompt_id'] ) && is_numeric( $input['approved_prompt_id'] ) && (int) $input['approved_prompt_id'] > 0
+			? (int) $input['approved_prompt_id']
+			: null;
+		$approved_hash      = isset( $input['approved_snapshot_hash'] ) ? strtolower( trim( (string) $input['approved_snapshot_hash'] ) ) : '';
+		$require_approved   = ! empty( $input['require_approved_prompt'] );
+
+		if ( $require_approved && $approved_prompt_id === null ) {
+			throw new \InvalidArgumentException( __( 'An approved Prompt Studio snapshot is required to generate this article.', 'archondigital-autoblog' ) );
+		}
+		if ( $approved_hash !== '' && preg_match( '/^[a-f0-9]{64}$/', $approved_hash ) !== 1 ) {
+			throw new \InvalidArgumentException( __( 'Invalid approved prompt snapshot hash.', 'archondigital-autoblog' ) );
+		}
+
 		return new self(
 			$topic,
 			$language,
@@ -170,7 +200,10 @@ final class GenerationRequest {
 			$generation_mode,
 			$search_depth,
 			$max_results,
-			$time_range
+			$time_range,
+			$approved_prompt_id,
+			$approved_hash,
+			$require_approved
 		);
 	}
 

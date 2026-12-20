@@ -94,8 +94,8 @@ foreach ( array( 'id', 'post_id', 'user_id', 'analysis_version', 'content_hash',
 
 $runner->assert_same( array(), Installer::install_schema_v7(), 'install_schema_v7() is idempotent on re-run' );
 update_option( 'adab_schema_version', 6 );
-$runner->assert( MigrationManager::run_pending(), 'MigrationManager upgrades cleanly from v6 to v7' );
-$runner->assert_same( 7, MigrationManager::current_version(), 'schema version reaches TARGET_VERSION 7' );
+$runner->assert( MigrationManager::run_pending(), 'MigrationManager upgrades cleanly from v6 to v8' );
+$runner->assert_same( 8, MigrationManager::current_version(), 'schema version reaches TARGET_VERSION 8' );
 
 // --- 3. FeatureManager Free vs Premium Stage 7 boundaries -------------------
 require_once dirname( __DIR__ ) . '/lib/LicenseTestHelper.php';

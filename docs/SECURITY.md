@@ -24,7 +24,7 @@ Authorization uses WordPress capability checks, not role-name checks. Activation
 
 ## 3. Request protection
 
-The Admin module uses dedicated nonces for provider configuration, research configuration, generation, bulk operations, publishing, SEO, and license actions.
+The Admin module uses dedicated nonces for provider configuration, research configuration, Prompt Studio (`create`, `edit`, `regenerate`, `approve`, `archive`), generation, bulk operations, publishing, SEO, and license actions.
 
 State-changing operations are implemented through WordPress admin-post or AJAX handlers and require the appropriate capability and nonce. Inputs are sanitized and bounded; rendered output is escaped.
 
@@ -47,7 +47,7 @@ is protected with a key derived from the standard WordPress secret constants in
 wp-config.php. Database-only disclosure does not reveal the random data key.
 
 The raw data key is never displayed, logged, or stored as a plaintext option.
-Explicit ADAB_MASTER_KEY values retain compatibility with existing installations.
+Explicit `ADAB_MASTER_KEY` values retain compatibility with existing installations and are normalized to exactly 32 raw bytes (supporting 64-char hex, raw 32-byte strings, or strict base64 encoding of 32 bytes). Malformed configured keys fail closed with status `invalid_master_key` without silently generating a replacement key.
 There is no plaintext fallback; missing or invalid key material fails closed.
 
 Operational requirements:
@@ -92,6 +92,13 @@ Research source URLs are validated before use. The plugin blocks local/private/r
 The structured logger recursively redacts context keys matching secret-bearing patterns such as password, secret, token, API key, private key, credential, authorization, signature, and master key.
 
 Do not rely on redaction as permission to log credentials. Never log raw keys, instance tokens, private signing material, request authorization headers, or full upstream error bodies.
+
+### Prompt Studio snapshot integrity (Stage 9.10)
+- Editing or regenerating any prompt immediately invalidates prior approvals and clears snapshot columns.
+- Approved snapshots are verified in constant time (`hash_equals`) against a canonical SHA-256 hash before token consumption or AI provider calls.
+- Tampered, corrupted, scope-mismatched, or unapproved snapshots fail closed.
+- Untrusted inputs (`keyword`, `topic`, `audience`, brand/linking/notes, research snippets) have angle-bracket delimiters stripped before substitution.
+- Cross-user prompt access requires `manage_adab_settings`.
 
 ## 8. License security
 

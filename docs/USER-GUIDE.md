@@ -33,7 +33,7 @@ AI output is a starting point, not an approved final article. A human editor mus
 4. Open **AutoBlog** in the WordPress admin menu.
 5. Complete the setup steps in [Quick Start](QUICK-START.md).
 
-The repository currently identifies the plugin as version `0.1.0`. Confirm the package supplied to you and its release notes before installing on a production site.
+The repository currently identifies the plugin as version `0.1.1`. Confirm the package supplied to you and its release notes before installing on a production site.
 
 ## 3. Dashboard
 

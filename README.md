@@ -2,7 +2,7 @@
 
 ArchonDigital AutoBlog is a WordPress plugin for AI-assisted article drafting, optional web research, draft queue processing, editorial publishing controls, and on-page SEO analysis.
 
-> **Project status:** The repository contains the implemented feature set described below. This documentation does not declare a public commercial release or a WordPress.org listing. The plugin header and package metadata currently identify version `0.1.0`; do not interpret that version alone as proof of release readiness.
+> **Project status:** The repository contains the implemented feature set described below. This documentation does not declare a public commercial release or a WordPress.org listing. The plugin header and package metadata currently identify version `0.1.1`; do not interpret that version alone as proof of release readiness.
 
 ## What it does
 
@@ -22,6 +22,8 @@ ArchonDigital AutoBlog is a WordPress plugin for AI-assisted article drafting, o
 |---|---|---|
 | Dashboard | Available | Available |
 | Single AI article generation | Available, subject to provider setup and usage | Available |
+| Prompt Studio (single-article drafts, versioning, approval, length measurement) | Available (Stage 9.10) | Available |
+| Bulk Prompt Studio templates & shared snapshots | Locked | Available with Bulk Generation |
 | AI providers | OpenAI and Google Gemini adapters are implemented | Same provider adapters |
 | Tavily web research | Locked | Available when configured and entitled |
 | Bulk generation and batch processing | Locked | Available; up to 50 unique keywords per batch |
@@ -56,22 +58,23 @@ Do not copy development-only repository files into a production server unless th
 
 ## Admin workspace
 
-The plugin provides eight admin areas:
+The plugin provides nine admin areas:
 
 1. Dashboard
-2. Generate
-3. Bulk
-4. Articles
-5. Publishing
-6. SEO
-7. Providers
-8. License
+2. Prompt Studio
+3. Generate
+4. Bulk
+5. Articles
+6. Publishing
+7. SEO
+8. Providers
+9. License
 
 Access to settings and content screens is capability-based. The default activation flow grants the plugin capabilities to the WordPress Administrator role. Custom roles must be granted the appropriate capabilities by a site administrator.
 
 ## Architecture and security
 
-The plugin uses a modular PHP architecture under the `ArchonDigital\AutoBlog` namespace. Database tables use the active WordPress table prefix and schema migrations are versioned through schema version 7.
+The plugin uses a modular PHP architecture under the `ArchonDigital\AutoBlog` namespace. Database tables use the active WordPress table prefix and schema migrations are versioned through schema version 8 (14 tables).
 
 See:
 - [Architecture](docs/ARCHITECTURE.md)
@@ -94,9 +97,9 @@ Freemius native cardless trial enrollment is user-initiated and available only i
 
 ## Testing
 
-The repository contains 25 numbered test-suite files under `tests/unit/` and a standalone runner at `tests/run.php`. See [Testing](docs/TESTING.md) for local commands and safety notes.
+The repository contains 27 numbered test-suite files under `tests/unit/` and a standalone runner at `tests/run.php`. See [Testing](docs/TESTING.md) for local commands and safety notes.
 
-**Latest owner-reported local result:** `2095 PASS / 2 FAIL`. The suite is not clean; the two reported failures concern the Stage 8 LicensePage warning and Stage 26 Secure Key Manager key-length contract. This documentation change did not independently execute the suite.
+**Latest owner-reported local result (prior to Stage 9.10 and regression fixes):** `2095 PASS / 2 FAIL` (Suite 18 LicensePage warning heading and Suite 26 Secure Key Manager `ADAB_MASTER_KEY` normalization). Fixes for both failures and Stage 9.10 (`tests/unit/27-prompt-studio.php`) have been written but have not yet been executed in a PHP 8.2+ / WordPress 6.8+ environment.
 
 ## Project limitations and cautions
 
@@ -113,6 +116,7 @@ The repository contains 25 numbered test-suite files under `tests/unit/` and a s
 - [User Guide](docs/USER-GUIDE.md)
 - [Administrator Operations](docs/ADMIN-OPERATIONS.md)
 - [FAQ](docs/FAQ.md)
+- [Prompt Studio](docs/PROMPT-STUDIO.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Database](docs/DATABASE.md)
 - [Security](docs/SECURITY.md)

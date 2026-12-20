@@ -65,8 +65,8 @@ $found_rows = $wpdb->get_col(
 	)
 );
 sort( $found_rows );
-$runner->assert_same( $expected, $found_rows, 'exactly the 12 plugin tables exist' );
-$runner->assert_same( 12, count( Database::TABLES ), 'schema declares 12 tables' );
+$runner->assert_same( $expected, $found_rows, 'exactly the 14 plugin tables exist' );
+$runner->assert_same( 14, count( Database::TABLES ), 'schema declares 14 tables' );
 
 // FND-006: every plugin table is InnoDB.
 $engines = $wpdb->get_col(

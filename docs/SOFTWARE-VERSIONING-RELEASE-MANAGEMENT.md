@@ -38,7 +38,7 @@ Rules:
 
 ### 1.2 Current Version Baseline
 
-The repository README and plugin metadata currently report `0.1.0`. Treat this as the repository's current development baseline, not as proof of a published or production-certified release.
+The plugin header and `readme.txt` currently report `0.1.1`. Treat this as the repository's current development baseline, not as proof of a published or production-certified release. No automatic version bump is made until a release decision is approved and verified.
 
 Before assigning the next version:
 
@@ -62,7 +62,7 @@ Feature Stage IDs are planning and traceability identifiers. They do not map one
 | 7 | SEO Analysis |
 | 8 | Licensing and Entitlements |
 | 9 | Production Readiness, Integration, Packaging, and Hardening |
-| 9.10 | AI Prompt Studio and Prompt Approval Workflow (approved scope; implementation status must be tracked separately) |
+| 9.10 | AI Prompt Studio and Prompt Approval Workflow (implemented in source; PHP/WP runtime verification pending) |
 
 Stage 9.10 work packages:
 
@@ -91,7 +91,7 @@ Use this policy as a release-planning guide:
 | Documentation-only update | Normally no plugin version bump unless shipped as part of a planned release |
 | Stage completed but not packaged/released | No automatic version bump |
 
-Example only: if the current `0.1.0` baseline is confirmed and Stage 9.10 is delivered as a compatible feature release, a candidate could be `0.2.0`. This is not an assigned release version; verify intervening changes and repository metadata first.
+Example only: if the current `0.1.1` baseline is confirmed and Stage 9.10 is delivered as a compatible feature release, a candidate could be `0.2.0`. This is not an assigned release version; verify intervening changes and repository metadata first.
 
 ## 4. Git Branch Policy
 
@@ -296,6 +296,6 @@ Never label a test suite “PASS” if it contains failures, skipped tests, or u
 - Product version follows SemVer; feature work follows Stage/Substage IDs.
 - Stage completion does not automatically create a software release.
 - New compatible features normally increment MINOR; fixes normally increment PATCH; breaking changes increment MAJOR after `1.0.0`.
-- The current repository metadata says `0.1.0`; verify the current main branch and release records before assigning the next version.
+- The current plugin metadata says `0.1.1`; verify the current main branch and release records before assigning the next version.
 - Merge and release decisions require actual validation evidence, not assumptions.
 - Release tags are immutable identifiers for verified artifacts.

@@ -34,6 +34,10 @@ final class BulkRequest {
 	public readonly ?string $time_range;
 	public readonly string $batch_token;
 	public readonly int $deduplicated_count;
+	public readonly ?int $approved_prompt_id;
+	public readonly string $approved_snapshot_hash;
+	/** @var array<string,mixed>|null */
+	public readonly ?array $approved_prompt_snapshot;
 
 	/**
 	 * @var array<int,array{keyword:string,normalized:string,keyword_hash:string,topic:string}>
@@ -42,6 +46,7 @@ final class BulkRequest {
 
 	/**
 	 * @param array<int,array{keyword:string,normalized:string,keyword_hash:string,topic:string}> $items
+	 * @param array<string,mixed>|null                                                            $approved_prompt_snapshot
 	 */
 	public function __construct(
 		string $batch_name,
@@ -55,20 +60,52 @@ final class BulkRequest {
 		int $max_results,
 		?string $time_range,
 		string $batch_token,
-		int $deduplicated_count = 0
+		int $deduplicated_count = 0,
+		?int $approved_prompt_id = null,
+		string $approved_snapshot_hash = '',
+		?array $approved_prompt_snapshot = null
 	) {
-		$this->batch_name         = $batch_name;
-		$this->items              = $items;
-		$this->language           = $language;
-		$this->length             = $length;
-		$this->style              = $style;
-		$this->audience           = $audience;
-		$this->generation_mode    = $generation_mode;
-		$this->search_depth       = $search_depth;
-		$this->max_results        = $max_results;
-		$this->time_range         = $time_range;
-		$this->batch_token        = $batch_token;
-		$this->deduplicated_count = max( 0, $deduplicated_count );
+		$this->batch_name               = $batch_name;
+		$this->items                    = $items;
+		$this->language                 = $language;
+		$this->length                   = $length;
+		$this->style                    = $style;
+		$this->audience                 = $audience;
+		$this->generation_mode          = $generation_mode;
+		$this->search_depth             = $search_depth;
+		$this->max_results              = $max_results;
+		$this->time_range               = $time_range;
+		$this->batch_token              = $batch_token;
+		$this->deduplicated_count       = max( 0, $deduplicated_count );
+		$this->approved_prompt_id       = ( $approved_prompt_id !== null && $approved_prompt_id > 0 ) ? $approved_prompt_id : null;
+		$clean_hash                     = strtolower( trim( $approved_snapshot_hash ) );
+		$this->approved_snapshot_hash   = preg_match( '/^[a-f0-9]{64}$/', $clean_hash ) === 1 ? $clean_hash : '';
+		$this->approved_prompt_snapshot = $approved_prompt_snapshot;
+	}
+
+	/**
+	 * Return a copy carrying a verified, immutable approved Prompt Studio snapshot.
+	 *
+	 * @param array<string,mixed> $snapshot
+	 */
+	public function with_approved_snapshot( int $prompt_id, string $snapshot_hash, array $snapshot ): self {
+		return new self(
+			$this->batch_name,
+			$this->items,
+			$this->language,
+			$this->length,
+			$this->style,
+			$this->audience,
+			$this->generation_mode,
+			$this->search_depth,
+			$this->max_results,
+			$this->time_range,
+			$this->batch_token,
+			$this->deduplicated_count,
+			$prompt_id,
+			$snapshot_hash,
+			$snapshot
+		);
 	}
 
 	/**
@@ -211,6 +248,14 @@ final class BulkRequest {
 			);
 		}
 
+		$approved_prompt_id = isset( $input['approved_prompt_id'] ) && is_numeric( $input['approved_prompt_id'] ) && (int) $input['approved_prompt_id'] > 0
+			? (int) $input['approved_prompt_id']
+			: null;
+		$approved_hash      = isset( $input['approved_snapshot_hash'] ) ? strtolower( trim( (string) $input['approved_snapshot_hash'] ) ) : '';
+		if ( $approved_hash !== '' && preg_match( '/^[a-f0-9]{64}$/', $approved_hash ) !== 1 ) {
+			throw new \InvalidArgumentException( __( 'Invalid approved prompt snapshot hash.', 'archondigital-autoblog' ) );
+		}
+
 		return new self(
 			$batch_name,
 			$items,
@@ -223,7 +268,9 @@ final class BulkRequest {
 			$max_results,
 			$time_range,
 			$batch_token,
-			$deduplicated_count
+			$deduplicated_count,
+			$approved_prompt_id,
+			$approved_hash
 		);
 	}
 
@@ -233,7 +280,7 @@ final class BulkRequest {
 	 * @return array<string,mixed>
 	 */
 	public function batch_settings(): array {
-		return array(
+		$settings = array(
 			'batch_token'        => $this->batch_token,
 			'language'           => $this->language,
 			'length'             => $this->length,
@@ -245,6 +292,12 @@ final class BulkRequest {
 			'time_range'         => $this->time_range,
 			'deduplicated_count' => $this->deduplicated_count,
 		);
+		if ( $this->approved_prompt_id !== null && is_array( $this->approved_prompt_snapshot ) ) {
+			$settings['approved_prompt_id']       = $this->approved_prompt_id;
+			$settings['approved_snapshot_hash']   = $this->approved_snapshot_hash;
+			$settings['approved_prompt_snapshot'] = $this->approved_prompt_snapshot;
+		}
+		return $settings;
 	}
 
 	private static function clean_single_line( string $value ): string {

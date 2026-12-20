@@ -13,7 +13,7 @@ The architecture is a modular monolith: modules have explicit responsibilities a
 - Entry point: `archondigital-autoblog.php`.
 - Autoloader: `includes/Autoloader.php`.
 - Namespace root: `ArchonDigital\AutoBlog`.
-- Plugin version constant: `ADAB_VERSION` (`0.1.0` in the inspected source).
+- Plugin version constant: `ADAB_VERSION` (`0.1.1` in the current source).
 - Distribution channel constant: `ADAB_DISTRIBUTION_CHANNEL`.
 
 The entry point loads the autoloader, registers activation/deactivation hooks, boots `FreemiusBootstrap`, then boots the main `Core\Plugin` class.
@@ -41,6 +41,7 @@ archondigital-autoblog/
 │   ├── Generation/
 │   ├── License/
 │   ├── Logging/
+│   ├── PromptStudio/
 │   ├── Providers/
 │   ├── Publishing/
 │   ├── Research/
@@ -73,7 +74,7 @@ The plugin activation routine does not automatically start a Freemius trial. Tri
 
 ## 5. Database architecture
 
-`Database\Database` builds table names from the active `$wpdb->prefix`. The schema manager targets version 7. Migrations are ordered and idempotent; the stored schema version advances only after successful migration and table verification.
+`Database\Database` builds table names from the active `$wpdb->prefix`. The schema manager targets version 8 (14 tables). Migrations are ordered and idempotent; the stored schema version advances only after successful migration and table verification.
 
 All plugin tables use InnoDB and WordPress charset/collation. Application-managed relationships are used; the schema does not rely on foreign-key constraints.
 
@@ -191,11 +192,12 @@ The deterministic analyzer runs 12 checks and uses five categories: On-Page SEO,
 
 ## 13. Admin architecture
 
-The Admin module registers eight pages:
+The Admin module registers nine pages:
 
 | Page | Class |
 |---|---|
 | Dashboard | `Admin\Dashboard` |
+| Prompt Studio | `Admin\PromptStudioPage` |
 | Generate | `Admin\GeneratePage` |
 | Bulk | `Admin\BulkPage` |
 | Articles | `Admin\ArticlesPage` |
@@ -205,6 +207,17 @@ The Admin module registers eight pages:
 | License | `Admin\LicensePage` |
 
 The main `Admin\Admin` class wires menus, assets, admin-post handlers, AJAX handlers, and the capability/nonce-protected actions. Assets are scoped to plugin screens.
+
+## 13A. Prompt Studio architecture (Stage 9.10)
+
+Prompt Studio components under `includes/PromptStudio/`:
+- `LengthController` — validates word/character targets, measures actual plain-text output, enforces `MAX_EXPANSION_ATTEMPTS = 1`.
+- `PromptStudioRequest` — validated immutable DTO for `single` and `bulk` workflows.
+- `PromptEngine` — deterministic builder, AI-assisted prompt generation (zero fallback), execution payload assembly, and canonical SHA-256 snapshot hashing.
+- `PromptRepository` — atomic InnoDB persistence for `adab_prompts` and `adab_prompt_versions`, automatic approval invalidation on edit/regenerate, fail-closed `verify_snapshot_integrity()`.
+- `PromptStudioService` — capability/ownership enforcement, edition gating (`prompt_studio` Free; Bulk Prompt Studio Premium), explicit approval, and snapshot resolution for single and bulk execution.
+
+See [PROMPT-STUDIO.md](PROMPT-STUDIO.md).
 
 ## 14. License architecture
 

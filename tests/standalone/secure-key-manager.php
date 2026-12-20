@@ -102,6 +102,31 @@ namespace {
     $assert(KeyManager::status() === 'legacy_key_required', 'legacy-key requirement is surfaced safely');
     $assert(get_option(KeyManager::OPTION_KEY, null) === null, 'legacy ciphertext check creates no replacement key');
 
+    // Configured legacy ADAB_MASTER_KEY (44-char base64, 64-char hex, raw 32-byte, malformed).
+    $raw_legacy = random_bytes(32);
+    $prev_env = getenv('ADAB_MASTER_KEY');
+    putenv('ADAB_MASTER_KEY=' . base64_encode($raw_legacy));
+    $GLOBALS['adab_test_options'] = array();
+    $GLOBALS['adab_test_db_mode'] = 'empty';
+    $b64_key = KeyManager::get_master_key();
+    $assert(is_string($b64_key) && strlen($b64_key) === 32 && $b64_key === $raw_legacy, '44-char base64 ADAB_MASTER_KEY normalizes to raw 32 bytes');
+    $assert(get_option(KeyManager::OPTION_KEY, null) === null, 'configured legacy base64 key does not create a wrapped option');
+
+    putenv('ADAB_MASTER_KEY=' . bin2hex($raw_legacy));
+    $hex_key = KeyManager::get_master_key();
+    $assert(is_string($hex_key) && strlen($hex_key) === 32 && $hex_key === $raw_legacy, '64-char hex ADAB_MASTER_KEY normalizes to raw 32 bytes');
+
+    putenv('ADAB_MASTER_KEY=not-a-valid-key');
+    $assert(KeyManager::get_master_key() === null, 'malformed ADAB_MASTER_KEY fails closed');
+    $assert(KeyManager::status() === 'invalid_master_key', 'malformed ADAB_MASTER_KEY reports non-secret status');
+    $assert(get_option(KeyManager::OPTION_KEY, null) === null, 'malformed ADAB_MASTER_KEY does not trigger key replacement');
+
+    if ($prev_env === false) {
+        putenv('ADAB_MASTER_KEY');
+    } else {
+        putenv('ADAB_MASTER_KEY=' . $prev_env);
+    }
+
     if ($failures > 0) {
         fwrite(STDERR, "Secure Key Manager standalone tests: {$failures} failure(s).\n");
         exit(1);

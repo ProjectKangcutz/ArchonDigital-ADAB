@@ -6,9 +6,9 @@ The repository uses a standalone PHP test runner rather than PHPUnit. The runner
 
 `tests/run.php`
 
-The repository contains 25 numbered suite files:
+The repository contains 27 numbered suite files:
 
-`tests/unit/01-autoloader.php` through `tests/unit/25-stage8c3e-e2e-validation.php`
+`tests/unit/01-autoloader.php` through `tests/unit/27-prompt-studio.php`
 
 The runner bootstraps the local WordPress installation. Run it against a disposable local/staging site, not a production site.
 
@@ -64,13 +64,13 @@ The runner and suites may create test rows/options, invoke WordPress lifecycle c
 
 Run a specific suite by invoking the runner's supported suite mechanism only if that mechanism exists in the checked-out version. The current runner's primary documented interface is the full `php tests/run.php` command; do not invent unsupported `--suite` arguments.
 
-The 25 suite files cover:
+The 27 suite files cover:
 1. Autoloader.
 2. Feature Manager.
 3. Secret Manager.
 4. Logger.
 5. Capabilities.
-6. Database schema.
+6. Database schema (14 tables, v8).
 7. Lifecycle.
 8. Admin and nonce behavior.
 9. Direct access.
@@ -90,6 +90,8 @@ The 25 suite files cover:
 23. Freemius activation.
 24. Freemius Sandbox readiness.
 25. Stage 8C-3E E2E validation.
+26. Secure Key Manager (with standalone checks in `tests/standalone/secure-key-manager.php`).
+27. Stage 9.10 Prompt Studio & Approval Workflow.
 
 Consult each suite source for the exact assertions in the checked-out commit.
 
@@ -116,11 +118,11 @@ Never run a Live checkout, paid license purchase, refund, or live trial operatio
 
 ## 8. Latest reported result
 
-**Latest project-owner-reported regression result:**
+**Latest project-owner-reported regression result (prior to Stage 9.10 & remediation edits):**
 
-`2088 PASS / 0 FAIL`
+`2095 PASS / 2 FAIL` (Suite 18 LicensePage warning heading and Suite 26 Secure Key Manager `expected 32, got 44`).
 
-This result is recorded from the project conversation and was not independently reproduced by this documentation author. Re-run the suite in the intended Laragon environment before using it as a release-candidate acceptance result.
+Code fixes for both failures, Schema v8 assertions across existing suites (`06`, `08`, `16`, `17`, `18`, `19`), and new Suite 27 (`tests/unit/27-prompt-studio.php`) have been added, but **have not yet been executed in PHP** because PHP CLI is unavailable in the build container. Re-run `php -l`, `tests/standalone/secure-key-manager.php`, and `tests/run.php` in Laragon before accepting the changes.
 
 ## 9. Test isolation and known cautions
 

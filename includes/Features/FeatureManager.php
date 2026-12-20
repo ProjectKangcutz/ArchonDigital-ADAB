@@ -51,6 +51,8 @@ final class FeatureManager {
 		'ai_seo_recommendations'    => array( 'min' => self::EDITION_PREMIUM, 'stage' => 7, 'implemented' => true ),
 		'advanced_internal_linking' => array( 'min' => self::EDITION_PREMIUM, 'stage' => 7, 'implemented' => true ),
 		'seo_analysis_history'      => array( 'min' => self::EDITION_PREMIUM, 'stage' => 7, 'implemented' => true ),
+		// Stage 9.10: Prompt Studio & Approval Workflow (bulk handoff remains gated by bulk_generation/batch_processing).
+		'prompt_studio'             => array( 'min' => self::EDITION_FREE, 'stage' => 9, 'implemented' => true ),
 	);
 
 	/** @var EntitlementResolver */

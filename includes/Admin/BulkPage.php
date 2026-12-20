@@ -132,7 +132,16 @@ final class BulkPage {
 		$job_repo      = new JobRepository();
 		$batch_service = new BatchService( $batch_repo, $job_repo, null, $features );
 
-		$scope_user_id = Capabilities::can( Capabilities::MANAGE_SETTINGS ) ? null : max( 1, $user_id );
+		$scope_user_id         = Capabilities::can( Capabilities::MANAGE_SETTINGS ) ? null : max( 1, $user_id );
+		$approved_bulk_prompts = ( new \ArchonDigital\AutoBlog\PromptStudio\PromptRepository() )->list_approved_for_scope( \ArchonDigital\AutoBlog\PromptStudio\PromptStudioRequest::SCOPE_BULK, $scope_user_id, 30 );
+		$prefill_bulk_pid      = isset( $_GET['prompt_id'] ) ? absint( $_GET['prompt_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$prefill_bulk_prompt   = null;
+		foreach ( $approved_bulk_prompts as $bp ) {
+			if ( (int) ( $bp['id'] ?? 0 ) === $prefill_bulk_pid ) {
+				$prefill_bulk_prompt = $bp;
+				break;
+			}
+		}
 		$history_page  = isset( $_GET['bpage'] ) ? max( 1, absint( $_GET['bpage'] ) ) : 1; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$history       = $batch_repo->paginate( $scope_user_id, $history_page, 15 );
 
@@ -499,6 +508,45 @@ final class BulkPage {
 					<input type="hidden" name="action" value="adab_create_batch" />
 					<input type="hidden" name="batch_token" value="<?php echo esc_attr( $batch_token ); ?>" />
 					<?php wp_nonce_field( Admin::BULK_CREATE_NONCE ); ?>
+
+					<?php if ( ! empty( $approved_bulk_prompts ) ) : ?>
+						<div class="adab-field">
+							<label for="adab-bulk-approved-prompt">
+								<?php echo esc_html__( 'Shared Approved Bulk Prompt Snapshot (Optional)', 'archondigital-autoblog' ); ?>
+							</label>
+							<select id="adab-bulk-approved-prompt" name="approved_prompt_id">
+								<option value=""><?php echo esc_html__( '— Use default built-in prompt —', 'archondigital-autoblog' ); ?></option>
+								<?php foreach ( $approved_bulk_prompts as $bp ) : ?>
+									<?php
+									$bp_id = (int) ( $bp['id'] ?? 0 );
+									$bp_v  = (int) ( $bp['approved_version'] ?? 1 );
+									$bp_h  = (string) ( $bp['approved_snapshot_hash'] ?? '' );
+									?>
+									<option value="<?php echo esc_attr( (string) $bp_id ); ?>" <?php selected( $prefill_bulk_pid === $bp_id ); ?>>
+										<?php
+										echo esc_html(
+											sprintf(
+												'#%d · %s (v%d · %d–%dw · %s)',
+												$bp_id,
+												(string) ( $bp['title'] ?? '' ),
+												$bp_v,
+												(int) ( $bp['min_words'] ?? 0 ),
+												(int) ( $bp['max_words'] ?? 0 ),
+												substr( $bp_h, 0, 8 )
+											)
+										);
+										?>
+									</option>
+								<?php endforeach; ?>
+							</select>
+							<?php if ( is_array( $prefill_bulk_prompt ) && ! empty( $prefill_bulk_prompt['approved_snapshot_hash'] ) ) : ?>
+								<input type="hidden" name="approved_snapshot_hash" value="<?php echo esc_attr( (string) $prefill_bulk_prompt['approved_snapshot_hash'] ); ?>" />
+							<?php endif; ?>
+							<p class="description">
+								<?php echo esc_html__( 'Frozen into every queued job at batch creation so Pause/Resume always uses the exact same approved snapshot.', 'archondigital-autoblog' ); ?>
+							</p>
+						</div>
+					<?php endif; ?>
 
 					<div class="adab-field">
 						<label for="adab-bulk-name">

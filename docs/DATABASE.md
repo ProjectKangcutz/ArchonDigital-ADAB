@@ -2,7 +2,7 @@
 
 ## 1. Schema overview
 
-The migration manager targets schema version **7**. The current schema contains 12 plugin tables, created with the active WordPress database prefix:
+The migration manager targets schema version **8**. The current schema contains 14 plugin tables, created with the active WordPress database prefix:
 
 `{$wpdb->prefix}adab_<table_name>`
 
@@ -32,6 +32,8 @@ Schema rules:
 | `adab_templates` | Article/template configuration records. |
 | `adab_publication_events` | Publishing, scheduling, and post-transition audit events (schema v6). |
 | `adab_seo_analyses` | SEO analysis snapshots and result metadata (schema v7). |
+| `adab_prompts` | Prompt Studio master records, targets, approval state, and immutable approved snapshots (schema v8). |
+| `adab_prompt_versions` | Immutable Prompt Studio version history with unique `(prompt_id, version_number)` key (schema v8). |
 
 The license state is stored in the WordPress option `adab_license_state` with autoload disabled; it is not an additional `adab_*` table.
 
@@ -62,6 +64,9 @@ Publication events provide a history of relevant publishing and scheduling trans
 ### SEO analyses
 SEO analysis snapshots preserve analysis results for later inspection. A snapshot can become stale when the underlying post changes.
 
+### Prompts and prompt versions
+`adab_prompts` stores Prompt Studio definitions, lifecycle status (`draft`, `approved`, `used`, `archived`), word/character targets, and the canonical approved snapshot JSON + SHA-256 hash. `adab_prompt_versions` retains immutable historical versions (`UNIQUE KEY uq_prompt_version (prompt_id, version_number)`). Every edit or regeneration increments the version, resets status to `draft`, and clears prior approval columns.
+
 ## 4. Migration history
 
 | Schema version | Scope |
@@ -73,8 +78,9 @@ SEO analysis snapshots preserve analysis results for later inspection. A snapsho
 | v5 | Bulk batches/jobs, idempotency, ownership, and worker lease fields. |
 | v6 | Publication event history. |
 | v7 | SEO analysis snapshots. |
+| v8 | Prompt Studio records, immutable approval snapshots, and version history (`adab_prompts`, `adab_prompt_versions`). |
 
-The migration manager uses `adab_schema_version` in `wp_options` and targets version 7.
+The migration manager uses `adab_schema_version` in `wp_options` and targets version 8.
 
 ## 5. Relationships
 
@@ -88,6 +94,7 @@ Typical relationships:
 - Research sources may be associated with jobs and/or articles.
 - Publication events refer to the relevant article/post workflow.
 - SEO analysis snapshots refer to the analyzed WordPress content.
+- A prompt has multiple version rows in `adab_prompt_versions`; approved snapshots are frozen into bulk job `payload_json` at batch creation time.
 
 Consult the current `Installer.php` and repositories before writing custom SQL or performing a migration.
 

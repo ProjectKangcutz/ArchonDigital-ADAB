@@ -37,8 +37,10 @@ final class KeyManager {
 		if ( ! function_exists( 'get_option' ) || ! function_exists( 'add_option' ) ) {
 			$configured = self::configured_key();
 			if ( $configured !== null ) {
-				self::$last_reason = '';
-				return $configured;
+				$reason = '';
+				$normalized = self::normalize_key( $configured, $reason );
+				self::$last_reason = $normalized === null ? $reason : '';
+				return $normalized;
 			}
 			self::$last_reason = 'wordpress_options_unavailable';
 			return null;
@@ -55,8 +57,10 @@ final class KeyManager {
 
 		$configured = self::configured_key();
 		if ( $configured !== null ) {
-			self::$last_reason = '';
-			return $configured;
+			$reason = '';
+			$normalized = self::normalize_key( $configured, $reason );
+			self::$last_reason = $normalized === null ? $reason : '';
+			return $normalized;
 		}
 
 		if ( self::has_existing_encrypted_data() ) {
@@ -88,6 +92,32 @@ final class KeyManager {
 		}
 		$env = getenv( 'ADAB_MASTER_KEY' );
 		return is_string( $env ) && trim( $env ) !== '' ? $env : null;
+	}
+
+	/**
+	 * Accept 64-char hex, raw 32 bytes, or strict base64 decoding to 32 bytes.
+	 * Self-contained so standalone KeyManager checks do not require SecretManager.
+	 */
+	private static function normalize_key( ?string $material, string &$reason ): ?string {
+		if ( $material === null || $material === '' ) {
+			$reason = 'no_master_key';
+			return null;
+		}
+		if ( strlen( $material ) === 64 && ctype_xdigit( $material ) ) {
+			$bin = hex2bin( $material );
+			if ( is_string( $bin ) && strlen( $bin ) === self::KEY_BYTES ) {
+				return $bin;
+			}
+		}
+		if ( strlen( $material ) === self::KEY_BYTES ) {
+			return $material;
+		}
+		$decoded = base64_decode( $material, true );
+		if ( is_string( $decoded ) && strlen( $decoded ) === self::KEY_BYTES ) {
+			return $decoded;
+		}
+		$reason = 'invalid_master_key';
+		return null;
 	}
 
 	/**

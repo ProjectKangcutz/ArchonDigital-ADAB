@@ -576,9 +576,9 @@ try {
 		);
 	}
 
-	// Stage 1-7 DB schema non-regression assertion.
-	$runner->assert_same( 7, MigrationManager::TARGET_VERSION, 'MigrationManager::TARGET_VERSION unchanged at 7' );
-	$runner->assert_same( 12, count( Database::TABLES ), 'Database::TABLES count unchanged at 12' );
+	// Stage 1-9.10 DB schema non-regression assertion.
+	$runner->assert_same( 8, MigrationManager::TARGET_VERSION, 'MigrationManager::TARGET_VERSION is 8' );
+	$runner->assert_same( 14, count( Database::TABLES ), 'Database::TABLES count is 14' );
 } finally {
 	wp_set_current_user( 0 );
 	Logger::set_sink( null );

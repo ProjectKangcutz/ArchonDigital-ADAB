@@ -685,7 +685,8 @@ try {
 		LicensePage::render_with_dependencies( $fs_adapter, $ad_default, $fixed_now, $no_key_secrets, $kp['verifier'], null, null, UpdateGuard::CHANNEL_GLOBAL_PRO );
 		$lic_no_key_html = ob_get_clean();
 		$runner->assert(
-			strpos( $lic_no_key_html, 'Master Key Unavailable (ADAB_MASTER_KEY)' ) !== false
+			strpos( $lic_no_key_html, 'Secure Key Storage Unavailable:' ) !== false
+				&& strpos( $lic_no_key_html, 'ADAB_MASTER_KEY' ) !== false
 				&& strpos( $lic_no_key_html, 'Inactive' ) !== false,
 			'LicensePage honestly warns when ADAB_MASTER_KEY is unavailable and reports Background Validation Inactive'
 		);
@@ -720,9 +721,9 @@ try {
 		);
 	}
 
-	// --- 9. Stage 1–7 Non-Regression & Autoload=false Checks ----------------
-	$runner->assert_same( 7, MigrationManager::TARGET_VERSION, 'MigrationManager::TARGET_VERSION remains 7 in Stage 8' );
-	$runner->assert_same( 12, count( Database::TABLES ), 'Database::TABLES remains 12 in Stage 8' );
+	// --- 9. Stage 1–9.10 Non-Regression & Autoload=false Checks -------------
+	$runner->assert_same( 8, MigrationManager::TARGET_VERSION, 'MigrationManager::TARGET_VERSION is 8 (Stage 9.10 Prompt Studio schema)' );
+	$runner->assert_same( 14, count( Database::TABLES ), 'Database::TABLES contains 14 tables' );
 	global $wpdb;
 	if ( isset( $wpdb ) && is_object( $wpdb ) && isset( $wpdb->options ) ) {
 		$autoload_val = $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", LicenseRepository::OPTION_KEY ) );
