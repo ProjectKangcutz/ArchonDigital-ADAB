@@ -2,7 +2,7 @@
 
 Stage 9.10 adds a dedicated **Prompt Studio** (`AutoBlog → Prompt Studio`) that separates prompt authoring, review, explicit approval, and article generation for both single-article and Premium bulk workflows.
 
-> **Status note:** Implementation code and Suite 27 tests are present in the repository. Runtime verification against PHP 8.2+ and WordPress 6.8+ (including browser checks in WP Admin) must be completed in the local Laragon environment before treating Stage 9.10 as accepted.
+> **Status note:** Implementation code and Suite 27 (`tests/unit/27-prompt-studio.php`) are included in the v1.0.0 release preparation baseline. The project owner reported **`2265 PASS / 0 FAIL`** on the full local Laragon regression suite prior to the v1.0.0 metadata bump. Browser-based E2E verification in WP Admin and post-bump re-verification must still be recorded before publishing `v1.0.0`.
 
 ## 1. Core principles
 

@@ -38,7 +38,7 @@ Rules:
 
 ### 1.2 Current Version Baseline
 
-The plugin header and `readme.txt` currently report `0.1.1`. Treat this as the repository's current development baseline, not as proof of a published or production-certified release. No automatic version bump is made until a release decision is approved and verified.
+The plugin header and `readme.txt` are prepared at `1.0.0` (target Git tag: `v1.0.0`, feature-complete boundary: Stage 9.10 — Prompt Studio & Approval Workflow), promoted from the previous `0.1.1` baseline. Treat `1.0.0` as **prepared for release** until post-bump PHP/WP verification, distribution ZIP inspection, clean-install testing, and annotated Git tagging are completed.
 
 Before assigning the next version:
 
@@ -62,7 +62,7 @@ Feature Stage IDs are planning and traceability identifiers. They do not map one
 | 7 | SEO Analysis |
 | 8 | Licensing and Entitlements |
 | 9 | Production Readiness, Integration, Packaging, and Hardening |
-| 9.10 | AI Prompt Studio and Prompt Approval Workflow (implemented in source; PHP/WP runtime verification pending) |
+| 9.10 | AI Prompt Studio and Prompt Approval Workflow (implemented; owner-reported `2265 PASS / 0 FAIL` prior to v1.0.0 metadata bump; browser E2E pending) |
 
 Stage 9.10 work packages:
 
@@ -91,7 +91,7 @@ Use this policy as a release-planning guide:
 | Documentation-only update | Normally no plugin version bump unless shipped as part of a planned release |
 | Stage completed but not packaged/released | No automatic version bump |
 
-Example only: if the current `0.1.1` baseline is confirmed and Stage 9.10 is delivered as a compatible feature release, a candidate could be `0.2.0`. This is not an assigned release version; verify intervening changes and repository metadata first.
+Example only: after `1.0.0` is tagged and released, a backward-compatible new feature set would normally increment MINOR (`1.1.0`), a bug or security fix would increment PATCH (`1.0.1`), and a breaking change would increment MAJOR (`2.0.0`).
 
 ## 4. Git Branch Policy
 
@@ -296,6 +296,6 @@ Never label a test suite “PASS” if it contains failures, skipped tests, or u
 - Product version follows SemVer; feature work follows Stage/Substage IDs.
 - Stage completion does not automatically create a software release.
 - New compatible features normally increment MINOR; fixes normally increment PATCH; breaking changes increment MAJOR after `1.0.0`.
-- The current plugin metadata says `0.1.1`; verify the current main branch and release records before assigning the next version.
+- The plugin metadata is prepared at `1.0.0` (target tag `v1.0.0`, previous baseline `0.1.1`); verify all release gates before tagging or publishing.
 - Merge and release decisions require actual validation evidence, not assumptions.
 - Release tags are immutable identifiers for verified artifacts.

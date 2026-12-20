@@ -13,14 +13,12 @@ The architecture is a modular monolith: modules have explicit responsibilities a
 - Entry point: `archondigital-autoblog.php`.
 - Autoloader: `includes/Autoloader.php`.
 - Namespace root: `ArchonDigital\AutoBlog`.
-- Plugin version constant: `ADAB_VERSION` (`0.1.1` in the current source).
+- Plugin version constant: `ADAB_VERSION` (`1.0.0` in the current source).
 - Distribution channel constant: `ADAB_DISTRIBUTION_CHANNEL`.
 
 The entry point loads the autoloader, registers activation/deactivation hooks, boots `FreemiusBootstrap`, then boots the main `Core\Plugin` class.
 
 **Configuration observation:** the current entry point falls back to `global_pro` if `ADAB_DISTRIBUTION_CHANNEL` is not defined. Production packaging should define the intended channel explicitly. Do not assume the fallback is `wp_org_free`.
-
-The plugin header description still contains Foundation Stage 1 wording. This is stale metadata in the source file and is not a description of the current feature set.
 
 ## 3. Directory map
 

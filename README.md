@@ -2,7 +2,7 @@
 
 ArchonDigital AutoBlog is a WordPress plugin for AI-assisted article drafting, optional web research, draft queue processing, editorial publishing controls, and on-page SEO analysis.
 
-> **Project status:** The repository contains the implemented feature set described below. This documentation does not declare a public commercial release or a WordPress.org listing. The plugin header and package metadata currently identify version `0.1.1`; do not interpret that version alone as proof of release readiness.
+> **Project status:** Prepared for the `1.0.0` release (feature-complete through Stage 9.10 — Prompt Studio & Approval Workflow). This documentation does not declare a WordPress.org listing or published public release; confirm release-gate verification, ZIP packaging, and Git tag status before deployment.
 
 ## What it does
 
@@ -99,7 +99,7 @@ Freemius native cardless trial enrollment is user-initiated and available only i
 
 The repository contains 27 numbered test-suite files under `tests/unit/` and a standalone runner at `tests/run.php`. See [Testing](docs/TESTING.md) for local commands and safety notes.
 
-**Latest owner-reported local result (prior to Stage 9.10 and regression fixes):** `2095 PASS / 2 FAIL` (Suite 18 LicensePage warning heading and Suite 26 Secure Key Manager `ADAB_MASTER_KEY` normalization). Fixes for both failures and Stage 9.10 (`tests/unit/27-prompt-studio.php`) have been written but have not yet been executed in a PHP 8.2+ / WordPress 6.8+ environment.
+**Latest owner-reported local result (prior to the v1.0.0 version metadata bump):** `2265 PASS / 0 FAIL` across all 27 suites, including Suite 18, Suite 26, and Suite 27 (`tests/unit/27-prompt-studio.php`). Re-run `php -l`, `tests/standalone/secure-key-manager.php`, and `tests/run.php` in a PHP 8.2+ / WordPress 6.8+ environment after pulling the v1.0.0 metadata changes and before creating the `v1.0.0` tag.
 
 ## Project limitations and cautions
 

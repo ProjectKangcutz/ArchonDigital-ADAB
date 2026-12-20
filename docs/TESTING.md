@@ -118,11 +118,11 @@ Never run a Live checkout, paid license purchase, refund, or live trial operatio
 
 ## 8. Latest reported result
 
-**Latest project-owner-reported regression result (prior to Stage 9.10 & remediation edits):**
+**Latest project-owner-reported regression result (prior to the v1.0.0 metadata-only bump):**
 
-`2095 PASS / 2 FAIL` (Suite 18 LicensePage warning heading and Suite 26 Secure Key Manager `expected 32, got 44`).
+`2265 PASS / 0 FAIL` across all 27 test suites (following the Suite 18 LicensePage heading fix, Suite 26 Secure Key Manager `normalize_key()` fix, Schema v8 assertions across suites `06`, `08`, `16`, `17`, `18`, `19`, and Stage 9.10 Suite 27 `tests/unit/27-prompt-studio.php`).
 
-Code fixes for both failures, Schema v8 assertions across existing suites (`06`, `08`, `16`, `17`, `18`, `19`), and new Suite 27 (`tests/unit/27-prompt-studio.php`) have been added, but **have not yet been executed in PHP** because PHP CLI is unavailable in the build container. Re-run `php -l`, `tests/standalone/secure-key-manager.php`, and `tests/run.php` in Laragon before accepting the changes.
+Because PHP CLI is unavailable in the release-preparation container, this result was **not independently re-executed** after updating version metadata to `1.0.0`. Re-run `php -l`, `tests/standalone/secure-key-manager.php`, and `tests/run.php` in Laragon or CI before tagging `v1.0.0`.
 
 ## 9. Test isolation and known cautions
 
@@ -139,7 +139,7 @@ Code fixes for both failures, Schema v8 assertions across existing suites (`06`,
 2. Run PHP lint.
 3. Run the full regression suite.
 4. Run the real-SDK probes required by the changed licensing code.
-5. Verify all eight Admin pages in a browser.
+5. Verify all nine Admin pages in a browser.
 6. Test the plugin ZIP on a clean WordPress install.
 7. Test an upgrade from the previous supported version.
 8. Verify the correct distribution channel is explicitly configured.

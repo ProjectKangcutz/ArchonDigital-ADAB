@@ -4,7 +4,7 @@ Tags: ai, content, article-generation, wordpress, seo
 Requires at least: 6.8
 Requires PHP: 8.2
 Tested up to: 7.2
-Stable tag: 0.1.1
+Stable tag: 1.0.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -14,13 +14,13 @@ AI-assisted WordPress article drafting with optional web research, draft batch p
 
 ArchonDigital AutoBlog helps WordPress site administrators create and manage AI-assisted article drafts.
 
-Features include single article generation, optional Tavily research, Premium bulk draft generation, an Article Library, editorial publishing controls, deterministic SEO analysis, optional AI SEO recommendations, encrypted provider credentials, and distribution-channel-aware license resolution.
+Features include Prompt Studio with explicit approval and immutable snapshots (Stage 9.10), single article generation, optional Tavily research, Premium bulk draft generation, an Article Library, editorial publishing controls, deterministic SEO analysis, optional AI SEO recommendations, encrypted provider credentials, and distribution-channel-aware license resolution.
 
 The Global Freemius SDK uses the dashboard-issued public product key bundled as non-secret product metadata. No Freemius private credential is bundled.
 
 AI-generated content requires human review. SEO analysis and the publishing Quality Gate do not guarantee factual accuracy or search-engine rankings.
 
-This is a release-candidate build for controlled WordPress testing. It is not a claim that the plugin is listed in the WordPress.org directory or that a public commercial release has been published.
+Version 1.0.0 is prepared as the first feature-complete release through Stage 9.10 (Prompt Studio & Approval Workflow). This readme does not assert that the plugin is listed in the WordPress.org directory.
 
 == Requirements ==
 
@@ -71,6 +71,13 @@ No. New installations initialize a random key automatically using the Secure Key
 The plugin includes the public key supplied by the Freemius product dashboard. If the SDK remains unavailable, check that the bundled SDK files exist and are readable, the distribution channel is global_pro or wp_org_free, and any optional ADAB_FREEMIUS_PUBLIC_KEY override is valid. No secret key is required for SDK initialization.
 
 == Changelog ==
+
+= 1.0.0 =
+* Feature-complete release through Stage 9.10: Prompt Studio & Approval Workflow with immutable approved snapshots, SHA-256 hash verification, version history, word/character length measurement, bounded single expansion, and single/bulk draft-only integration.
+* Added database schema v8 (`adab_prompts` and `adab_prompt_versions`, 14 InnoDB tables total using dynamic `$wpdb->prefix`).
+* Hardened Secure Key Manager (`KeyManager::normalize_key()`) to normalize 64-character hex, raw 32-byte, or strict base64-encoded 32-byte keys and fail closed with `invalid_master_key` on invalid inputs.
+* Aligned License page missing-key warning assertion (Suite 18) and Secure Key Manager standalone contract tests (Suite 26).
+* Verified prior to version metadata bump via owner-reported local regression suite (2,265 PASS / 0 FAIL). Re-run validation and clean-install packaging verification before tagging `v1.0.0`.
 
 = 0.1.1 =
 * Configure Freemius using the dashboard-issued public product key.
