@@ -1115,9 +1115,11 @@ final class BatchWorker {
 				'message'         => $e->getMessage(),
 			);
 		} finally {
-			if ( ! BatchTxExecutor::is_connection_poisoned( $conn ) ) {
+			try {
 				$conn->last_error = '';
 				$conn->query( $conn->prepare( 'SELECT RELEASE_LOCK( %s )', $lock_name ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			} catch ( \Throwable $e ) {
+				$conn->last_error = '';
 			}
 		}
 	}
@@ -1192,9 +1194,11 @@ final class BatchWorker {
 				'shutdown_worker' => true,
 			);
 		} finally {
-			if ( ! BatchTxExecutor::is_connection_poisoned( $conn ) ) {
+			try {
 				$conn->last_error = '';
 				$conn->query( $conn->prepare( 'SELECT RELEASE_LOCK( %s )', $lock_name ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			} catch ( \Throwable $e ) {
+				$conn->last_error = '';
 			}
 		}
 	}
@@ -1251,7 +1255,11 @@ final class BatchWorker {
 			(string) ( $payload['generation_mode'] ?? GenerationRequest::MODE_AI_ONLY ),
 			(string) ( $payload['search_depth'] ?? 'basic' ),
 			isset( $payload['max_results'] ) ? (int) $payload['max_results'] : 5,
-			isset( $payload['time_range'] ) && $payload['time_range'] !== '' ? (string) $payload['time_range'] : null
+			isset( $payload['time_range'] ) && $payload['time_range'] !== '' ? (string) $payload['time_range'] : null,
+			isset( $payload['approved_prompt_id'] ) && is_numeric( $payload['approved_prompt_id'] ) && (int) $payload['approved_prompt_id'] > 0 ? (int) $payload['approved_prompt_id'] : null,
+			isset( $payload['approved_snapshot_hash'] ) && is_string( $payload['approved_snapshot_hash'] ) ? $payload['approved_snapshot_hash'] : '',
+			false,
+			isset( $payload['approved_prompt_snapshot'] ) && is_array( $payload['approved_prompt_snapshot'] ) ? $payload['approved_prompt_snapshot'] : null
 		);
 	}
 

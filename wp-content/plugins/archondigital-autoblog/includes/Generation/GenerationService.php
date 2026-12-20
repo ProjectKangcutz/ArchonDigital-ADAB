@@ -23,6 +23,11 @@ namespace ArchonDigital\AutoBlog\Generation;
 
 use ArchonDigital\AutoBlog\Features\FeatureManager;
 use ArchonDigital\AutoBlog\Logging\Logger;
+use ArchonDigital\AutoBlog\PromptStudio\LengthController;
+use ArchonDigital\AutoBlog\PromptStudio\PromptEngine;
+use ArchonDigital\AutoBlog\PromptStudio\PromptRepository;
+use ArchonDigital\AutoBlog\PromptStudio\PromptStudioRequest;
+use ArchonDigital\AutoBlog\PromptStudio\PromptStudioService;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
@@ -232,6 +237,46 @@ final class GenerationService {
 					'duplicate_or_invalid_token',
 					__( 'This generation token has already been used or expired. Reload the page to submit a new request.', 'archondigital-autoblog' )
 				);
+			}
+
+			// 3b. Stage 9.10: fail closed on missing/unapproved/tampered Prompt Studio snapshot BEFORE consuming token.
+			$approved_snapshot      = null;
+			$approved_snapshot_hash = '';
+			$approved_prompt_id     = $request->approved_prompt_id;
+			if ( $request->require_approved_prompt || $approved_prompt_id !== null ) {
+				if ( $approved_prompt_id === null ) {
+					return $this->failure_result(
+						'prompt_not_approved',
+						__( 'An approved Prompt Studio snapshot is required to generate this article.', 'archondigital-autoblog' )
+					);
+				}
+				if ( is_array( $request->approved_prompt_snapshot ) ) {
+					$computed_hash = PromptEngine::compute_snapshot_hash( $request->approved_prompt_snapshot );
+					if ( $request->approved_snapshot_hash === '' || ! hash_equals( $request->approved_snapshot_hash, $computed_hash ) ) {
+						return $this->failure_result(
+							'prompt_snapshot_tampered',
+							__( 'Approved prompt snapshot failed integrity verification.', 'archondigital-autoblog' )
+						);
+					}
+					$approved_snapshot      = $request->approved_prompt_snapshot;
+					$approved_snapshot_hash = $computed_hash;
+				} else {
+					$ps_service = new PromptStudioService( null, $this->features, $this->registry, $this->config_repo, $this->secrets );
+					$resolved   = $ps_service->resolve_approved_snapshot_for_execution(
+						$approved_prompt_id,
+						$request->approved_snapshot_hash !== '' ? $request->approved_snapshot_hash : null,
+						PromptStudioRequest::SCOPE_SINGLE,
+						$user_id
+					);
+					if ( ! $resolved['ok'] || ! is_array( $resolved['snapshot'] ) ) {
+						return $this->failure_result(
+							$resolved['error_code'],
+							$resolved['message']
+						);
+					}
+					$approved_snapshot      = $resolved['snapshot'];
+					$approved_snapshot_hash = $resolved['snapshot_hash'];
+				}
 			}
 
 			// 4. Preflight LLM provider & master key BEFORE consuming token or calling Tavily/LLM.
@@ -448,8 +493,54 @@ final class GenerationService {
 				}
 
 				// 6. Execute single non-retried LLM generation OUTSIDE any DB transaction.
-				$prompt_payload = PromptBuilder::build( $request, null, $research_context );
+				$prompt_payload = $approved_snapshot !== null
+					? PromptEngine::build_execution_payload( $approved_snapshot, $request, null, $research_context )
+					: PromptBuilder::build( $request, null, $research_context );
 				$gen            = $adapter->generate( $plain_key, $model, $prompt_payload, $timeout );
+
+				// Optional bounded single expansion pass when approved prompt opts in and output is below min words.
+				$expansion_attempts = 0;
+				$expanded_raw_text  = null;
+				$length_targets     = ( $approved_snapshot !== null && is_array( $approved_snapshot['length_targets'] ?? null ) )
+					? $approved_snapshot['length_targets']
+					: LengthController::targets_for_preset( $request->length );
+				$allow_auto_expand  = $approved_snapshot !== null
+					&& ! empty( $approved_snapshot['requirements']['auto_expand_once'] );
+				if ( $gen->ok && $allow_auto_expand ) {
+					$allowed_pre = $research_context !== null ? $research_context->allowed_urls : null;
+					try {
+						$first_val    = ArticleValidator::validate( $gen->raw_text, $prompt_payload['available_categories'] ?? null, $allowed_pre );
+						$first_report = LengthController::evaluate( $first_val['content_html'], $length_targets, 0 );
+						if ( LengthController::should_attempt_expansion( $first_report, 0 ) ) {
+							$expansion_attempts = 1;
+							$exp_payload        = PromptEngine::build_expansion_payload( $prompt_payload, $first_val, $first_report );
+							$exp_gen            = $adapter->generate( $plain_key, $model, $exp_payload, $timeout );
+							UsageLogger::record(
+								array(
+									'provider'    => $exp_gen->provider,
+									'model'       => $exp_gen->model,
+									'article_id'  => null,
+									'job_id'      => null,
+									'operation'   => 'article_length_expansion',
+									'tokens_in'   => $exp_gen->tokens_in,
+									'tokens_out'  => $exp_gen->tokens_out,
+									'duration_ms' => $exp_gen->duration_ms,
+									'status'      => $exp_gen->ok ? 'success' : ( $exp_gen->error_code !== '' ? $exp_gen->error_code : 'error' ),
+									'cost_usd'    => null,
+								)
+							);
+							if ( $exp_gen->ok ) {
+								$exp_val    = ArticleValidator::validate( $exp_gen->raw_text, $prompt_payload['available_categories'] ?? null, $allowed_pre );
+								$exp_report = LengthController::evaluate( $exp_val['content_html'], $length_targets, 1 );
+								if ( $exp_report['actual_words'] > $first_report['actual_words'] ) {
+									$expanded_raw_text = $exp_gen->raw_text;
+								}
+							}
+						}
+					} catch ( ProviderException $e ) {
+						// Defer primary validation error handling below without infinite loops.
+					}
+				}
 			} finally {
 				self::wipe_secret( $plain_key );
 				self::wipe_secret( $research_key );
@@ -512,7 +603,7 @@ final class GenerationService {
 			$allowed_urls = $research_context !== null ? $research_context->allowed_urls : null;
 			try {
 				$validated = ArticleValidator::validate(
-					$gen->raw_text,
+					$expanded_raw_text !== null ? $expanded_raw_text : $gen->raw_text,
 					$prompt_payload['available_categories'] ?? null,
 					$allowed_urls
 				);
@@ -559,6 +650,9 @@ final class GenerationService {
 					$keyword_analysis !== null ? $keyword_analysis->intent : null
 				);
 			}
+
+			// 7b. Measure actual plain-text words/chars honestly against requested target BEFORE appending references.
+			$length_report = LengthController::evaluate( $validated['content_html'], $length_targets, $expansion_attempts );
 
 			// 8. Append deterministic References section strictly from validated sources (never LLM URLs).
 			if ( $research_context !== null && $research_context->has_sources() ) {
@@ -627,6 +721,17 @@ final class GenerationService {
 			$post_id      = (int) $saved['public_post_id'];
 			$source_count = $research_context !== null ? $research_context->source_count() : 0;
 
+			if ( $post_id > 0 && function_exists( 'update_post_meta' ) ) {
+				update_post_meta( $post_id, '_adab_length_validation', $length_report );
+				if ( $approved_prompt_id !== null && $approved_snapshot_hash !== '' ) {
+					update_post_meta( $post_id, '_adab_prompt_id', $approved_prompt_id );
+					update_post_meta( $post_id, '_adab_prompt_snapshot_hash', $approved_snapshot_hash );
+				}
+			}
+			if ( $approved_prompt_id !== null && ! is_array( $request->approved_prompt_snapshot ) ) {
+				( new PromptRepository() )->mark_used( $approved_prompt_id );
+			}
+
 			$this->set_token_state(
 				$tok_key,
 				array(
@@ -656,7 +761,7 @@ final class GenerationService {
 			if ( PublishingSettings::is_auto_publish_enabled() ) {
 				$pub_res = ( new PublishingService( $this->articles, null, null, $this->features ) )
 					->try_auto_publish( $article_id, $user_id, null );
-				if ( ! empty( $pub_res['ok'] ) && ( $pub_res['post_status'] ?? '' ) === 'publish' ) {
+				if ( ! empty( $pub_res['ok'] ) && empty( $pub_res['noop'] ) && ( $pub_res['post_status'] ?? '' ) === 'publish' ) {
 					$post_status    = 'publish';
 					$auto_published = true;
 				}
@@ -697,7 +802,10 @@ final class GenerationService {
 				'tokens_in'      => $gen->tokens_in,
 				'tokens_out'     => $gen->tokens_out,
 				'duration_ms'    => $gen->duration_ms,
-				'error_code'     => '',
+				'prompt_id'            => $approved_prompt_id,
+				'prompt_snapshot_hash' => $approved_snapshot_hash,
+				'length_report'        => $length_report,
+				'error_code'           => '',
 				'message'        => $auto_published
 					? __( 'Article generated, passed Quality Gate, and was auto-published.', 'archondigital-autoblog' )
 					: __( 'Article generated and saved as a WordPress Draft.', 'archondigital-autoblog' ),
@@ -784,6 +892,29 @@ final class GenerationService {
 					__( 'Web Research and Keyword Research require the Premium edition.', 'archondigital-autoblog' )
 				);
 			}
+		}
+
+		// Stage 9.10: verify frozen approved Prompt Studio snapshot integrity BEFORE calling any provider.
+		$bulk_approved_snapshot = null;
+		$bulk_snapshot_hash     = '';
+		if ( is_array( $request->approved_prompt_snapshot ) ) {
+			$computed_bulk_hash = PromptEngine::compute_snapshot_hash( $request->approved_prompt_snapshot );
+			if ( $request->approved_snapshot_hash === '' || ! hash_equals( $request->approved_snapshot_hash, $computed_bulk_hash ) ) {
+				return $this->bulk_pipeline_error(
+					'prompt_snapshot_tampered',
+					__( 'Frozen approved prompt snapshot failed integrity verification.', 'archondigital-autoblog' )
+				);
+			}
+			$bulk_sys  = trim( (string) ( $request->approved_prompt_snapshot['system_prompt'] ?? '' ) );
+			$bulk_user = trim( (string) ( $request->approved_prompt_snapshot['user_prompt'] ?? '' ) );
+			if ( $bulk_sys === '' || $bulk_user === '' ) {
+				return $this->bulk_pipeline_error(
+					'prompt_snapshot_empty',
+					__( 'Frozen approved prompt snapshot is empty.', 'archondigital-autoblog' )
+				);
+			}
+			$bulk_approved_snapshot = $request->approved_prompt_snapshot;
+			$bulk_snapshot_hash     = $computed_bulk_hash;
 		}
 
 		$active_id = $this->config_repo->get_active_provider();
@@ -948,7 +1079,9 @@ final class GenerationService {
 				}
 			}
 
-			$prompt_payload = PromptBuilder::build( $request, null, $research_context );
+			$prompt_payload = $bulk_approved_snapshot !== null
+				? PromptEngine::build_execution_payload( $bulk_approved_snapshot, $request, null, $research_context )
+				: PromptBuilder::build( $request, null, $research_context );
 			$gen            = $adapter->generate( $plain_key, $model, $prompt_payload, $timeout );
 		} finally {
 			self::wipe_secret( $plain_key );
@@ -995,6 +1128,11 @@ final class GenerationService {
 			);
 		}
 
+		$bulk_targets = ( $bulk_approved_snapshot !== null && is_array( $bulk_approved_snapshot['length_targets'] ?? null ) )
+			? $bulk_approved_snapshot['length_targets']
+			: LengthController::targets_for_preset( $request->length );
+		$bulk_length_report = LengthController::evaluate( $validated['content_html'], $bulk_targets, 0 );
+
 		if ( $research_context !== null && $research_context->has_sources() ) {
 			$validated['content_html'] = ResearchReferenceFormatter::append_references(
 				$validated['content_html'],
@@ -1013,6 +1151,9 @@ final class GenerationService {
 			'tokens_out'              => $gen->tokens_out,
 			'duration_ms'             => $gen->duration_ms,
 			'validated'               => $validated,
+			'length_report'           => $bulk_length_report,
+			'prompt_id'               => $request->approved_prompt_id,
+			'prompt_snapshot_hash'    => $bulk_snapshot_hash,
 			'research_context'        => $research_context,
 			'research_result'         => $research_result,
 			'keyword_analysis'        => $keyword_analysis,

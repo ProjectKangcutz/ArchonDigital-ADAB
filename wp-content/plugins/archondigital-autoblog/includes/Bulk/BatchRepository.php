@@ -113,21 +113,25 @@ final class BatchRepository {
 
 			foreach ( $request->items as $item ) {
 				$idem_key = self::job_idempotency_key( $batch_id, $item['keyword_hash'] );
-				$payload  = wp_json_encode(
-					array(
-						'keyword'         => $item['keyword'],
-						'keyword_hash'    => $item['keyword_hash'],
-						'topic'           => $item['topic'],
-						'language'        => $request->language,
-						'length'          => $request->length,
-						'style'           => $request->style,
-						'audience'        => $request->audience,
-						'generation_mode' => $request->generation_mode,
-						'search_depth'    => $request->search_depth,
-						'max_results'     => $request->max_results,
-						'time_range'      => $request->time_range,
-					)
+				$job_payload_arr = array(
+					'keyword'         => $item['keyword'],
+					'keyword_hash'    => $item['keyword_hash'],
+					'topic'           => $item['topic'],
+					'language'        => $request->language,
+					'length'          => $request->length,
+					'style'           => $request->style,
+					'audience'        => $request->audience,
+					'generation_mode' => $request->generation_mode,
+					'search_depth'    => $request->search_depth,
+					'max_results'     => $request->max_results,
+					'time_range'      => $request->time_range,
 				);
+				if ( $request->approved_prompt_id !== null && is_array( $request->approved_prompt_snapshot ) ) {
+					$job_payload_arr['approved_prompt_id']       = $request->approved_prompt_id;
+					$job_payload_arr['approved_snapshot_hash']   = $request->approved_snapshot_hash;
+					$job_payload_arr['approved_prompt_snapshot'] = $request->approved_prompt_snapshot;
+				}
+				$payload = wp_json_encode( $job_payload_arr );
 
 				$conn->last_error = '';
 				$ok_job           = $conn->insert(

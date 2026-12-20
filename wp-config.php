@@ -100,7 +100,7 @@ define('WP_DEBUG_DISPLAY', false);
 /* Add any custom values between this line and the "stop editing" line. */
 
 define( 'ADAB_MASTER_KEY', '7kJaU2oXA4YBLndlXbRpsXk8aceMJrCq1iSfkbJbHXg=' );
-
+define('ADAB_FREEMIUS_PUBLIC_KEY', 'pk_fdc51679a250da43088fc22eb101c');
 define('WP_ALLOW_MULTISITE', true);
 
 define( 'MULTISITE', true );

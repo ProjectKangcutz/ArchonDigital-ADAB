@@ -34,7 +34,16 @@ defined( 'ABSPATH' ) || exit;
 
 final class BulkPage {
 
-	public static function render(): void {
+	/**
+	 * Render the Bulk Generation & Batch Processing screen.
+	 *
+	 * Accepts an untyped optional parameter so WordPress hook dispatch
+	 * (`WP_Hook::do_action` passing `''` as Argument #1) never triggers a
+	 * PHP 8+ TypeError, while preserving test-only `FeatureManager` injection.
+	 *
+	 * @param FeatureManager|mixed|null $features Optional FeatureManager override for tests.
+	 */
+	public static function render( $features = null ): void {
 		if ( ! Capabilities::can( Capabilities::MANAGE_CONTENT ) ) {
 			echo '<div class="wrap"><p>'
 				. esc_html__( 'You do not have permission to view this page.', 'archondigital-autoblog' )
@@ -42,18 +51,19 @@ final class BulkPage {
 			return;
 		}
 
-		$features     = new FeatureManager();
+		$features     = ( $features instanceof FeatureManager ) ? $features : new FeatureManager();
 		$bulk_enabled = $features->is_available( 'bulk_generation' ) && $features->is_available( 'batch_processing' );
 
 		if ( ! $bulk_enabled ) {
 			?>
 			<div class="wrap adab-wrap">
-				<header class="adab-hero">
-					<h1><?php echo esc_html__( 'Bulk Generation & Batch Processing', 'archondigital-autoblog' ); ?></h1>
-					<p class="adab-hero-sub">
-						<?php echo esc_html__( 'Stage 5 Premium Feature · Draft-Only Queue Engine', 'archondigital-autoblog' ); ?>
-					</p>
-				</header>
+				<?php
+				Admin::render_hero(
+					__( 'Bulk Generation & Batch Processing', 'archondigital-autoblog' ),
+					__( 'Stage 5 Premium Feature · Draft-Only Queue Engine', 'archondigital-autoblog' ),
+					Admin::BULK_SLUG
+				);
+				?>
 				<section class="adab-card adab-card--wide">
 					<h2>
 						<?php echo esc_html__( 'Premium Feature Locked', 'archondigital-autoblog' ); ?>
@@ -120,9 +130,18 @@ final class BulkPage {
 		$batch_token   = BatchService::issue_batch_token( $user_id );
 		$batch_repo    = new BatchRepository();
 		$job_repo      = new JobRepository();
-		$batch_service = new BatchService( $batch_repo, $job_repo );
+		$batch_service = new BatchService( $batch_repo, $job_repo, null, $features );
 
-		$scope_user_id = Capabilities::can( Capabilities::MANAGE_SETTINGS ) ? null : max( 1, $user_id );
+		$scope_user_id         = Capabilities::can( Capabilities::MANAGE_SETTINGS ) ? null : max( 1, $user_id );
+		$approved_bulk_prompts = ( new \ArchonDigital\AutoBlog\PromptStudio\PromptRepository() )->list_approved_for_scope( \ArchonDigital\AutoBlog\PromptStudio\PromptStudioRequest::SCOPE_BULK, $scope_user_id, 30 );
+		$prefill_bulk_pid      = isset( $_GET['prompt_id'] ) ? absint( $_GET['prompt_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$prefill_bulk_prompt   = null;
+		foreach ( $approved_bulk_prompts as $bp ) {
+			if ( (int) ( $bp['id'] ?? 0 ) === $prefill_bulk_pid ) {
+				$prefill_bulk_prompt = $bp;
+				break;
+			}
+		}
 		$history_page  = isset( $_GET['bpage'] ) ? max( 1, absint( $_GET['bpage'] ) ) : 1; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$history       = $batch_repo->paginate( $scope_user_id, $history_page, 15 );
 
@@ -150,12 +169,13 @@ final class BulkPage {
 
 		?>
 		<div class="wrap adab-wrap">
-			<header class="adab-hero">
-				<h1><?php echo esc_html__( 'Bulk Generation & Batch Queue', 'archondigital-autoblog' ); ?></h1>
-				<p class="adab-hero-sub">
-					<?php echo esc_html__( 'Stage 5 Premium Batch Engine · Draft-Only · 0 Auto-Retries · InnoDB Transaction Safety', 'archondigital-autoblog' ); ?>
-				</p>
-			</header>
+			<?php
+			Admin::render_hero(
+				__( 'Bulk Generation & Batch Queue', 'archondigital-autoblog' ),
+				__( 'Stage 5 Premium Batch Engine · Draft-Only · 0 Auto-Retries · InnoDB Transaction Safety', 'archondigital-autoblog' ),
+				Admin::BULK_SLUG
+			);
+			?>
 
 			<?php if ( is_array( $notice ) && ! empty( $notice['message'] ) ) : ?>
 				<?php
@@ -340,7 +360,13 @@ final class BulkPage {
 								<input type="hidden" name="batch_id" value="<?php echo esc_attr( (string) $bid ); ?>" />
 								<input type="hidden" name="batch_action" value="cancel" />
 								<?php wp_nonce_field( Admin::BULK_ACTION_NONCE ); ?>
-								<button type="submit" class="button adab-btn-danger">
+								<button
+									type="submit"
+									class="button adab-btn-danger"
+									data-adab-confirm-title="<?php echo esc_attr__( 'Cancel Batch?', 'archondigital-autoblog' ); ?>"
+									data-adab-confirm-body="<?php echo esc_attr__( 'Queued jobs in this batch will be cancelled. Already completed WordPress Drafts remain intact.', 'archondigital-autoblog' ); ?>"
+									data-adab-confirm-label="<?php echo esc_attr__( 'Cancel Batch', 'archondigital-autoblog' ); ?>"
+								>
 									<?php echo esc_html__( 'Cancel Batch', 'archondigital-autoblog' ); ?>
 								</button>
 							</form>
@@ -370,6 +396,7 @@ final class BulkPage {
 
 					<p class="description adab-live-status" id="adab-live-status" aria-live="polite"></p>
 
+					<div class="adab-table-wrap">
 					<table class="widefat striped adab-usage-table">
 						<thead>
 							<tr>
@@ -449,6 +476,7 @@ final class BulkPage {
 							<?php endforeach; ?>
 						</tbody>
 					</table>
+					</div>
 
 					<?php if ( (int) $selected_jobs['total_pages'] > 1 ) : ?>
 						<p class="adab-pagination">
@@ -481,6 +509,45 @@ final class BulkPage {
 					<input type="hidden" name="batch_token" value="<?php echo esc_attr( $batch_token ); ?>" />
 					<?php wp_nonce_field( Admin::BULK_CREATE_NONCE ); ?>
 
+					<?php if ( ! empty( $approved_bulk_prompts ) ) : ?>
+						<div class="adab-field">
+							<label for="adab-bulk-approved-prompt">
+								<?php echo esc_html__( 'Shared Approved Bulk Prompt Snapshot (Optional)', 'archondigital-autoblog' ); ?>
+							</label>
+							<select id="adab-bulk-approved-prompt" name="approved_prompt_id">
+								<option value=""><?php echo esc_html__( '— Use default built-in prompt —', 'archondigital-autoblog' ); ?></option>
+								<?php foreach ( $approved_bulk_prompts as $bp ) : ?>
+									<?php
+									$bp_id = (int) ( $bp['id'] ?? 0 );
+									$bp_v  = (int) ( $bp['approved_version'] ?? 1 );
+									$bp_h  = (string) ( $bp['approved_snapshot_hash'] ?? '' );
+									?>
+									<option value="<?php echo esc_attr( (string) $bp_id ); ?>" <?php selected( $prefill_bulk_pid === $bp_id ); ?>>
+										<?php
+										echo esc_html(
+											sprintf(
+												'#%d · %s (v%d · %d–%dw · %s)',
+												$bp_id,
+												(string) ( $bp['title'] ?? '' ),
+												$bp_v,
+												(int) ( $bp['min_words'] ?? 0 ),
+												(int) ( $bp['max_words'] ?? 0 ),
+												substr( $bp_h, 0, 8 )
+											)
+										);
+										?>
+									</option>
+								<?php endforeach; ?>
+							</select>
+							<?php if ( is_array( $prefill_bulk_prompt ) && ! empty( $prefill_bulk_prompt['approved_snapshot_hash'] ) ) : ?>
+								<input type="hidden" name="approved_snapshot_hash" value="<?php echo esc_attr( (string) $prefill_bulk_prompt['approved_snapshot_hash'] ); ?>" />
+							<?php endif; ?>
+							<p class="description">
+								<?php echo esc_html__( 'Frozen into every queued job at batch creation so Pause/Resume always uses the exact same approved snapshot.', 'archondigital-autoblog' ); ?>
+							</p>
+						</div>
+					<?php endif; ?>
+
 					<div class="adab-field">
 						<label for="adab-bulk-name">
 							<?php echo esc_html__( 'Batch Name (optional)', 'archondigital-autoblog' ); ?>
@@ -508,6 +575,12 @@ final class BulkPage {
 							class="large-text code"
 							placeholder="<?php echo esc_attr__( "core web vitals wordpress\ninternally linking strategy\nschema markup faq", 'archondigital-autoblog' ); ?>"
 						></textarea>
+						<div class="adab-counter-row">
+							<span id="adab-bulk-keyword-counter" class="adab-char-counter">0 / 50 unique</span>
+							<button type="button" id="adab-bulk-dedupe-btn" class="button button-small button-secondary" disabled>
+								<?php echo esc_html__( 'Remove Duplicates', 'archondigital-autoblog' ); ?>
+							</button>
+						</div>
 						<p class="description">
 							<?php echo esc_html__( 'Each line must be 2–120 characters. Duplicate keywords are deduplicated via normalized SHA-256 hash; any invalid line rejects the entire submission safely.', 'archondigital-autoblog' ); ?>
 						</p>
@@ -627,10 +700,15 @@ final class BulkPage {
 			<section class="adab-card adab-card--wide">
 				<h2><?php echo esc_html__( 'Batch History', 'archondigital-autoblog' ); ?></h2>
 				<?php if ( empty( $history['items'] ) ) : ?>
-					<p class="description">
-						<?php echo esc_html__( 'No bulk batches have been created yet.', 'archondigital-autoblog' ); ?>
-					</p>
+					<div class="adab-empty-state">
+						<div class="adab-empty-state-icon">
+							<?php echo Admin::svg_icon( 'layers' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+						</div>
+						<h3><?php echo esc_html__( 'No bulk batches have been created yet.', 'archondigital-autoblog' ); ?></h3>
+						<p><?php echo esc_html__( 'Paste up to 50 unique keywords above to create your first draft-only batch queue.', 'archondigital-autoblog' ); ?></p>
+					</div>
 				<?php else : ?>
+					<div class="adab-table-wrap">
 					<table class="widefat striped adab-usage-table">
 						<thead>
 							<tr>
@@ -681,6 +759,7 @@ final class BulkPage {
 							<?php endforeach; ?>
 						</tbody>
 					</table>
+					</div>
 
 					<?php if ( (int) $history['total_pages'] > 1 ) : ?>
 						<p class="adab-pagination">

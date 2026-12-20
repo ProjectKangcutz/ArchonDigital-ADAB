@@ -1,0 +1,525 @@
+<!DOCTYPE html><html lang="id"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Buat Artikel — ArchonDigital AutoBlog</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'deep-navy': '#000E20',
+        'primary-navy': '#10243B',
+        'electric-cyan': '#29D5E8',
+        'pure-white': '#FFFFFF',
+        'wp-sidebar': '#1D2327',
+        'wp-sidebar-active': '#2271B1',
+        'light-primary': '#000E20',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#10243B',
+        'light-on-primary-container': '#D3E4FF',
+        'light-secondary': '#006973',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#CEF8FF',
+        'light-on-secondary-container': '#00363C',
+        'light-surface': '#F3F6FA',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#EEF1F5',
+        'light-surface-container': '#E5E8EC',
+        'light-surface-container-high': '#E0E3E7',
+        'light-on-surface': '#181C1F',
+        'light-on-surface-variant': '#44474D',
+        'light-outline': '#6E7178',
+        'light-outline-variant': '#C4C6CD',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-success': '#006D30',
+        'light-on-success': '#FFFFFF',
+        'light-success-container': '#C5FFCA',
+        'light-on-success-container': '#00210A',
+        'light-warning': '#9B4500',
+        'light-on-warning': '#FFFFFF',
+        'light-warning-container': '#FFDBCA',
+        'light-on-warning-container': '#331200',
+        'light-info': '#006398',
+        'light-on-info': '#FFFFFF',
+        'light-info-container': '#CCE5FF',
+        'light-on-info-container': '#001D31',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Manrope"', 'sans-serif'],
+        'headline': ['"Manrope"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+
+  <!-- WordPress Top Admin Bar -->
+  <header class="bg-wp-sidebar text-pure-white h-10 px-gutter-md flex items-center justify-between border-b border-primary-navy sticky top-0 z-30">
+    <div class="flex items-center gap-gutter-md">
+      <button type="button" id="mobile-nav-toggle" aria-label="Buka menu navigasi" aria-expanded="false" class="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded text-pure-white hover:bg-primary-navy cursor-pointer">
+        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">menu</span>
+      </button>
+      <div class="flex items-center gap-gutter-sm">
+        <span class="material-symbols-outlined text-[18px] text-electric-cyan" aria-hidden="true">language</span>
+        <span data-design-text-token="label-lg" class="font-label text-label-lg text-pure-white">Toko &amp; Blog Nusantara</span>
+      </div>
+      <a href="../buat-artikel/BuatArtikel.html" class="hidden sm:inline-flex items-center gap-1 text-light-surface-container-high hover:text-electric-cyan font-body text-body-sm">
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
+        <span data-design-text-token="body-sm">Baru</span>
+      </a>
+    </div>
+    <div class="flex items-center gap-gutter-sm">
+      <span data-design-text-token="body-sm" class="hidden sm:inline font-body text-body-sm text-light-surface-container-high">Halo, Budi Santoso</span>
+      <span class="w-6 h-6 rounded-full bg-primary-navy border border-electric-cyan flex items-center justify-center font-label text-label-sm text-pure-white" aria-hidden="true">BS</span>
+    </div>
+  </header>
+
+  <div class="min-h-[1024px] flex flex-col lg:flex-row bg-light-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- WordPress Left Admin Sidebar -->
+    <aside id="wp-admin-sidebar" class="w-full lg:w-56 bg-wp-sidebar text-pure-white shrink-0 hidden lg:flex flex-col justify-between border-r border-primary-navy">
+      <nav aria-label="Navigasi WordPress Admin" class="py-gutter-sm flex flex-col gap-gutter-xs">
+        <a href="#wp-dasbor" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy font-body text-body-sm">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">dashboard</span>
+          <span data-design-text-token="body-sm">Dasbor</span>
+        </a>
+        <a href="#wp-pos" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy font-body text-body-sm">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">push_pin</span>
+          <span data-design-text-token="body-sm">Pos</span>
+        </a>
+        <a href="#wp-media" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy font-body text-body-sm">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">perm_media</span>
+          <span data-design-text-token="body-sm">Media</span>
+        </a>
+        <a href="#wp-laman" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy font-body text-body-sm">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">description</span>
+          <span data-design-text-token="body-sm">Laman</span>
+        </a>
+
+        <!-- ArchonDigital AutoBlog Dedicated Group -->
+        <div class="mt-gutter-sm bg-deep-navy border-y border-primary-navy py-gutter-sm">
+          <div class="px-gutter-md pb-gutter-sm flex items-center gap-gutter-sm">
+            <span class="w-2 h-2 rounded-full bg-electric-cyan shrink-0" aria-hidden="true"></span>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-pure-white">ArchonDigital AutoBlog</span>
+          </div>
+          <div class="flex flex-col">
+            <a href="../dashboard/Dashboard.html" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">space_dashboard</span>
+              <span data-design-text-token="body-sm">Dashboard</span>
+            </a>
+            <a href="../buat-artikel/BuatArtikel.html" aria-current="page" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm bg-primary-navy text-pure-white border-l-2 border-electric-cyan font-label text-label-md">
+              <span class="material-symbols-outlined text-[18px] text-electric-cyan" aria-hidden="true">edit_square</span>
+              <span data-design-text-token="label-md">Buat Artikel</span>
+            </a>
+            <a href="../bulk-generation/BulkGeneration.html" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">playlist_add</span>
+              <span data-design-text-token="body-sm">Bulk Generation</span>
+            </a>
+            <a href="../artikel/Artikel.html" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">library_books</span>
+              <span data-design-text-token="body-sm">Artikel</span>
+            </a>
+            <a href="../publishing/Publishing.html" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">event_upcoming</span>
+              <span data-design-text-token="body-sm">Publishing</span>
+            </a>
+            <a href="../seo-intelligence/SeoIntelligence.html" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">query_stats</span>
+              <span data-design-text-token="body-sm">SEO Intelligence</span>
+            </a>
+            <a href="../ai-providers/AiProviders.html" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">smart_toy</span>
+              <span data-design-text-token="body-sm">AI Providers</span>
+            </a>
+            <a href="../license/License.html" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">verified_user</span>
+              <span data-design-text-token="body-sm">License</span>
+            </a>
+            <a href="../ai-providers/AiProviders.html#pengaturan" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">tune</span>
+              <span data-design-text-token="body-sm">Settings</span>
+            </a>
+          </div>
+        </div>
+
+        <a href="#wp-tampilan" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy font-body text-body-sm mt-gutter-sm">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">palette</span>
+          <span data-design-text-token="body-sm">Tampilan</span>
+        </a>
+        <a href="#wp-plugin" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy font-body text-body-sm">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">extension</span>
+          <span data-design-text-token="body-sm">Plugin</span>
+        </a>
+        <a href="#wp-pengaturan" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy font-body text-body-sm">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">settings</span>
+          <span data-design-text-token="body-sm">Pengaturan</span>
+        </a>
+      </nav>
+      <div class="px-gutter-md py-gutter-md border-t border-primary-navy hidden lg:block">
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-surface-container-high">v2.4.1 • WP 6.7</span>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="flex-1 min-w-0 p-gutter-md lg:p-gutter-lg max-w-[1280px]">
+      <nav aria-label="Breadcrumb" class="mb-gutter-sm flex items-center gap-gutter-xs font-body text-body-sm text-light-on-surface-variant">
+        <span data-design-text-token="body-sm">ArchonDigital AutoBlog</span>
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">chevron_right</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Buat Artikel</span>
+      </nav>
+
+      <header class="mb-gutter-lg flex flex-col md:flex-row md:items-center md:justify-between gap-gutter-md">
+        <div>
+          <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface">Buat Artikel AI</h1>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant mt-gutter-xs">
+            Isi topik dan preferensi penulisan. Artikel baru otomatis disimpan sebagai Draf WordPress agar Anda dapat meninjaunya terlebih dahulu.
+          </p>
+        </div>
+        <!-- State Preview Switcher for UI/UX Specification -->
+        <div class="flex flex-wrap items-center gap-gutter-xs bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-xs" role="tablist" aria-label="Pratinjau status formulir">
+          <button type="button" data-state-btn="default" class="px-gutter-sm py-1 rounded bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer">Normal</button>
+          <button type="button" data-state-btn="loading" class="px-gutter-sm py-1 rounded text-light-on-surface-variant hover:bg-light-surface-container-low font-label text-label-sm cursor-pointer">Memuat</button>
+          <button type="button" data-state-btn="validation" class="px-gutter-sm py-1 rounded text-light-on-surface-variant hover:bg-light-surface-container-low font-label text-label-sm cursor-pointer">Validasi</button>
+          <button type="button" data-state-btn="success" class="px-gutter-sm py-1 rounded text-light-on-surface-variant hover:bg-light-surface-container-low font-label text-label-sm cursor-pointer">Berhasil</button>
+          <button type="button" data-state-btn="error" class="px-gutter-sm py-1 rounded text-light-on-surface-variant hover:bg-light-surface-container-low font-label text-label-sm cursor-pointer">Gagal</button>
+        </div>
+      </header>
+
+      <!-- Feedback Banners (toggled by state preview) -->
+      <div id="banner-loading" hidden class="mb-gutter-md bg-light-info-container text-light-on-info-container border border-light-outline-variant rounded-md p-gutter-md flex items-center gap-gutter-md">
+        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">hourglass_top</span>
+        <div class="flex-1">
+          <div data-design-text-token="title-md" class="font-title text-title-md">Sedang menyusun draf artikel...</div>
+          <p data-design-text-token="body-sm" class="font-body text-body-sm">Mengambil referensi web dari Tavily dan menyusun struktur artikel. Jangan tutup halaman ini.</p>
+        </div>
+      </div>
+
+      <div id="banner-success" hidden class="mb-gutter-md bg-light-success-container text-light-on-success-container border border-light-outline-variant rounded-md p-gutter-md flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter-sm">
+        <div class="flex items-start gap-gutter-sm">
+          <span class="material-symbols-outlined text-[20px] mt-0.5" aria-hidden="true">check_circle</span>
+          <div>
+            <div data-design-text-token="title-md" class="font-title text-title-md">Artikel berhasil dibuat sebagai Draf!</div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm">&#34;Panduan Praktis Strategi SEO Lokal untuk UMKM 2026&#34; siap ditinjau.</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-gutter-sm shrink-0">
+          <a href="../seo-intelligence/SeoIntelligence.html" class="px-gutter-md py-gutter-xs rounded bg-light-primary text-light-on-primary font-label text-label-md">Analisis SEO</a>
+          <a href="../publishing/Publishing.html" class="px-gutter-md py-gutter-xs rounded bg-light-surface-container-lowest text-light-primary border border-light-outline-variant font-label text-label-md">Tinjau Draf</a>
+        </div>
+      </div>
+
+      <div id="banner-error" hidden class="mb-gutter-md bg-light-error-container text-light-on-error-container border border-light-outline-variant rounded-md p-gutter-md flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter-sm">
+        <div class="flex items-start gap-gutter-sm">
+          <span class="material-symbols-outlined text-[20px] mt-0.5" aria-hidden="true">error</span>
+          <div>
+            <div data-design-text-token="title-md" class="font-title text-title-md">Gagal terhubung ke penyedia AI</div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm">Permintaan ke OpenAI melebihi batas waktu. Periksa koneksi atau coba beberapa saat lagi.</p>
+          </div>
+        </div>
+        <button type="button" class="px-gutter-md py-gutter-xs rounded bg-light-error text-light-on-error font-label text-label-md cursor-pointer shrink-0">Coba Lagi</button>
+      </div>
+
+      <!-- Main Form Grid -->
+      <div class="grid grid-cols-1 xl:grid-cols-3 gap-gutter-lg items-start">
+        <form class="xl:col-span-2 flex flex-col gap-gutter-md" onsubmit="return false;">
+          <!-- Section 1: Topik & Target -->
+          <section class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <header class="border-b border-light-outline-variant pb-gutter-sm">
+              <h2 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">1. Topik &amp; Target Pembaca</h2>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Tentukan kata kunci utama dan siapa yang akan membaca artikel ini.</p>
+            </header>
+
+            <!-- COMPONENT: input-field-text -->
+            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Kata Kunci atau Topik Utama *</span>
+              <input id="keyword-input" type="text" value="cara merawat tanaman hias indoor untuk pemula" placeholder="Contoh: cara merawat tanaman hias indoor" class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface placeholder:text-light-outline font-body text-body-md px-gutter-md py-gutter-sm focus:border-light-primary focus:ring-2 focus:ring-electric-cyan focus:outline-none">
+              <span id="keyword-hint" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Gunakan satu topik spesifik agar struktur artikel tetap fokus.</span>
+              <span id="keyword-error" hidden role="alert" data-design-text-token="body-sm" class="font-body text-body-sm text-light-error">Mohon isi kata kunci atau topik utama sebelum membuat artikel.</span>
+            </label>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+              <label class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Bahasa Artikel</span>
+                <select class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-md px-gutter-md py-gutter-sm focus:border-light-primary focus:ring-2 focus:ring-electric-cyan">
+                  <option selected>Bahasa Indonesia</option>
+                  <option>English (US)</option>
+                  <option>Bahasa Melayu</option>
+                </select>
+              </label>
+
+              <label class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Gaya Penulisan (Tone)</span>
+                <select class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-md px-gutter-md py-gutter-sm focus:border-light-primary focus:ring-2 focus:ring-electric-cyan">
+                  <option selected>Informatif &amp; Ramah Pemula</option>
+                  <option>Profesional &amp; Terstruktur</option>
+                  <option>Santai &amp; Percakapan</option>
+                  <option>Analitis / Teknis</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+              <label class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Target Audiens</span>
+                <input type="text" value="Pemilik rumah &amp; penghobi tanaman pemula" placeholder="Contoh: Pemilik UMKM, Blogger" class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-md px-gutter-md py-gutter-sm focus:border-light-primary focus:ring-2 focus:ring-electric-cyan">
+              </label>
+
+              <label class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Panjang Artikel</span>
+                <select class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-md px-gutter-md py-gutter-sm focus:border-light-primary focus:ring-2 focus:ring-electric-cyan">
+                  <option>Ringkas (~700 kata)</option>
+                  <option selected>Sedang (~1.200 kata)</option>
+                  <option>Mendalam (~2.000 kata)</option>
+                </select>
+              </label>
+            </div>
+          </section>
+
+          <!-- Section 2: Struktur Konten -->
+          <section class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <header class="border-b border-light-outline-variant pb-gutter-sm">
+              <h2 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">2. Opsi Struktur Konten</h2>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Pilih elemen pendukung agar artikel lebih mudah dipindai pembaca.</p>
+            </header>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
+              <label class="flex items-start gap-gutter-sm p-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-low cursor-pointer">
+                <input type="checkbox" checked class="mt-0.5 rounded border-light-outline text-light-primary focus:ring-electric-cyan">
+                <div>
+                  <div data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Daftar Isi</div>
+                  <div data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Ringkasan subjudul</div>
+                </div>
+              </label>
+              <label class="flex items-start gap-gutter-sm p-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-low cursor-pointer">
+                <input type="checkbox" checked class="mt-0.5 rounded border-light-outline text-light-primary focus:ring-electric-cyan">
+                <div>
+                  <div data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Bagian FAQ</div>
+                  <div data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Tanya jawab singkat</div>
+                </div>
+              </label>
+              <label class="flex items-start gap-gutter-sm p-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-low cursor-pointer">
+                <input type="checkbox" class="mt-0.5 rounded border-light-outline text-light-primary focus:ring-electric-cyan">
+                <div>
+                  <div data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Poin Kesimpulan</div>
+                  <div data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Daftar langkah praktis</div>
+                </div>
+              </label>
+            </div>
+          </section>
+
+          <!-- Section 3: Penyedia AI & Riset Web -->
+          <section class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <header class="border-b border-light-outline-variant pb-gutter-sm">
+              <h2 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">3. Penyedia AI &amp; Riset Web Opsional</h2>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Pilih layanan AI yang terhubung dan aktifkan riset web bila topik membutuhkan fakta terbaru.</p>
+            </header>
+
+            <label class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Penyedia AI</span>
+              <select class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-md px-gutter-md py-gutter-sm focus:border-light-primary focus:ring-2 focus:ring-electric-cyan">
+                <option selected>OpenAI — gpt-4o-mini (Terhubung)</option>
+                <option>Anthropic — Claude 3.5 Sonnet (Belum Dikonfigurasi)</option>
+              </select>
+            </label>
+
+            <!-- Web Research Toggle -->
+            <div class="p-gutter-md rounded border border-light-outline-variant bg-light-surface-container-low flex flex-col gap-gutter-md">
+              <div class="flex items-center justify-between gap-gutter-md">
+                <div>
+                  <div data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Aktifkan Riset Web Tavily (Opsional)</div>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Mengambil ringkasan referensi web terkini sebelum AI menulis artikel.</p>
+                </div>
+                <label class="inline-flex items-center cursor-pointer shrink-0">
+                  <input type="checkbox" checked class="sr-only peer" id="tavily-toggle">
+                  <div class="w-11 h-6 bg-light-outline-variant rounded-full peer peer-checked:bg-light-primary relative transition-colors">
+                    <span class="absolute left-1 top-1 w-4 h-4 bg-pure-white rounded-full transition-transform peer-checked:translate-x-5"></span>
+                  </div>
+                </label>
+              </div>
+
+              <div id="tavily-config" class="grid grid-cols-1 md:grid-cols-2 gap-gutter-md pt-gutter-sm border-t border-light-outline-variant">
+                <label class="flex flex-col gap-gutter-xs">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Kedalaman Riset Tavily</span>
+                  <select class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm px-gutter-md py-gutter-sm">
+                    <option selected>Standar (Cepat &amp; Hemat Kuota)</option>
+                    <option>Mendalam (Referensi Lebih Lengkap)</option>
+                  </select>
+                </label>
+                <label class="flex flex-col gap-gutter-xs">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Maksimal Sumber Referensi</span>
+                  <select class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-body text-body-sm px-gutter-md py-gutter-sm">
+                    <option>3 sumber</option>
+                    <option selected>5 sumber</option>
+                    <option>8 sumber</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <!-- Progressive Disclosure: Advanced -->
+            <details class="border border-light-outline-variant rounded p-gutter-md">
+              <summary class="font-label text-label-md text-light-on-surface cursor-pointer">Pengaturan Lanjutan (Opsional)</summary>
+              <div class="mt-gutter-md grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+                <label class="flex flex-col gap-gutter-xs">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Kategori WordPress Default</span>
+                  <select class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm px-gutter-md py-gutter-sm">
+                    <option selected>Tips &amp; Panduan</option>
+                    <option>Berita Bisnis</option>
+                    <option>Tak Berkategori</option>
+                  </select>
+                </label>
+                <label class="flex flex-col gap-gutter-xs">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Instruksi Tambahan</span>
+                  <input type="text" placeholder="Contoh: Hindari bahasa terlalu kaku" class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm px-gutter-md py-gutter-sm">
+                </label>
+              </div>
+            </details>
+          </section>
+
+          <!-- Submit Bar -->
+          <div class="flex flex-wrap items-center justify-between gap-gutter-md bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Hasil akan disimpan sebagai <strong>Draf WordPress</strong>.</span>
+            <!-- COMPONENT: button-with-icon -->
+            <button type="submit" id="generate-btn" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="inline-flex items-center justify-center gap-gutter-sm bg-light-primary text-light-on-primary hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric-cyan px-gutter-lg py-gutter-sm rounded border border-light-primary transition-colors cursor-pointer">
+              <span class="material-symbols-outlined text-[18px] text-electric-cyan" aria-hidden="true">auto_awesome</span>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Buat Artikel Sekarang</span>
+            </button>
+          </div>
+        </form>
+
+        <!-- Right Guidance Panel -->
+        <aside class="flex flex-col gap-gutter-md">
+          <section class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[20px] text-light-secondary" aria-hidden="true">help_outline</span>
+              <h2 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">Cara Kerja AI &amp; Riset</h2>
+            </div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant text-pretty">
+              1. <strong>Pembuatan AI:</strong> Menggunakan kunci API penyedia AI milik Anda untuk menyusun draf artikel terstruktur.
+            </p>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant text-pretty">
+              2. <strong>Riset Web Tavily:</strong> Opsional. Jika diaktifkan, sistem mencari fakta terbaru terlebih dahulu sebelum menulis.
+            </p>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant text-pretty">
+              3. <strong>Kontrol Penuh:</strong> Artikel tidak langsung terbit; Anda selalu dapat mengedit atau memeriksa skor SEO terlebih dahulu.
+            </p>
+          </section>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var toggle = document.getElementById('mobile-nav-toggle');
+      var sidebar = document.getElementById('wp-admin-sidebar');
+      if (toggle && sidebar) {
+        toggle.addEventListener('click', function () {
+          var isHidden = sidebar.classList.contains('hidden');
+          sidebar.classList.toggle('hidden', !isHidden);
+          sidebar.classList.toggle('flex', isHidden);
+          toggle.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
+        });
+      }
+
+      var stateBtns = document.querySelectorAll('[data-state-btn]');
+      var bLoading = document.getElementById('banner-loading');
+      var bSuccess = document.getElementById('banner-success');
+      var bError = document.getElementById('banner-error');
+      var kwInput = document.getElementById('keyword-input');
+      var kwError = document.getElementById('keyword-error');
+      var genBtn = document.getElementById('generate-btn');
+
+      stateBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var state = btn.getAttribute('data-state-btn');
+          stateBtns.forEach(function (b) {
+            b.className = 'px-gutter-sm py-1 rounded text-light-on-surface-variant hover:bg-light-surface-container-low font-label text-label-sm cursor-pointer';
+          });
+          btn.className = 'px-gutter-sm py-1 rounded bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer';
+
+          bLoading.hidden = state !== 'loading';
+          bSuccess.hidden = state !== 'success';
+          bError.hidden = state !== 'error';
+          kwError.hidden = state !== 'validation';
+          genBtn.disabled = state === 'loading';
+          if (state === 'validation') {
+            kwInput.value = '';
+            kwInput.setAttribute('aria-invalid', 'true');
+            kwInput.classList.add('border-light-error');
+          } else {
+            if (!kwInput.value) kwInput.value = 'cara merawat tanaman hias indoor untuk pemula';
+            kwInput.removeAttribute('aria-invalid');
+            kwInput.classList.remove('border-light-error');
+          }
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

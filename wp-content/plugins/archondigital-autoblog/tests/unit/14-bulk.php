@@ -361,7 +361,13 @@ try {
 			$article_payload = array(
 				'title'           => 'Bulk Guide ' . $mock_state['llm_calls'] . ': Core Web Vitals',
 				'excerpt'         => 'Concise WordPress performance optimization summary for editors.',
-				'content_html'    => '<h2>Core Web Vitals</h2><p>Practical guide covering LCP, INP, and CLS on WordPress.</p>',
+				'content_html'    => '<h2>Core Web Vitals Overview</h2>'
+					. '<p>Optimizing Core Web Vitals on WordPress starts with measuring real user performance across Largest Contentful Paint (LCP), Interaction to Next Paint (INP), and Cumulative Layout Shift (CLS). Teams should audit above-the-fold hero images, font loading behavior, and server response times before deploying theme or plugin changes to production.</p>'
+					. '<h3>Improving Largest Contentful Paint and Interactivity</h3>'
+					. '<p>Fast page rendering depends on clean HTML delivery, efficient page caching, and keeping main-thread JavaScript work small during initial hydration. Deferring non-critical third-party scripts, preloading the primary hero asset, and sizing media containers explicitly help prevent visual jitter while ensuring buttons and navigation menus respond quickly on mobile devices.</p>'
+					. '<p>Before publishing any automated draft, human editors should verify factual claims, review internal links, and confirm that technical recommendations match the target site architecture and WordPress configuration.</p>'
+					. '<h3>Editorial Review and Ongoing Monitoring</h3>'
+					. '<p>Teams should monitor field telemetry after every theme update, plugin upgrade, or hosting adjustment so regressions in rendering speed or layout stability are caught early. Combining lightweight caching rules with disciplined asset management keeps WordPress drafts fast, accessible, and ready for editorial review across desktop and mobile connections.</p>',
 				'seo_title'       => 'Core Web Vitals WordPress Guide',
 				'seo_description' => 'Optimize WordPress Core Web Vitals safely with human editorial review.',
 				'category_id'     => null,
@@ -1039,6 +1045,7 @@ try {
 	// Separate healthy connection ($wpdb) reconciles indeterminate state.
 	$c1_rec = $job_repo->reconcile_indeterminate_state( $c1_bid, $c1_job_id, $articles_repo, $wpdb );
 	$runner->assert( ! empty( $c1_rec['committed'] ) && ( $c1_rec['status'] ?? '' ) === 'already_committed_verified', '2-Conn Case 1: Healthy connection verifies server COMMIT succeeded' );
+	$runner->assert( BatchTxExecutor::is_connection_poisoned( $c1_gate_proxy ), '2-Conn Case 1: Poisoned connection stays poisoned after releasing advisory lock' );
 	BatchTxExecutor::reset_connection_poison_for_test( $c1_gate_proxy );
 
 	// --- Scenario 10: 2-Connection COMMIT Ambiguity Case 2 (Commit Rolled Back After Draft Created) ---
@@ -1432,6 +1439,60 @@ try {
 	$wr_done = $batch_repo->find_by_id( $wr_bid, $wpdb );
 	$runner->assert_same( BatchRepository::STATUS_COMPLETED, $wr_done['status'] ?? '', 'Batch transitions from completed_with_errors -> completed after retry succeeds' );
 
+	// 22b-2. Manual Retry draft-adoption consistency when batch is completed_with_errors with remaining queued job.
+	$ra_batch = $make_batch( array( 'retry adopt failed kw', 'retry adopt queued kw' ), GenerationRequest::MODE_AI_ONLY, 'Retry Adopt Consistency Batch' );
+	$ra_bid   = (int) $ra_batch['batch_id'];
+	BatchCronDispatcher::clear_batch_cron_events( $ra_bid );
+	$ra_jobs = $job_repo->list_for_batch( $ra_bid, 1, 10 )['items'];
+	$ra_j1   = (int) $ra_jobs[0]['id'];
+	$ra_tok1 = (string) $ra_jobs[0]['idempotency_key'];
+	$wpdb->update(
+		$jobs_table,
+		array(
+			'status'      => JobRepository::STATUS_FAILED,
+			'attempts'    => 1,
+			'error_code'  => 'mock_err',
+			'finished_at' => Database::now_utc(),
+		),
+		array( 'id' => $ra_j1 )
+	); // phpcs:ignore
+	$wpdb->update(
+		$batches_table,
+		array( 'status' => BatchRepository::STATUS_COMPLETED_WITH_ERRORS ),
+		array( 'id' => $ra_bid )
+	); // phpcs:ignore
+	$ra_draft_pid = $articles_repo->create_wp_draft_only(
+		array(
+			'title'        => 'Retry Adopt Orphan Draft',
+			'content_html' => '<p>Adopted draft body</p>',
+			'excerpt'      => 'Adopted draft excerpt',
+		),
+		$ra_tok1,
+		$admin_id,
+		GenerationRequest::MODE_AI_ONLY,
+		$ra_j1,
+		'w_retry_adopt'
+	);
+	$created_posts[] = $ra_draft_pid;
+	$ra_res          = $prem_service->manual_retry_job( $ra_bid, $ra_j1, $admin_id );
+	$track_batch_resources( $ra_bid );
+	$runner->assert(
+		! empty( $ra_res['ok'] ) && ( $ra_res['status'] ?? '' ) === 'completed_adopted_on_retry',
+		'Manual retry adopts valid existing WP draft without re-calling AI'
+	);
+	$runner->assert_same(
+		BatchRepository::STATUS_RUNNING,
+		$ra_res['batch_status'] ?? '',
+		'Manual retry draft-adoption promotes completed_with_errors -> running when queued jobs remain'
+	);
+	$ra_after = $batch_repo->find_by_id( $ra_bid, $wpdb );
+	$runner->assert_same(
+		BatchRepository::STATUS_RUNNING,
+		$ra_after['status'] ?? '',
+		'Manual retry draft-adoption persists batch status=running when queued jobs remain'
+	);
+	BatchCronDispatcher::clear_batch_cron_events( $ra_bid );
+
 	// 22c. Pause & Resume behavior (all jobs still queued).
 	$pr_batch = $make_batch( array( 'pause resume kw' ), GenerationRequest::MODE_AI_ONLY, 'Pause Resume Batch' );
 	$pr_bid   = (int) $pr_batch['batch_id'];
@@ -1457,14 +1518,21 @@ try {
 	$runner->assert_same( BatchRepository::STATUS_RUNNING, $pr_after_resume['status'] ?? '', 'Resumed batch persists status=running while all jobs remain queued' );
 	BatchCronDispatcher::clear_batch_cron_events( $pr_bid );
 
-	// 22d. Authorization: non-owner Editor denied access to Admin batch.
+	// 22d. Authorization: non-owner Editor denied access to Admin batch; explicit $user_id respected when current_user=0.
+	wp_set_current_user( 0 );
+	$auth_anon = $prem_service->authorize_batch_access( $e2e_bid, 0 );
+	$runner->assert( is_array( $auth_anon ) && ( $auth_anon['error_code'] ?? '' ) === 'forbidden', 'Anonymous caller (user_id=0, current_user=0) is denied batch access' );
+	$auth_admin_explicit = $prem_service->authorize_batch_access( $e2e_bid, $admin_id );
+	$runner->assert( $auth_admin_explicit === null, 'Admin user_id is authorized via user_can() even when global current_user is 0' );
 	if ( $editor_id > 0 && $editor_id !== $admin_id ) {
+		$auth_editor_explicit = $prem_service->authorize_batch_access( $e2e_bid, $editor_id );
+		$runner->assert( is_array( $auth_editor_explicit ) && ( $auth_editor_explicit['error_code'] ?? '' ) === 'forbidden', 'Non-owner Editor user_id is denied batch access even when global current_user is 0' );
 		wp_set_current_user( $editor_id );
 		$auth_denied = $prem_service->authorize_batch_access( $e2e_bid, $editor_id );
 		$runner->assert( is_array( $auth_denied ) && ( $auth_denied['error_code'] ?? '' ) === 'forbidden', 'Editor cannot access another user batch' );
 	}
 
-	// 22e. BulkPage rendering (anonymous denied; authorized renders; secret-free).
+	// 22e. BulkPage rendering (anonymous denied; Free locked; Premium renders; secret-free).
 	wp_set_current_user( 0 );
 	ob_start();
 	BulkPage::render();
@@ -1474,17 +1542,48 @@ try {
 	wp_set_current_user( $admin_id );
 	$prev_get         = $_GET;
 	$_GET['batch_id'] = (string) $e2e_bid;
+
 	ob_start();
-	BulkPage::render();
+	BulkPage::render( $free_features );
+	$free_bulk_html = ob_get_clean();
+	$runner->assert( strpos( $free_bulk_html, 'Premium Feature Locked' ) !== false, 'BulkPage renders Premium Feature Locked gate when Free edition active' );
+	$runner->assert( strpos( $free_bulk_html, 'Create Bulk Draft Batch' ) === false, 'BulkPage hides creation form when Free edition active' );
+
+	ob_start();
+	BulkPage::render( $prem_features );
 	$bulk_html = ob_get_clean();
 	$_GET      = $prev_get;
 
-	if ( $prem_features->is_available( 'bulk_generation' ) ) {
-		$runner->assert( strpos( $bulk_html, 'Create Bulk Draft Batch' ) !== false && strpos( $bulk_html, 'adab-bulk-monitor' ) !== false, 'BulkPage renders creation form and live monitor on Premium' );
-	} else {
-		$runner->assert( strpos( $bulk_html, 'Premium Feature Locked' ) !== false, 'BulkPage renders Premium Feature Locked gate when Free edition active' );
-	}
+	$runner->assert( strpos( $bulk_html, 'Create Bulk Draft Batch' ) !== false && strpos( $bulk_html, 'adab-bulk-monitor' ) !== false, 'BulkPage renders creation form and live monitor on Premium' );
 	$runner->assert( strpos( $bulk_html, $fake_gem_key ) === false && strpos( $bulk_html, $fake_tav_key ) === false, 'BulkPage HTML never leaks API keys' );
+
+	// 22e.1 WordPress WP_Hook simulation: do_action invokes callback with '' as Argument #1 (must not TypeError).
+	$bulk_hook_tag = 'adab_test_autoblog_page_' . Admin::BULK_SLUG;
+	add_action( $bulk_hook_tag, array( BulkPage::class, 'render' ) );
+	try {
+		wp_set_current_user( 0 );
+		ob_start();
+		do_action( $bulk_hook_tag );
+		$bulk_hook_anon = ob_get_clean();
+		$runner->assert( strpos( $bulk_hook_anon, 'do not have permission' ) !== false, 'BulkPage WordPress hook callback with empty-string arg denies unauthorized user without TypeError' );
+
+		wp_set_current_user( $admin_id );
+		ob_start();
+		do_action( $bulk_hook_tag );
+		$bulk_hook_admin = ob_get_clean();
+		$runner->assert(
+			strpos( $bulk_hook_admin, 'adab-wrap' ) !== false
+				&& ( strpos( $bulk_hook_admin, 'Create Bulk Draft Batch' ) !== false || strpos( $bulk_hook_admin, 'Premium Feature Locked' ) !== false ),
+			'BulkPage WordPress hook callback renders cleanly for authorized admin without TypeError'
+		);
+
+		ob_start();
+		BulkPage::render( '' );
+		$bulk_str_arg = ob_get_clean();
+		$runner->assert( strpos( $bulk_str_arg, 'adab-wrap' ) !== false, 'BulkPage::render(\'\') safely ignores empty-string argument' );
+	} finally {
+		remove_action( $bulk_hook_tag, array( BulkPage::class, 'render' ) );
+	}
 
 	// 22f. Subprocess capability / nonce / HTTP 405 probes.
 	$php_bin = PHP_BINARY;

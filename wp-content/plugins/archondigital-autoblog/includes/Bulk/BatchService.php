@@ -21,6 +21,9 @@ use ArchonDigital\AutoBlog\Features\FeatureManager;
 use ArchonDigital\AutoBlog\Generation\ArticleRepository;
 use ArchonDigital\AutoBlog\Generation\GenerationRequest;
 use ArchonDigital\AutoBlog\Logging\Logger;
+use ArchonDigital\AutoBlog\PromptStudio\PromptRepository;
+use ArchonDigital\AutoBlog\PromptStudio\PromptStudioRequest;
+use ArchonDigital\AutoBlog\PromptStudio\PromptStudioService;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
 use ArchonDigital\AutoBlog\Providers\TextGenerationInterface;
@@ -146,6 +149,29 @@ final class BatchService {
 			);
 		}
 
+		// Stage 9.10: verify & freeze shared approved Prompt Studio snapshot BEFORE consuming token.
+		if ( $request->approved_prompt_id !== null ) {
+			$ps_service = new PromptStudioService( null, $this->features );
+			$resolved   = $ps_service->resolve_approved_snapshot_for_execution(
+				$request->approved_prompt_id,
+				$request->approved_snapshot_hash !== '' ? $request->approved_snapshot_hash : null,
+				PromptStudioRequest::SCOPE_BULK,
+				$user_id
+			);
+			if ( ! $resolved['ok'] || ! is_array( $resolved['snapshot'] ) ) {
+				return array(
+					'ok'         => false,
+					'error_code' => $resolved['error_code'],
+					'message'    => $resolved['message'],
+				);
+			}
+			$request = $request->with_approved_snapshot(
+				$request->approved_prompt_id,
+				$resolved['snapshot_hash'],
+				$resolved['snapshot']
+			);
+		}
+
 		// Preflight active LLM & Research credentials BEFORE consuming the token.
 		$preflight_err = $this->preflight_providers( $request->generation_mode );
 		if ( $preflight_err !== null ) {
@@ -184,6 +210,9 @@ final class BatchService {
 		}
 
 		$batch_id = (int) $batch['id'];
+		if ( $request->approved_prompt_id !== null ) {
+			( new PromptRepository() )->mark_used( $request->approved_prompt_id );
+		}
 		if ( function_exists( 'set_transient' ) ) {
 			set_transient(
 				$tok_key,
@@ -491,10 +520,14 @@ final class BatchService {
 					);
 				}
 
+				$target_batch_status = self::resolve_manual_retry_target_batch_status( $b_status );
+
 				if ( $canonical['status'] === 'valid' ) {
+					$sync_batch_row           = $batch_row;
+					$sync_batch_row['status'] = $target_batch_status;
 					$rec         = $this->jobs->reconcile_canonical_article_and_check_extras_in_tx(
 						$conn,
-						$batch_row,
+						$sync_batch_row,
 						$job_row,
 						$canonical,
 						$all_posts,
@@ -546,7 +579,7 @@ final class BatchService {
 						array( '%d' )
 					); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 					BatchTxExecutor::assert_sql_ok( $conn, $upd, 'Failed adopting existing draft during manual retry' );
-					$sync        = BatchRepository::recalculate_and_sync_batch_in_tx( $conn, (int) $batch_row['id'], $b_status, $now );
+					$sync        = BatchRepository::recalculate_and_sync_batch_in_tx( $conn, (int) $batch_row['id'], $target_batch_status, $now );
 					$post_commit = array(
 						'type'            => 'completed',
 						'post_id'         => $adopted_pid,
@@ -613,9 +646,6 @@ final class BatchService {
 				); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 				BatchTxExecutor::assert_sql_ok( $conn, $upd, 'Failed re-queuing job on manual retry' );
 
-				$target_batch_status = ( $b_status === BatchRepository::STATUS_COMPLETED_WITH_ERRORS )
-					? BatchRepository::STATUS_RUNNING
-					: $b_status;
 				$sync = BatchRepository::recalculate_and_sync_batch_in_tx( $conn, (int) $batch_row['id'], $target_batch_status, $now );
 
 				return array(
@@ -664,6 +694,12 @@ final class BatchService {
 		return $res;
 	}
 
+	private static function resolve_manual_retry_target_batch_status( string $current_batch_status ): string {
+		return $current_batch_status === BatchRepository::STATUS_COMPLETED_WITH_ERRORS
+			? BatchRepository::STATUS_RUNNING
+			: $current_batch_status;
+	}
+
 	/**
 	 * Verify Premium feature gate and batch ownership (`manage_adab_settings`
 	 * OR batch creator holding `manage_adab_content`).
@@ -688,10 +724,15 @@ final class BatchService {
 			);
 		}
 
-		if ( Capabilities::can( Capabilities::MANAGE_SETTINGS ) ) {
+		$can_manage_settings = Capabilities::can( Capabilities::MANAGE_SETTINGS )
+			|| ( $user_id > 0 && function_exists( 'user_can' ) && user_can( $user_id, Capabilities::MANAGE_SETTINGS ) );
+		if ( $can_manage_settings ) {
 			return null;
 		}
-		if ( Capabilities::can( Capabilities::MANAGE_CONTENT ) && $user_id > 0 && (int) ( $batch['user_id'] ?? 0 ) === $user_id ) {
+
+		$can_manage_content = Capabilities::can( Capabilities::MANAGE_CONTENT )
+			|| ( $user_id > 0 && function_exists( 'user_can' ) && user_can( $user_id, Capabilities::MANAGE_CONTENT ) );
+		if ( $can_manage_content && $user_id > 0 && (int) ( $batch['user_id'] ?? 0 ) === $user_id ) {
 			return null;
 		}
 

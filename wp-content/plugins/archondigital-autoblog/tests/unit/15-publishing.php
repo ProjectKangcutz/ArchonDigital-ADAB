@@ -121,7 +121,7 @@ $runner->assert( ! $free_fm->is_available( 'scheduling_automation' ), 'Free edit
 $runner->assert( $premium_fm->is_available( 'publishing_workflow' ), 'Premium edition activates publishing_workflow' );
 $runner->assert( $premium_fm->is_available( 'scheduling_automation' ), 'Premium edition activates scheduling_automation' );
 
-$orig_pub_settings = get_option( PublishingSettings::OPTION_NAME, null );
+$orig_pub_settings = get_option( PublishingSettings::OPTION_KEY, null );
 $orig_tz_string    = get_option( 'timezone_string', '' );
 $orig_gmt_offset   = get_option( 'gmt_offset', 0 );
 
@@ -140,7 +140,7 @@ if ( $need_temp_env ) {
 }
 
 try {
-	delete_option( PublishingSettings::OPTION_NAME );
+	delete_option( PublishingSettings::OPTION_KEY );
 	$defaults = PublishingSettings::get();
 	$runner->assert_same( false, $defaults['auto_publish_enabled'], 'Auto-publish defaults strictly to OFF' );
 	$runner->assert( ! PublishingSettings::is_auto_publish_enabled(), 'is_auto_publish_enabled() defaults to false' );
@@ -393,37 +393,27 @@ try {
 
 	$published_now = $pub_service->publish_now( $pub_now_ref['article_id'], $admin_id, true );
 	$runner->assert( ! empty( $published_now['ok'] ) && $published_now['post_status'] === 'publish', 'confirmed valid publish_now transitions Draft to publish' );
-	$dup_pub_now   = $pub_service->publish_now( $pub_now_ref['article_id'], $admin_id, true );
-	$runner->assert( ! $dup_pub_now['ok'] && $dup_pub_now['error_code'] === 'already_published', 'duplicate publish_now is rejected cleanly' );
+	$pub_events_before = count( $events_repo->list_for_article( $pub_now_ref['article_id'] ) );
+	$dup_pub_now       = $pub_service->publish_now( $pub_now_ref['article_id'], $admin_id, true );
+	$pub_events_after  = count( $events_repo->list_for_article( $pub_now_ref['article_id'] ) );
+	$runner->assert(
+		! empty( $dup_pub_now['ok'] )
+			&& ! empty( $dup_pub_now['noop'] )
+			&& ! empty( $dup_pub_now['idempotent'] )
+			&& ( $dup_pub_now['post_status'] ?? '' ) === 'publish',
+		'duplicate publish_now is idempotent no-op when already published'
+	);
+	$runner->assert_same( $pub_events_before, $pub_events_after, 'duplicate publish_now creates zero duplicate publication events' );
+	$runner->assert_same( 'publish', get_post_status( $pub_now_ref['post_id'] ), 'duplicate publish_now keeps post published' );
 
 	// --- 8. Auto-Publish OFF default vs ON behavior via GenerationService ----
-	$gen_svc = new GenerationService(
-		new ProviderRegistry(),
-		new ProviderConfigRepository( new ProviderRegistry() ),
-		null,
-		null,
-		null,
-		null,
-		$premium_fm
-	);
-	$repo_cfg      = new ProviderConfigRepository( new ProviderRegistry() );
-	$fake_gem_key  = 'AIzaStage6FakeKey_' . bin2hex( random_bytes( 6 ) );
-	$repo_cfg->save_all(
-		'gemini',
-		array(
-			'gemini' => array(
-				'model'   => 'gemini-3.8-flash',
-				'api_key' => $fake_gem_key,
-			),
-		)
-	);
-	HttpTransport::set_mock_sender(
+	$mock_transport = new HttpTransport(
 		static function () use ( $long_words ): array {
 			$json = wp_json_encode(
 				array(
 					'title'           => 'Automated Publishing Architecture Deep Dive',
 					'slug'            => 'automated-publishing-architecture-deep-dive',
-					'content_html'    => '<h2>Overview</h2><p>' . $long_words . '</p>',
+					'content_html'    => '<h2>Overview</h2><p>' . $long_words . '</p><h3>Editorial Verification</h3><p>' . $long_words . '</p>',
 					'excerpt'         => 'Verified excerpt for Stage 6 automated publishing testing.',
 					'seo_title'       => 'Automated Publishing Guide',
 					'seo_description' => 'Comprehensive Stage 6 SEO description.',
@@ -451,6 +441,24 @@ try {
 			);
 		}
 	);
+	$mock_registry = new ProviderRegistry( $mock_transport );
+	$repo_cfg      = new ProviderConfigRepository( $mock_registry );
+	$gen_svc       = new GenerationService(
+		$mock_registry,
+		$repo_cfg,
+		null,
+		$premium_fm
+	);
+	$fake_gem_key  = 'AIzaStage6FakeKey_' . bin2hex( random_bytes( 6 ) );
+	$repo_cfg->save_all(
+		'gemini',
+		array(
+			'gemini' => array(
+				'model'   => 'gemini-3.8-flash',
+				'api_key' => $fake_gem_key,
+			),
+		)
+	);
 	$runner->assert( class_exists( GeminiProvider::class ), 'GeminiProvider ready' );
 
 	// 8a. With auto_publish OFF (default), GenerationService saves Draft.
@@ -470,6 +478,7 @@ try {
 	$created_posts[] = (int) $gen_off['post_id'];
 	$created_arts[]  = (int) $gen_off['article_id'];
 	$runner->assert_same( 'draft', get_post_status( (int) $gen_off['post_id'] ), 'Auto-Publish OFF keeps newly generated article as Draft' );
+	$runner->assert_same( false, ! empty( $gen_off['auto_published'] ), 'Auto-Publish OFF reports auto_published=false' );
 
 	// 8b. With auto_publish ON and Quality Gate strict check satisfied/failed:
 	// First verify Quality Gate blocks auto-publish if min_content_words exceeds article words, leaving Draft intact.
@@ -495,6 +504,7 @@ try {
 	$created_posts[] = (int) $gen_blocked['post_id'];
 	$created_arts[]  = (int) $gen_blocked['article_id'];
 	$runner->assert_same( 'draft', get_post_status( (int) $gen_blocked['post_id'] ), 'Quality Gate failure keeps article as Draft even when Auto-Publish is ON' );
+	$runner->assert_same( false, ! empty( $gen_blocked['auto_published'] ), 'Quality Gate failure keeps auto_published=false' );
 
 	// Now lower min_content_words so Quality Gate passes -> Auto-Publish publishes immediately.
 	PublishingSettings::update(
@@ -522,7 +532,7 @@ try {
 	$runner->assert( ! empty( $gen_auto_ok['auto_published'] ), 'Result reports auto_published=true' );
 
 	// --- 9. Bulk Scheduled Publishing (partial failure & job status safety) --
-	PublishingSettings::reset_for_test();
+	PublishingSettings::reset();
 	$now = Database::now_utc();
 	$wpdb->insert(
 		$batches_table,
@@ -594,6 +604,78 @@ try {
 	$dup_bulk = $pub_service->schedule_bulk_articles( array( $bulk_job_ids[0] ), '2030-07-02T09:00', 60, null, $admin_id, $fixed_now );
 	$runner->assert_same( 0, (int) $dup_bulk['scheduled_count'], 'duplicate bulk scheduling of already-scheduled job is rejected' );
 
+	// Regression: apply_wp_schedule() failure must not consume a slot, and existing future slot collisions are skipped cleanly.
+	$existing_future_pid = wp_insert_post(
+		array(
+			'post_type'     => 'post',
+			'post_status'   => 'future',
+			'post_title'    => 'Pre-existing Occupied Future Slot',
+			'post_content'  => '<p>Existing scheduled content.</p>',
+			'post_date'     => '2030-09-01 11:00:00',
+			'post_date_gmt' => '2030-09-01 04:00:00',
+			'edit_date'     => true,
+			'post_author'   => $admin_id,
+		)
+	);
+	$created_posts[] = $existing_future_pid;
+
+	$r1 = $create_draft_article( array( 'title' => 'Slot Regression One Valid Guide' ) );
+	$r2 = $create_draft_article( array( 'title' => 'Slot Regression Two Fail Apply' ) );
+	$r3 = $create_draft_article( array( 'title' => 'Slot Regression Three Valid Guide' ) );
+	$r4 = $create_draft_article( array( 'title' => 'Slot Regression Four Collide Skip' ) );
+
+	$reg_job_ids = array();
+	foreach ( array( $r1, $r2, $r3, $r4 ) as $idx => $rref ) {
+		$wpdb->insert(
+			$jobs_table,
+			array(
+				'batch_id'        => $bulk_batch_id,
+				'article_id'      => $rref['article_id'],
+				'idempotency_key' => hash( 'sha256', 'stage6-slot-reg-' . $idx . '-' . bin2hex( random_bytes( 4 ) ) ),
+				'status'          => JobRepository::STATUS_COMPLETED,
+				'priority'        => 0,
+				'attempts'        => 1,
+				'max_attempts'    => 1,
+				'payload_json'    => '{}',
+				'created_at'      => $now,
+				'updated_at'      => $now,
+			)
+		); // phpcs:ignore
+		$rjid          = (int) $wpdb->insert_id;
+		$reg_job_ids[] = $rjid;
+		$wpdb->update( $articles_table, array( 'job_id' => $rjid ), array( 'id' => $rref['article_id'] ) ); // phpcs:ignore
+	}
+
+	$fail_apply_pid    = $r2['post_id'];
+	$fail_apply_filter = static function ( $maybe_empty, $postarr ) use ( $fail_apply_pid ) {
+		if ( isset( $postarr['ID'] ) && (int) $postarr['ID'] === $fail_apply_pid ) {
+			return true;
+		}
+		return $maybe_empty;
+	};
+	add_filter( 'wp_insert_post_empty_content', $fail_apply_filter, 10, 2 );
+	try {
+		$reg_run = $pub_service->schedule_bulk_articles( $reg_job_ids, '2030-09-01T09:00', 60, null, $admin_id, $fixed_now );
+	} finally {
+		remove_filter( 'wp_insert_post_empty_content', $fail_apply_filter, 10 );
+	}
+
+	$runner->assert_same( 3, (int) $reg_run['scheduled_count'], 'bulk slot regression schedules 3 valid articles' );
+	$runner->assert_same( 1, (int) $reg_run['failed_count'], 'bulk slot regression counts 1 apply_wp_schedule failure' );
+	$runner->assert_same( 'draft', get_post_status( $r2['post_id'] ), 'failed apply_wp_schedule article remains Draft' );
+
+	$rp1 = get_post( $r1['post_id'] );
+	$rp3 = get_post( $r3['post_id'] );
+	$rp4 = get_post( $r4['post_id'] );
+	$runner->assert_same( '2030-09-01 02:00:00', is_object( $rp1 ) ? (string) $rp1->post_date_gmt : '', 'regression article 1 uses 02:00:00 UTC' );
+	$runner->assert_same( '2030-09-01 03:00:00', is_object( $rp3 ) ? (string) $rp3->post_date_gmt : '', 'failed apply_wp_schedule never consumes 03:00:00 UTC slot' );
+	$runner->assert_same( '2030-09-01 05:00:00', is_object( $rp4 ) ? (string) $rp4->post_date_gmt : '', 'regression article 4 skips occupied 04:00:00 UTC collision to 05:00:00 UTC' );
+	$runner->assert(
+		is_object( $rp1 ) && is_object( $rp3 ) && is_object( $rp4 )
+			&& count( array_unique( array( (string) $rp1->post_date_gmt, (string) $rp3->post_date_gmt, (string) $rp4->post_date_gmt ) ) ) === 3,
+		'all successfully scheduled bulk articles receive distinct UTC timestamps'
+	);
+
 	// --- 10. Ownership check & PublishingPage UI rendering ----------------
 	$other_uid = wp_insert_user(
 		array(
@@ -614,19 +696,56 @@ try {
 		wp_set_current_user( $admin_id );
 	}
 
+	wp_set_current_user( 0 );
 	ob_start();
-	PublishingPage::render();
+	PublishingPage::render( $premium_fm );
+	$anon_pub_html = ob_get_clean();
+	$runner->assert( strpos( $anon_pub_html, 'do not have permission' ) !== false, 'PublishingPage denies user without manage_adab_content capability' );
+
+	wp_set_current_user( $admin_id );
+	ob_start();
+	PublishingPage::render( $free_fm );
+	$free_pub_html = ob_get_clean();
+	$runner->assert( strpos( $free_pub_html, 'Premium Feature Locked' ) !== false, 'PublishingPage renders Premium Feature Locked gate on Free' );
+	$runner->assert( strpos( $free_pub_html, 'Publication Audit Log' ) === false, 'PublishingPage hides Publication Audit Log on Free' );
+
+	ob_start();
+	PublishingPage::render( $premium_fm );
 	$pub_html = ob_get_clean();
-	if ( $premium_fm->is_available( 'publishing_workflow' ) && $premium_fm->is_available( 'scheduling_automation' ) ) {
-		$runner->assert(
-			strpos( $pub_html, 'Publishing &amp; Scheduling Engine' ) !== false
-				&& strpos( $pub_html, 'Publication Audit Log' ) !== false,
-			'PublishingPage renders engine UI and audit log on Premium'
-		);
-	} else {
-		$runner->assert( strpos( $pub_html, 'Premium Feature Locked' ) !== false, 'PublishingPage renders Premium Feature Locked gate on Free' );
-	}
+	$runner->assert(
+		strpos( $pub_html, 'Publishing &amp; Scheduling Engine' ) !== false
+			&& strpos( $pub_html, 'Publication Audit Log' ) !== false,
+		'PublishingPage renders engine UI and audit log on Premium'
+	);
 	$runner->assert( strpos( $pub_html, $fake_gem_key ) === false, 'PublishingPage HTML never leaks API keys' );
+
+	// WordPress WP_Hook simulation: do_action invokes callback with '' as Argument #1 (must not TypeError).
+	$pub_hook_tag = 'adab_test_autoblog_page_' . Admin::PUBLISHING_SLUG;
+	add_action( $pub_hook_tag, array( PublishingPage::class, 'render' ) );
+	try {
+		wp_set_current_user( 0 );
+		ob_start();
+		do_action( $pub_hook_tag );
+		$pub_hook_anon = ob_get_clean();
+		$runner->assert( strpos( $pub_hook_anon, 'do not have permission' ) !== false, 'PublishingPage WordPress hook callback with empty-string arg denies unauthorized user without TypeError' );
+
+		wp_set_current_user( $admin_id );
+		ob_start();
+		do_action( $pub_hook_tag );
+		$pub_hook_admin = ob_get_clean();
+		$runner->assert(
+			strpos( $pub_hook_admin, 'Publishing &amp; Scheduling Engine' ) !== false
+				&& ( strpos( $pub_hook_admin, 'Publication Audit Log' ) !== false || strpos( $pub_hook_admin, 'Premium Feature Locked' ) !== false ),
+			'PublishingPage WordPress hook callback renders cleanly for authorized admin without TypeError'
+		);
+
+		ob_start();
+		PublishingPage::render( '' );
+		$pub_str_arg = ob_get_clean();
+		$runner->assert( strpos( $pub_str_arg, 'Publishing &amp; Scheduling Engine' ) !== false, 'PublishingPage::render(\'\') safely ignores empty-string argument' );
+	} finally {
+		remove_action( $pub_hook_tag, array( PublishingPage::class, 'render' ) );
+	}
 
 	// --- 11. Subprocess capability / editor / nonce probes ------------------
 	$php_bin = PHP_BINARY;
@@ -652,7 +771,6 @@ try {
 		);
 	}
 } finally {
-	HttpTransport::set_mock_sender( null );
 	foreach ( array_unique( $created_batches ) as $bid ) {
 		if ( $bid > 0 ) {
 			$wpdb->delete( $events_table, array( 'batch_id' => $bid ) ); // phpcs:ignore
@@ -690,9 +808,9 @@ try {
 		}
 	}
 	if ( $orig_pub_settings === null ) {
-		delete_option( PublishingSettings::OPTION_NAME );
+		delete_option( PublishingSettings::OPTION_KEY );
 	} else {
-		update_option( PublishingSettings::OPTION_NAME, $orig_pub_settings );
+		update_option( PublishingSettings::OPTION_KEY, $orig_pub_settings );
 	}
 	update_option( 'timezone_string', $orig_tz_string );
 	update_option( 'gmt_offset', $orig_gmt_offset );

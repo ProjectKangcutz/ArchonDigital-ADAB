@@ -201,6 +201,26 @@ try {
 		'Logger::log() scrubs inline tokens and license keys inside log message strings'
 	);
 
+	// Regression: variable-segment license keys & arbitrary inst_* tokens scrub cleanly without corrupting safe identifiers.
+	$scrub_reg = Logger::scrub(
+		array(
+			'safe_slug'   => 'adab-license-key-input adab-pro-annual network_error ADAB_MASTER_KEY',
+			'mixed_secrets' => 'Keys ADAB-CRON-1111 WC-PRO-1111-2222 ADAB-ID-7788-LIVE token inst_secret_123',
+		)
+	);
+	$runner->assert_same(
+		'adab-license-key-input adab-pro-annual network_error ADAB_MASTER_KEY',
+		$scrub_reg['safe_slug'],
+		'Logger::scrub() preserves safe kebab-case slugs and config identifiers'
+	);
+	$runner->assert(
+		strpos( $scrub_reg['mixed_secrets'], 'ADAB-CRON-1111' ) === false
+			&& strpos( $scrub_reg['mixed_secrets'], 'WC-PRO-1111-2222' ) === false
+			&& strpos( $scrub_reg['mixed_secrets'], 'ADAB-ID-7788-LIVE' ) === false
+			&& strpos( $scrub_reg['mixed_secrets'], 'inst_secret_123' ) === false,
+		'Logger::scrub() redacts variable-segment license keys and inst_* tokens'
+	);
+
 	// =========================================================================
 	// 3. Canonical Site Hash Normalization & Clone Mismatch Protection
 	// =========================================================================
@@ -501,6 +521,9 @@ try {
 	);
 
 	if ( ! LicenseCronScheduler::is_wp_cron_disabled() ) {
+		if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
+			wp_clear_scheduled_hook( LicenseCronScheduler::CRON_HOOK );
+		}
 		LicenseCronScheduler::ensure_scheduled( true, $fixed_now );
 		$next_cron = wp_next_scheduled( LicenseCronScheduler::CRON_HOOK );
 		$runner->assert( is_int( $next_cron ) && $next_cron >= ( $fixed_now + 60 ) && $next_cron <= ( $fixed_now + 900 ), 'ensure_scheduled() schedules adab_license_sync_cron with bounded jitter' );
@@ -525,7 +548,7 @@ try {
 		$repo->save_instance_token( 'inst_ui_secret_xyz', 'act_test_001', $site_hash, $test_secrets );
 
 		ob_start();
-		LicensePage::render( new FreemiusLicenseProvider(), $ad_provider, $fixed_now + 3600, $test_secrets, $kp['verifier'] );
+		LicensePage::render_with_dependencies( new FreemiusLicenseProvider(), $ad_provider, $fixed_now + 3600, $test_secrets, $kp['verifier'] );
 		$html_grace = ob_get_clean();
 
 		$runner->assert( strpos( $html_grace, 'License Grace Period Active' ) !== false, 'LicensePage renders Grace Period warning banner' );
@@ -544,7 +567,7 @@ try {
 			)
 		);
 		ob_start();
-		LicensePage::render( new FreemiusLicenseProvider(), $ad_provider, $fixed_now, $test_secrets, $kp['verifier'] );
+		LicensePage::render_with_dependencies( new FreemiusLicenseProvider(), $ad_provider, $fixed_now, $test_secrets, $kp['verifier'], null, null, \ArchonDigital\AutoBlog\License\UpdateGuard::CHANNEL_INDONESIA_PRO );
 		$html_pend = ob_get_clean();
 		$runner->assert(
 			strpos( $html_pend, 'Server Deactivation Pending' ) !== false
@@ -553,9 +576,9 @@ try {
 		);
 	}
 
-	// Stage 1-7 DB schema non-regression assertion.
-	$runner->assert_same( 7, MigrationManager::TARGET_VERSION, 'MigrationManager::TARGET_VERSION unchanged at 7' );
-	$runner->assert_same( 12, count( Database::TABLES ), 'Database::TABLES count unchanged at 12' );
+	// Stage 1-9.10 DB schema non-regression assertion.
+	$runner->assert_same( 8, MigrationManager::TARGET_VERSION, 'MigrationManager::TARGET_VERSION is 8' );
+	$runner->assert_same( 14, count( Database::TABLES ), 'Database::TABLES count is 14' );
 } finally {
 	wp_set_current_user( 0 );
 	Logger::set_sink( null );

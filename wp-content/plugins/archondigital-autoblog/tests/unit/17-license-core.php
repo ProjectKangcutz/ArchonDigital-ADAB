@@ -712,6 +712,7 @@ try {
 					'plan'          => 'pro_annual',
 					'expires_at'    => $this->exp,
 					'server_issued' => true,
+					'key_hint'      => '',
 				),
 				$this->sk,
 				$this->now
@@ -807,6 +808,6 @@ try {
 	}
 }
 
-// --- 9. Stage 1–7 Non-Regression Checks -------------------------------------
-$runner->assert_same( 7, MigrationManager::TARGET_VERSION, 'MigrationManager::TARGET_VERSION remains 7 (no DB table churn in Stage 8A)' );
-$runner->assert_same( 12, count( Database::TABLES ), 'Database::TABLES remains 12 Stage 1-7 tables' );
+// --- 9. Stage 1–9.10 Non-Regression Checks ----------------------------------
+$runner->assert_same( 8, MigrationManager::TARGET_VERSION, 'MigrationManager::TARGET_VERSION is 8 (Stage 9.10 Prompt Studio schema)' );
+$runner->assert_same( 14, count( Database::TABLES ), 'Database::TABLES contains 14 tables' );

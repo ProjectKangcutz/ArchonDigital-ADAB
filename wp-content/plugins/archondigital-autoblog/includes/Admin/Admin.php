@@ -21,13 +21,19 @@ use ArchonDigital\AutoBlog\Database\MigrationManager;
 use ArchonDigital\AutoBlog\Generation\ArticleRepository;
 use ArchonDigital\AutoBlog\Generation\GenerationRequest;
 use ArchonDigital\AutoBlog\Generation\GenerationService;
+use ArchonDigital\AutoBlog\License\EntitlementResolver;
+use ArchonDigital\AutoBlog\License\FreemiusTrialService;
 use ArchonDigital\AutoBlog\License\LicenseCronScheduler;
 use ArchonDigital\AutoBlog\License\LicenseManager;
 use ArchonDigital\AutoBlog\License\LicenseStatus;
+use ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider;
+use ArchonDigital\AutoBlog\License\UpdateGuard;
 use ArchonDigital\AutoBlog\Logging\Logger;
 use ArchonDigital\AutoBlog\Providers\ProviderConfigRepository;
 use ArchonDigital\AutoBlog\Providers\ProviderException;
 use ArchonDigital\AutoBlog\Providers\ProviderRegistry;
+use ArchonDigital\AutoBlog\PromptStudio\PromptStudioRequest;
+use ArchonDigital\AutoBlog\PromptStudio\PromptStudioService;
 use ArchonDigital\AutoBlog\Publishing\PublishingService;
 use ArchonDigital\AutoBlog\Publishing\PublishingSettings;
 use ArchonDigital\AutoBlog\Research\ResearchConfigRepository;
@@ -48,8 +54,10 @@ final class Admin {
 
 	public const MENU_SLUG             = 'archondigital-autoblog';
 	public const PROVIDERS_SLUG        = 'archondigital-autoblog-providers';
+	public const PROMPT_STUDIO_SLUG    = 'archondigital-autoblog-prompt-studio';
 	public const GENERATE_SLUG         = 'archondigital-autoblog-generate';
 	public const BULK_SLUG             = 'archondigital-autoblog-bulk';
+	public const ARTICLES_SLUG         = 'archondigital-autoblog-articles';
 	public const PUBLISHING_SLUG       = 'archondigital-autoblog-publishing';
 	public const SEO_SLUG              = 'archondigital-autoblog-seo';
 	public const LICENSE_SLUG          = 'archondigital-autoblog-license';
@@ -60,6 +68,11 @@ final class Admin {
 	public const RESEARCH_SAVE_NONCE   = 'adab_save_research_provider';
 	public const RESEARCH_TEST_NONCE   = 'adab_test_research_provider';
 	public const RESEARCH_CLEAR_NONCE  = 'adab_clear_research_key';
+	public const PROMPT_STUDIO_CREATE_NONCE  = 'adab_prompt_create';
+	public const PROMPT_STUDIO_EDIT_NONCE    = 'adab_prompt_edit';
+	public const PROMPT_STUDIO_REGEN_NONCE   = 'adab_prompt_regenerate';
+	public const PROMPT_STUDIO_APPROVE_NONCE = 'adab_prompt_approve';
+	public const PROMPT_STUDIO_ARCHIVE_NONCE = 'adab_prompt_archive';
 	public const GENERATE_NONCE        = 'adab_generate_article';
 	public const BULK_CREATE_NONCE     = 'adab_create_batch';
 	public const BULK_ACTION_NONCE     = 'adab_batch_action';
@@ -73,6 +86,7 @@ final class Admin {
 	public const LICENSE_ACTIVATE_NONCE    = 'adab_activate_license';
 	public const LICENSE_DEACTIVATE_NONCE  = 'adab_deactivate_license';
 	public const LICENSE_REFRESH_NONCE     = 'adab_refresh_license';
+	public const LICENSE_START_TRIAL_NONCE = 'adab_start_trial';
 
 	public static function register(): void {
 		add_action( 'admin_menu', array( self::class, 'register_menu' ) );
@@ -84,6 +98,11 @@ final class Admin {
 		add_action( 'admin_post_adab_save_research_provider', array( self::class, 'handle_save_research_provider' ) );
 		add_action( 'admin_post_adab_test_research_provider', array( self::class, 'handle_test_research_provider' ) );
 		add_action( 'admin_post_adab_clear_research_key', array( self::class, 'handle_clear_research_key' ) );
+		add_action( 'admin_post_adab_prompt_create', array( self::class, 'handle_prompt_create' ) );
+		add_action( 'admin_post_adab_prompt_edit', array( self::class, 'handle_prompt_edit' ) );
+		add_action( 'admin_post_adab_prompt_regenerate', array( self::class, 'handle_prompt_regenerate' ) );
+		add_action( 'admin_post_adab_prompt_approve', array( self::class, 'handle_prompt_approve' ) );
+		add_action( 'admin_post_adab_prompt_archive', array( self::class, 'handle_prompt_archive' ) );
 		add_action( 'admin_post_adab_generate_article', array( self::class, 'handle_generate_article' ) );
 		add_action( 'admin_post_adab_create_batch', array( self::class, 'handle_create_batch' ) );
 		add_action( 'admin_post_adab_batch_action', array( self::class, 'handle_batch_action' ) );
@@ -96,20 +115,210 @@ final class Admin {
 		add_action( 'admin_post_adab_activate_license', array( self::class, 'handle_activate_license' ) );
 		add_action( 'admin_post_adab_deactivate_license', array( self::class, 'handle_deactivate_license' ) );
 		add_action( 'admin_post_adab_refresh_license', array( self::class, 'handle_refresh_license' ) );
+		add_action( 'admin_post_adab_start_trial', array( self::class, 'handle_start_trial' ) );
 		add_action( 'wp_ajax_adab_bulk_batch_status', array( self::class, 'ajax_bulk_batch_status' ) );
 		add_action( 'wp_ajax_adab_bulk_process_step', array( self::class, 'ajax_bulk_process_step' ) );
 		add_action( 'add_meta_boxes_post', array( self::class, 'register_draft_meta_box' ) );
 		add_action( 'admin_notices', array( self::class, 'show_diagnostics_notice' ) );
+
+		if ( defined( 'ADAB_PLUGIN_FILE' ) && function_exists( 'plugin_basename' ) ) {
+			$basename = plugin_basename( ADAB_PLUGIN_FILE );
+			add_filter( 'plugin_action_links_' . $basename, array( self::class, 'filter_plugin_action_links' ) );
+			add_filter( 'plugin_row_meta', array( self::class, 'filter_plugin_row_meta' ), 10, 2 );
+		}
+		add_action( 'admin_head', array( self::class, 'render_menu_icon_style' ) );
+	}
+
+	public static function render_menu_icon_style(): void {
+		echo '<style>#adminmenu .toplevel_page_' . esc_attr( self::MENU_SLUG ) . ' .wp-menu-image img{width:20px;height:20px;padding:7px 0;border-radius:4px;opacity:.92;}</style>';
+	}
+
+	public static function website_url(): string {
+		return defined( 'ADAB_WEBSITE_URL' ) && is_string( ADAB_WEBSITE_URL ) && ADAB_WEBSITE_URL !== ''
+			? ADAB_WEBSITE_URL
+			: 'https://archondigital.web.id/';
+	}
+
+	public static function support_url(): string {
+		return defined( 'ADAB_SUPPORT_URL' ) && is_string( ADAB_SUPPORT_URL ) && ADAB_SUPPORT_URL !== ''
+			? ADAB_SUPPORT_URL
+			: self::website_url();
+	}
+
+	public static function documentation_url(): string {
+		return defined( 'ADAB_DOCUMENTATION_URL' ) && is_string( ADAB_DOCUMENTATION_URL ) && ADAB_DOCUMENTATION_URL !== ''
+			? ADAB_DOCUMENTATION_URL
+			: self::website_url();
+	}
+
+	public static function icon_url( int $size = 128 ): string {
+		if ( ! function_exists( 'plugins_url' ) || ! defined( 'ADAB_PLUGIN_FILE' ) ) {
+			return '';
+		}
+		$filename = $size >= 256 ? 'assets/icon-256x256.png' : 'assets/icon-128x128.png';
+		return (string) plugins_url( $filename, ADAB_PLUGIN_FILE );
+	}
+
+	public static function render_hero( string $title, string $subtitle, string $active_slug = '' ): void {
+		$icon_url = self::icon_url( 128 );
+		$site_url = self::website_url();
+		if ( $active_slug === '' && isset( $_GET['page'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$active_slug = sanitize_key( (string) wp_unslash( $_GET['page'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		}
+		?>
+		<header class="adab-hero">
+			<div class="adab-hero-brand">
+				<?php if ( $icon_url !== '' ) : ?>
+					<img
+						src="<?php echo esc_url( $icon_url ); ?>"
+						alt="<?php echo esc_attr__( 'ArchonDigital AutoBlog', 'archondigital-autoblog' ); ?>"
+						class="adab-hero-icon"
+						width="48"
+						height="48"
+					/>
+				<?php endif; ?>
+				<div class="adab-hero-copy">
+					<h1><?php echo esc_html( $title ); ?></h1>
+					<p class="adab-hero-sub"><?php echo esc_html( $subtitle ); ?></p>
+				</div>
+			</div>
+			<div class="adab-hero-meta">
+				<a href="<?php echo esc_url( $site_url ); ?>" class="adab-hero-link" target="_blank" rel="noopener noreferrer">
+					<?php echo esc_html__( 'ArchonDigital Website', 'archondigital-autoblog' ); ?> &nearr;
+				</a>
+			</div>
+		</header>
+		<?php self::render_subnav( $active_slug ); ?>
+		<?php
+	}
+
+	/**
+	 * Render capability-scoped navigation tabs linking all 8 AutoBlog admin pages.
+	 */
+	public static function render_subnav( string $active_slug = '' ): void {
+		$can_settings = Capabilities::can( Capabilities::MANAGE_SETTINGS );
+		$can_content  = Capabilities::can( Capabilities::MANAGE_CONTENT );
+		if ( ! $can_settings && ! $can_content ) {
+			return;
+		}
+
+		$items = array();
+		if ( $can_settings ) {
+			$items[] = array( 'slug' => self::MENU_SLUG, 'label' => __( 'Dashboard', 'archondigital-autoblog' ), 'icon' => 'dashboard' );
+		}
+		if ( $can_content ) {
+			$items[] = array( 'slug' => self::PROMPT_STUDIO_SLUG, 'label' => __( 'Prompt Studio', 'archondigital-autoblog' ), 'icon' => 'file' );
+			$items[] = array( 'slug' => self::GENERATE_SLUG, 'label' => __( 'Generate', 'archondigital-autoblog' ), 'icon' => 'sparkles' );
+			$items[] = array( 'slug' => self::BULK_SLUG, 'label' => __( 'Bulk', 'archondigital-autoblog' ), 'icon' => 'layers' );
+			$items[] = array( 'slug' => self::ARTICLES_SLUG, 'label' => __( 'Articles', 'archondigital-autoblog' ), 'icon' => 'file' );
+			$items[] = array( 'slug' => self::PUBLISHING_SLUG, 'label' => __( 'Publishing', 'archondigital-autoblog' ), 'icon' => 'calendar' );
+			$items[] = array( 'slug' => self::SEO_SLUG, 'label' => __( 'SEO', 'archondigital-autoblog' ), 'icon' => 'search' );
+		}
+		if ( $can_settings ) {
+			$items[] = array( 'slug' => self::PROVIDERS_SLUG, 'label' => __( 'Providers', 'archondigital-autoblog' ), 'icon' => 'key' );
+			$items[] = array( 'slug' => self::LICENSE_SLUG, 'label' => __( 'License', 'archondigital-autoblog' ), 'icon' => 'shield' );
+		}
+		if ( empty( $items ) ) {
+			return;
+		}
+		?>
+		<nav class="adab-subnav" aria-label="<?php echo esc_attr__( 'ArchonDigital AutoBlog Navigation', 'archondigital-autoblog' ); ?>">
+			<?php foreach ( $items as $item ) : ?>
+				<?php
+				$is_active = ( $active_slug === $item['slug'] );
+				$url       = admin_url( 'admin.php?page=' . $item['slug'] );
+				?>
+				<a
+					href="<?php echo esc_url( $url ); ?>"
+					class="adab-subnav-link<?php echo $is_active ? ' is-active' : ''; ?>"
+					<?php echo $is_active ? 'aria-current="page"' : ''; ?>
+				>
+					<?php echo self::svg_icon( $item['icon'], 'adab-subnav-icon' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+					<span><?php echo esc_html( $item['label'] ); ?></span>
+				</a>
+			<?php endforeach; ?>
+		</nav>
+		<?php
+	}
+
+	/**
+	 * Return a safe static inline SVG icon (no external CDN dependencies).
+	 */
+	public static function svg_icon( string $name, string $class = '' ): string {
+		$paths = array(
+			'dashboard' => '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
+			'sparkles'  => '<path d="M12 3l1.9 5.8L20 10.7l-6.1 1.9L12 18.5l-1.9-5.9L4 10.7l6.1-1.9L12 3z"/><path d="M19 3v4M21 5h-4"/>',
+			'layers'    => '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+			'file'      => '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/>',
+			'calendar'  => '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+			'search'    => '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+			'key'       => '<path d="M21 2l-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>',
+			'shield'    => '<path d="M12 2l7 4v6c0 5-3.5 9.5-7 10-3.5-.5-7-5-7-10V6l7-4z"/><polyline points="9 12 11 14 15 10"/>',
+			'check'     => '<polyline points="20 6 9 17 4 12"/>',
+			'arrow'     => '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
+		);
+		$inner = $paths[ $name ] ?? $paths['file'];
+		$cls   = $class !== '' ? ' class="' . esc_attr( $class ) . '"' : '';
+		return '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"' . $cls . '>' . $inner . '</svg>';
+	}
+
+	/**
+	 * @param mixed $links
+	 * @return array<int|string,string>
+	 */
+	public static function filter_plugin_action_links( $links ): array {
+		if ( ! is_array( $links ) ) {
+			$links = array();
+		}
+		if ( ! Capabilities::can( Capabilities::MANAGE_SETTINGS ) ) {
+			return $links;
+		}
+		$dashboard_link = sprintf(
+			'<a href="%s">%s</a>',
+			esc_url( admin_url( 'admin.php?page=' . self::MENU_SLUG ) ),
+			esc_html__( 'Dashboard', 'archondigital-autoblog' )
+		);
+		array_unshift( $links, $dashboard_link );
+		return $links;
+	}
+
+	/**
+	 * @param mixed $links
+	 * @param mixed $plugin_file
+	 * @return array<int|string,string>
+	 */
+	public static function filter_plugin_row_meta( $links, $plugin_file = '' ): array {
+		if ( ! is_array( $links ) ) {
+			$links = array();
+		}
+		if ( ! is_string( $plugin_file ) || ! defined( 'ADAB_PLUGIN_FILE' ) || ! function_exists( 'plugin_basename' ) ) {
+			return $links;
+		}
+		if ( $plugin_file !== plugin_basename( ADAB_PLUGIN_FILE ) ) {
+			return $links;
+		}
+		$links[] = sprintf(
+			'<a href="%s" target="_blank" rel="noopener noreferrer">%s</a>',
+			esc_url( self::documentation_url() ),
+			esc_html__( 'Documentation', 'archondigital-autoblog' )
+		);
+		$links[] = sprintf(
+			'<a href="%s" target="_blank" rel="noopener noreferrer">%s</a>',
+			esc_url( self::support_url() ),
+			esc_html__( 'Support', 'archondigital-autoblog' )
+		);
+		return $links;
 	}
 
 	public static function register_menu(): void {
+		$menu_icon = self::icon_url( 128 );
 		add_menu_page(
 			__( 'ArchonDigital AutoBlog', 'archondigital-autoblog' ),
 			__( 'AutoBlog', 'archondigital-autoblog' ),
 			Capabilities::MANAGE_SETTINGS,
 			self::MENU_SLUG,
 			array( Dashboard::class, 'render' ),
-			'dashicons-edit-page',
+			$menu_icon !== '' ? $menu_icon : 'dashicons-edit-page',
 			58
 		);
 
@@ -133,6 +342,15 @@ final class Admin {
 
 		add_submenu_page(
 			self::MENU_SLUG,
+			__( 'Prompt Studio — ArchonDigital AutoBlog', 'archondigital-autoblog' ),
+			__( 'Prompt Studio', 'archondigital-autoblog' ),
+			Capabilities::MANAGE_CONTENT,
+			self::PROMPT_STUDIO_SLUG,
+			array( PromptStudioPage::class, 'render' )
+		);
+
+		add_submenu_page(
+			self::MENU_SLUG,
 			__( 'Generate Article — ArchonDigital AutoBlog', 'archondigital-autoblog' ),
 			__( 'Generate Article', 'archondigital-autoblog' ),
 			Capabilities::MANAGE_CONTENT,
@@ -147,6 +365,15 @@ final class Admin {
 			Capabilities::MANAGE_CONTENT,
 			self::BULK_SLUG,
 			array( BulkPage::class, 'render' )
+		);
+
+		add_submenu_page(
+			self::MENU_SLUG,
+			__( 'Article Library — ArchonDigital AutoBlog', 'archondigital-autoblog' ),
+			__( 'Article Library', 'archondigital-autoblog' ),
+			Capabilities::MANAGE_CONTENT,
+			self::ARTICLES_SLUG,
+			array( ArticlesPage::class, 'render' )
 		);
 
 		add_submenu_page(
@@ -186,8 +413,10 @@ final class Admin {
 		if (
 			strpos( $hook_suffix, self::MENU_SLUG ) === false
 			&& strpos( $hook_suffix, self::PROVIDERS_SLUG ) === false
+			&& strpos( $hook_suffix, self::PROMPT_STUDIO_SLUG ) === false
 			&& strpos( $hook_suffix, self::GENERATE_SLUG ) === false
 			&& strpos( $hook_suffix, self::BULK_SLUG ) === false
+			&& strpos( $hook_suffix, self::ARTICLES_SLUG ) === false
 			&& strpos( $hook_suffix, self::PUBLISHING_SLUG ) === false
 			&& strpos( $hook_suffix, self::SEO_SLUG ) === false
 			&& strpos( $hook_suffix, self::LICENSE_SLUG ) === false
@@ -789,6 +1018,131 @@ final class Admin {
 	}
 
 	/**
+	 * Stage 9.10 Prompt Studio: create a new draft prompt (deterministic or AI-assisted).
+	 */
+	public static function handle_prompt_create(): void {
+		self::require_content_capability();
+		check_admin_referer( self::PROMPT_STUDIO_CREATE_NONCE );
+
+		$raw_post = wp_unslash( $_POST ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		try {
+			$request = PromptStudioRequest::from_array( is_array( $raw_post ) ? $raw_post : array() );
+		} catch ( \InvalidArgumentException $e ) {
+			self::store_prompt_studio_notice( 'error', $e->getMessage() );
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROMPT_STUDIO_SLUG ) );
+			exit;
+		}
+
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		$result  = ( new PromptStudioService() )->create_prompt( $request, $user_id );
+		self::store_prompt_studio_notice( ! empty( $result['ok'] ) ? 'success' : 'error', (string) ( $result['message'] ?? '' ) );
+
+		$args = array( 'page' => self::PROMPT_STUDIO_SLUG );
+		if ( ! empty( $result['prompt_id'] ) ) {
+			$args['prompt_id'] = (int) $result['prompt_id'];
+		}
+		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) );
+		exit;
+	}
+
+	/**
+	 * Stage 9.10 Prompt Studio: edit prompt text (saves new version and invalidates approval).
+	 */
+	public static function handle_prompt_edit(): void {
+		self::require_content_capability();
+		check_admin_referer( self::PROMPT_STUDIO_EDIT_NONCE );
+
+		$prompt_id     = isset( $_POST['prompt_id'] ) ? absint( $_POST['prompt_id'] ) : 0;
+		$system_prompt = isset( $_POST['system_prompt'] ) ? (string) wp_unslash( $_POST['system_prompt'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$user_prompt   = isset( $_POST['user_prompt'] ) ? (string) wp_unslash( $_POST['user_prompt'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$change_note   = isset( $_POST['change_note'] ) ? sanitize_text_field( (string) wp_unslash( $_POST['change_note'] ) ) : '';
+		$user_id       = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+
+		$result = ( new PromptStudioService() )->edit_prompt( $prompt_id, $system_prompt, $user_prompt, $change_note, $user_id );
+		self::store_prompt_studio_notice( ! empty( $result['ok'] ) ? 'success' : 'error', (string) ( $result['message'] ?? '' ) );
+
+		wp_safe_redirect(
+			add_query_arg(
+				array(
+					'page'      => self::PROMPT_STUDIO_SLUG,
+					'prompt_id' => $prompt_id,
+				),
+				admin_url( 'admin.php' )
+			)
+		);
+		exit;
+	}
+
+	/**
+	 * Stage 9.10 Prompt Studio: regenerate prompt version (invalidates approval).
+	 */
+	public static function handle_prompt_regenerate(): void {
+		self::require_content_capability();
+		check_admin_referer( self::PROMPT_STUDIO_REGEN_NONCE );
+
+		$prompt_id = isset( $_POST['prompt_id'] ) ? absint( $_POST['prompt_id'] ) : 0;
+		$method    = isset( $_POST['generation_method'] ) ? sanitize_key( (string) wp_unslash( $_POST['generation_method'] ) ) : PromptStudioRequest::METHOD_DETERMINISTIC;
+		$user_id   = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+
+		$result = ( new PromptStudioService() )->regenerate_prompt( $prompt_id, $method, $user_id );
+		self::store_prompt_studio_notice( ! empty( $result['ok'] ) ? 'success' : 'error', (string) ( $result['message'] ?? '' ) );
+
+		wp_safe_redirect(
+			add_query_arg(
+				array(
+					'page'      => self::PROMPT_STUDIO_SLUG,
+					'prompt_id' => $prompt_id,
+				),
+				admin_url( 'admin.php' )
+			)
+		);
+		exit;
+	}
+
+	/**
+	 * Stage 9.10 Prompt Studio: explicit approval creating an immutable snapshot.
+	 */
+	public static function handle_prompt_approve(): void {
+		self::require_content_capability();
+		check_admin_referer( self::PROMPT_STUDIO_APPROVE_NONCE );
+
+		$prompt_id = isset( $_POST['prompt_id'] ) ? absint( $_POST['prompt_id'] ) : 0;
+		$version   = isset( $_POST['version_number'] ) ? absint( $_POST['version_number'] ) : 0;
+		$user_id   = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+
+		$result = ( new PromptStudioService() )->approve_prompt( $prompt_id, $version, $user_id );
+		self::store_prompt_studio_notice( ! empty( $result['ok'] ) ? 'success' : 'error', (string) ( $result['message'] ?? '' ) );
+
+		wp_safe_redirect(
+			add_query_arg(
+				array(
+					'page'      => self::PROMPT_STUDIO_SLUG,
+					'prompt_id' => $prompt_id,
+				),
+				admin_url( 'admin.php' )
+			)
+		);
+		exit;
+	}
+
+	/**
+	 * Stage 9.10 Prompt Studio: archive prompt record.
+	 */
+	public static function handle_prompt_archive(): void {
+		self::require_content_capability();
+		check_admin_referer( self::PROMPT_STUDIO_ARCHIVE_NONCE );
+
+		$prompt_id = isset( $_POST['prompt_id'] ) ? absint( $_POST['prompt_id'] ) : 0;
+		$user_id   = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+
+		$result = ( new PromptStudioService() )->archive_prompt( $prompt_id, $user_id );
+		self::store_prompt_studio_notice( ! empty( $result['ok'] ) ? 'success' : 'error', (string) ( $result['message'] ?? '' ) );
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::PROMPT_STUDIO_SLUG ) );
+		exit;
+	}
+
+	/**
 	 * Create a Stage 5 bulk generation batch and queue child jobs.
 	 */
 	public static function handle_create_batch(): void {
@@ -1320,63 +1674,186 @@ final class Admin {
 	}
 
 	/**
-	 * Activate or atomically switch Dual-Channel license provider (`manage_adab_settings` required).
+	 * Activate, sync, or atomically switch Dual-Channel license provider (`manage_adab_settings` required).
 	 * Never logs or persists plaintext license keys or redirects with keys in URL.
+	 *
+	 * Accepts zero declared parameters so WordPress hook dispatch never triggers a TypeError.
 	 */
 	public static function handle_activate_license(): void {
+		self::dispatch_activate_license();
+	}
+
+	/**
+	 * Execute the POST-only license activation / Freemius sync handler with optional CLI test overrides.
+	 *
+	 * @return array<string,mixed>|null Notice summary returned only when CLI tests request no exit.
+	 * @throws \LogicException Outside CLI test execution when test overrides are supplied.
+	 */
+	public static function dispatch_activate_license(
+		?LicenseManager $manager_override = null,
+		?string $channel_override = null,
+		bool $exit_after_redirect = true
+	): ?array {
+		$is_test_ctx = EntitlementResolver::can_create_test_fixture();
+		if ( ( $manager_override !== null || $channel_override !== null || ! $exit_after_redirect ) && ! $is_test_ctx ) {
+			throw new \LogicException( 'License activation test overrides are restricted to CLI test execution.' );
+		}
+
 		self::require_settings_capability();
 		check_admin_referer( self::LICENSE_ACTIVATE_NONCE );
+
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : 'GET';
+		if ( $method !== 'POST' ) {
+			wp_die(
+				esc_html__( 'Method not allowed. Use POST.', 'archondigital-autoblog' ),
+				esc_html__( 'Method Not Allowed', 'archondigital-autoblog' ),
+				array( 'response' => 405 )
+			);
+		}
+
+		$channel = self::resolve_validated_channel( $channel_override, $is_test_ctx );
+		if ( $channel === null ) {
+			return self::reject_invalid_channel_post( $exit_after_redirect, $is_test_ctx );
+		}
 
 		$provider = isset( $_POST['provider'] ) ? sanitize_key( wp_unslash( $_POST['provider'] ) ) : '';
 		$provider = LicenseStatus::migrate_legacy_provider( $provider );
 		$raw_key  = isset( $_POST['license_key'] ) && is_string( $_POST['license_key'] )
-			? sanitize_text_field( (string) wp_unslash( $_POST['license_key'] ) )
+			? trim( sanitize_text_field( (string) wp_unslash( $_POST['license_key'] ) ) )
 			: '';
+
+		$notice_type    = 'error';
+		$notice_message = '';
+		$result         = null;
 
 		try {
 			if ( ! in_array( $provider, LicenseStatus::ACTIVE_PROVIDERS, true ) ) {
-				self::store_license_notice(
-					'error',
-					__( 'Unsupported license provider selected.', 'archondigital-autoblog' )
+				$notice_message = __( 'Unsupported license provider selected.', 'archondigital-autoblog' );
+			} elseif ( $provider === LicenseStatus::PROVIDER_ARCHONDIGITAL && $channel !== UpdateGuard::CHANNEL_INDONESIA_PRO ) {
+				$notice_message = __( 'ArchonDigital (IDR) license activation is only available on the Indonesia Pro distribution channel.', 'archondigital-autoblog' );
+			} elseif ( $provider === LicenseStatus::PROVIDER_FREEMIUS ) {
+				if ( $channel === UpdateGuard::CHANNEL_INDONESIA_PRO ) {
+					$notice_message = __( 'Freemius provider is isolated on the Indonesia Pro channel. Use an ArchonDigital license key instead.', 'archondigital-autoblog' );
+				} elseif ( $channel !== UpdateGuard::CHANNEL_GLOBAL_PRO ) {
+					$notice_message = __( 'Freemius license activation and sync are only available on the Global Pro distribution channel.', 'archondigital-autoblog' );
+				} elseif ( $raw_key !== '' ) {
+					$notice_message = __( 'Freemius license keys cannot be activated through the raw key form. Use Freemius Connect or Freemius Account on this page to activate natively, then click Sync Freemius License Status.', 'archondigital-autoblog' );
+				} else {
+					$manager        = ( $manager_override !== null && $is_test_ctx )
+						? $manager_override
+						: LicenseManager::create_default();
+					$protected_prev = $manager->is_previous_provider_protected();
+					$fm_provider    = $manager->get_provider( LicenseStatus::PROVIDER_FREEMIUS );
+
+					if ( $fm_provider instanceof FreemiusLicenseProvider ) {
+						// Step A: Synchronize SDK cache with remote Freemius API without mutating repository/tokens.
+						$sync_info   = $fm_provider->synchronize_sdk();
+						$sync_status = (string) ( $sync_info['sync_status'] ?? 'remote_failed' );
+
+						if ( in_array( $sync_status, array( 'sdk_unavailable', 'channel_invalid' ), true ) ) {
+							$notice_type    = 'error';
+							$notice_message = (string) ( $sync_info['message'] ?? __( 'Freemius SDK is unavailable on this channel.', 'archondigital-autoblog' ) );
+						} elseif ( $sync_status === 'remote_failed' ) {
+							$notice_type    = 'error';
+							$notice_message = __( 'Freemius remote license synchronization failed; existing license state was preserved.', 'archondigital-autoblog' );
+						} elseif ( $sync_status === 'unverified_local' ) {
+							// SDK 2.13.5 may return cached array data after API errors without observable HTTP proof.
+							// Preserve existing state & entitlement and never claim Sync successful.
+							$notice_type    = 'warning';
+							$notice_message = __( 'Status checked from local SDK data; remote Freemius sync could not be verified. Existing license state was preserved.', 'archondigital-autoblog' );
+						} else {
+							// Step B: Read & strictly verify SDK snapshot without mutating storage.
+							$snapshot         = $fm_provider->read_verified_snapshot( 'validate' );
+							$snap_status      = LicenseStatus::normalize_status( (string) ( $snapshot['status'] ?? LicenseStatus::FREE ) );
+							$is_paid_verified = ! empty( $snapshot['ok'] ) && LicenseStatus::is_entitling_status( $snap_status );
+
+							// Step C: Apply provider state safely.
+							if ( $protected_prev ) {
+								if ( $is_paid_verified ) {
+									$result     = $manager->switch_provider( LicenseStatus::PROVIDER_FREEMIUS, array() );
+									$res_status = LicenseStatus::normalize_status( (string) ( $result['status'] ?? LicenseStatus::FREE ) );
+									if ( ! empty( $result['ok'] ) && LicenseStatus::is_entitling_status( $res_status ) ) {
+										if ( ! empty( $result['background_validation_active'] ) ) {
+											LicenseCronScheduler::ensure_scheduled();
+										}
+										$notice_type    = ! empty( $result['token_storage_warning'] ) ? 'warning' : 'success';
+										$notice_message = (string) ( $result['message'] ?? __( 'Freemius license synchronized.', 'archondigital-autoblog' ) );
+									} else {
+										$notice_type    = 'error';
+										$notice_message = (string) ( $result['message'] ?? __( 'Freemius license synchronization failed; existing license state was preserved.', 'archondigital-autoblog' ) );
+									}
+								} else {
+									$notice_type    = ( $sync_status === 'unregistered' || $sync_status === 'no_user' || ( ! empty( $snapshot['ok'] ) && $snap_status === LicenseStatus::FREE ) )
+										? 'info'
+										: 'warning';
+									$notice_message = __( 'No verified paid or trial Freemius license was found; your existing license state was preserved.', 'archondigital-autoblog' );
+								}
+							} else {
+								$result     = $manager->refresh_status( LicenseStatus::PROVIDER_FREEMIUS );
+								$res_status = LicenseStatus::normalize_status( (string) ( $result['status'] ?? LicenseStatus::FREE ) );
+								if (
+									! empty( $result['ok'] )
+									&& LicenseStatus::is_entitling_status( $res_status )
+									&& ! empty( $result['background_validation_active'] )
+								) {
+									LicenseCronScheduler::ensure_scheduled();
+								}
+
+								if ( ! empty( $result['ok'] ) ) {
+									if ( LicenseStatus::is_entitling_status( $res_status ) ) {
+										$notice_type    = ! empty( $result['token_storage_warning'] ) ? 'warning' : 'success';
+										$notice_message = (string) ( $result['message'] ?? __( 'Freemius license synchronized.', 'archondigital-autoblog' ) );
+									} else {
+										$notice_type    = 'info';
+										$notice_message = __( 'Freemius sync complete: site is currently on the Free plan (no active paid license or trial found). Use Freemius Connect / Account to activate a license or start the 30-day cardless trial.', 'archondigital-autoblog' );
+									}
+								} else {
+									$notice_type    = 'error';
+									$notice_message = (string) ( $result['message'] ?? __( 'Freemius license synchronization failed.', 'archondigital-autoblog' ) );
+								}
+							}
+						}
+					} else {
+						$notice_message = __( 'Freemius license provider is unavailable.', 'archondigital-autoblog' );
+					}
+				}
+			} elseif ( $provider === LicenseStatus::PROVIDER_ARCHONDIGITAL && $raw_key === '' ) {
+				$notice_message = __( 'Please enter an ArchonDigital license key.', 'archondigital-autoblog' );
+			} else {
+				$manager = ( $manager_override !== null && $is_test_ctx )
+					? $manager_override
+					: LicenseManager::create_default();
+				$result  = $manager->switch_provider(
+					$provider,
+					array(
+						'license_key' => $raw_key,
+					)
 				);
-				wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
-				exit;
+
+				if ( ! empty( $result['ok'] ) && ! empty( $result['background_validation_active'] ) ) {
+					LicenseCronScheduler::ensure_scheduled();
+				}
+
+				$notice_type = 'error';
+				if ( ! empty( $result['ok'] ) ) {
+					$notice_type = ! empty( $result['token_storage_warning'] ) ? 'warning' : 'success';
+				}
+				$notice_message = (string) ( $result['message'] ?? __( 'License check completed.', 'archondigital-autoblog' ) );
 			}
-
-			if ( $provider === LicenseStatus::PROVIDER_ARCHONDIGITAL && $raw_key === '' ) {
-				self::store_license_notice(
-					'error',
-					__( 'Please enter an ArchonDigital license key.', 'archondigital-autoblog' )
-				);
-				wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
-				exit;
-			}
-
-			$manager = LicenseManager::create_default();
-			$result  = $manager->switch_provider(
-				$provider,
-				array(
-					'license_key' => $raw_key,
-				)
-			);
-
-			if ( ! empty( $result['ok'] ) && ! empty( $result['background_validation_active'] ) ) {
-				LicenseCronScheduler::ensure_scheduled();
-			}
-
-			$notice_type = 'error';
-			if ( ! empty( $result['ok'] ) ) {
-				$notice_type = ! empty( $result['token_storage_warning'] ) ? 'warning' : 'success';
-			}
-
-			self::store_license_notice(
-				$notice_type,
-				(string) ( $result['message'] ?? __( 'License check completed.', 'archondigital-autoblog' ) )
-			);
 		} finally {
 			if ( $raw_key !== '' && function_exists( 'sodium_memzero' ) ) {
 				sodium_memzero( $raw_key );
 			}
+		}
+
+		self::store_license_notice( $notice_type, $notice_message );
+
+		if ( ! $exit_after_redirect && $is_test_ctx ) {
+			return array(
+				'notice_type' => $notice_type,
+				'message'     => $notice_message,
+				'result'      => $result,
+			);
 		}
 
 		wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
@@ -1385,12 +1862,87 @@ final class Admin {
 
 	/**
 	 * Deactivate the active license and revert to Free (`manage_adab_settings` required).
+	 *
+	 * Accepts zero declared parameters so WordPress hook dispatch never triggers a TypeError.
 	 */
 	public static function handle_deactivate_license(): void {
+		self::dispatch_deactivate_license();
+	}
+
+	/**
+	 * Execute the POST-only license deactivation handler with optional CLI test overrides.
+	 *
+	 * @return array<string,mixed>|null Notice summary returned only when CLI tests request no exit.
+	 * @throws \LogicException Outside CLI test execution when test overrides are supplied.
+	 */
+	public static function dispatch_deactivate_license(
+		?LicenseManager $manager_override = null,
+		?string $channel_override = null,
+		bool $exit_after_redirect = true
+	): ?array {
+		$is_test_ctx = EntitlementResolver::can_create_test_fixture();
+		if ( ( $manager_override !== null || $channel_override !== null || ! $exit_after_redirect ) && ! $is_test_ctx ) {
+			throw new \LogicException( 'License deactivation test overrides are restricted to CLI test execution.' );
+		}
+
 		self::require_settings_capability();
 		check_admin_referer( self::LICENSE_DEACTIVATE_NONCE );
 
-		$result = LicenseManager::create_default()->deactivate();
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : 'GET';
+		if ( $method !== 'POST' ) {
+			wp_die(
+				esc_html__( 'Method not allowed. Use POST.', 'archondigital-autoblog' ),
+				esc_html__( 'Method Not Allowed', 'archondigital-autoblog' ),
+				array( 'response' => 405 )
+			);
+		}
+
+		$channel = self::resolve_validated_channel( $channel_override, $is_test_ctx );
+		if ( $channel === null ) {
+			return self::reject_invalid_channel_post( $exit_after_redirect, $is_test_ctx );
+		}
+
+		$manager      = ( $manager_override !== null && $is_test_ctx )
+			? $manager_override
+			: LicenseManager::create_default();
+		$current      = $manager->current_state();
+		$cur_provider = LicenseStatus::migrate_legacy_provider( (string) ( $current['provider'] ?? LicenseStatus::PROVIDER_NONE ) );
+
+		if ( $cur_provider === LicenseStatus::PROVIDER_FREEMIUS && $channel !== UpdateGuard::CHANNEL_GLOBAL_PRO ) {
+			$notice_type    = 'error';
+			$notice_message = __( 'Freemius license deactivation is only available on the Global Pro distribution channel.', 'archondigital-autoblog' );
+			self::store_license_notice( $notice_type, $notice_message );
+
+			if ( ! $exit_after_redirect && $is_test_ctx ) {
+				return array(
+					'notice_type' => $notice_type,
+					'message'     => $notice_message,
+					'result'      => null,
+				);
+			}
+
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
+			exit;
+		}
+
+		if ( $cur_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL && $channel !== UpdateGuard::CHANNEL_INDONESIA_PRO ) {
+			$notice_type    = 'error';
+			$notice_message = __( 'ArchonDigital license deactivation is only available on the Indonesia Pro distribution channel.', 'archondigital-autoblog' );
+			self::store_license_notice( $notice_type, $notice_message );
+
+			if ( ! $exit_after_redirect && $is_test_ctx ) {
+				return array(
+					'notice_type' => $notice_type,
+					'message'     => $notice_message,
+					'result'      => null,
+				);
+			}
+
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
+			exit;
+		}
+
+		$result = $manager->deactivate();
 		$status = (string) ( $result['status'] ?? '' );
 
 		if ( ! empty( $result['ok'] ) ) {
@@ -1403,10 +1955,16 @@ final class Admin {
 			$notice_type = 'error';
 		}
 
-		self::store_license_notice(
-			$notice_type,
-			(string) ( $result['message'] ?? __( 'License deactivation finished.', 'archondigital-autoblog' ) )
-		);
+		$notice_message = (string) ( $result['message'] ?? __( 'License deactivation finished.', 'archondigital-autoblog' ) );
+		self::store_license_notice( $notice_type, $notice_message );
+
+		if ( ! $exit_after_redirect && $is_test_ctx ) {
+			return array(
+				'notice_type' => $notice_type,
+				'message'     => $notice_message,
+				'result'      => $result,
+			);
+		}
 
 		wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
 		exit;
@@ -1414,23 +1972,217 @@ final class Admin {
 
 	/**
 	 * Re-verify stored license state against active provider (`manage_adab_settings` required).
+	 *
+	 * Accepts zero declared parameters so WordPress hook dispatch never triggers a TypeError.
 	 */
 	public static function handle_refresh_license(): void {
+		self::dispatch_refresh_license();
+	}
+
+	/**
+	 * Execute the POST-only license refresh handler with optional CLI test overrides.
+	 *
+	 * @return array<string,mixed>|null Notice summary returned only when CLI tests request no exit.
+	 * @throws \LogicException Outside CLI test execution when test overrides are supplied.
+	 */
+	public static function dispatch_refresh_license(
+		?LicenseManager $manager_override = null,
+		?string $channel_override = null,
+		bool $exit_after_redirect = true
+	): ?array {
+		$is_test_ctx = EntitlementResolver::can_create_test_fixture();
+		if ( ( $manager_override !== null || $channel_override !== null || ! $exit_after_redirect ) && ! $is_test_ctx ) {
+			throw new \LogicException( 'License refresh test overrides are restricted to CLI test execution.' );
+		}
+
 		self::require_settings_capability();
 		check_admin_referer( self::LICENSE_REFRESH_NONCE );
 
-		$result      = LicenseManager::create_default()->refresh_status();
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : 'GET';
+		if ( $method !== 'POST' ) {
+			wp_die(
+				esc_html__( 'Method not allowed. Use POST.', 'archondigital-autoblog' ),
+				esc_html__( 'Method Not Allowed', 'archondigital-autoblog' ),
+				array( 'response' => 405 )
+			);
+		}
+
+		$channel = self::resolve_validated_channel( $channel_override, $is_test_ctx );
+		if ( $channel === null ) {
+			return self::reject_invalid_channel_post( $exit_after_redirect, $is_test_ctx );
+		}
+
+		$manager      = ( $manager_override !== null && $is_test_ctx )
+			? $manager_override
+			: LicenseManager::create_default();
+		$current      = $manager->current_state();
+		$cur_provider = LicenseStatus::migrate_legacy_provider( (string) ( $current['provider'] ?? LicenseStatus::PROVIDER_NONE ) );
+
+		if ( $cur_provider === LicenseStatus::PROVIDER_FREEMIUS && $channel !== UpdateGuard::CHANNEL_GLOBAL_PRO ) {
+			$notice_type    = 'error';
+			$notice_message = __( 'Freemius license refresh is only available on the Global Pro distribution channel.', 'archondigital-autoblog' );
+			self::store_license_notice( $notice_type, $notice_message );
+
+			if ( ! $exit_after_redirect && $is_test_ctx ) {
+				return array(
+					'notice_type' => $notice_type,
+					'message'     => $notice_message,
+					'result'      => null,
+				);
+			}
+
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
+			exit;
+		}
+
+		if ( $cur_provider === LicenseStatus::PROVIDER_ARCHONDIGITAL && $channel !== UpdateGuard::CHANNEL_INDONESIA_PRO ) {
+			$notice_type    = 'error';
+			$notice_message = __( 'ArchonDigital license refresh is only available on the Indonesia Pro distribution channel.', 'archondigital-autoblog' );
+			self::store_license_notice( $notice_type, $notice_message );
+
+			if ( ! $exit_after_redirect && $is_test_ctx ) {
+				return array(
+					'notice_type' => $notice_type,
+					'message'     => $notice_message,
+					'result'      => null,
+				);
+			}
+
+			wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
+			exit;
+		}
+
+		$result      = $manager->refresh_status();
 		$notice_type = ! empty( $result['ok'] )
 			? ( ! empty( $result['token_storage_warning'] ) ? 'warning' : 'success' )
 			: ( (string) ( $result['status'] ?? '' ) === LicenseStatus::DEACTIVATION_PENDING ? 'warning' : 'error' );
 
-		self::store_license_notice(
-			$notice_type,
-			(string) ( $result['message'] ?? __( 'License status refreshed.', 'archondigital-autoblog' ) )
-		);
+		$notice_message = (string) ( $result['message'] ?? __( 'License status refreshed.', 'archondigital-autoblog' ) );
+		self::store_license_notice( $notice_type, $notice_message );
+
+		if ( ! $exit_after_redirect && $is_test_ctx ) {
+			return array(
+				'notice_type' => $notice_type,
+				'message'     => $notice_message,
+				'result'      => $result,
+			);
+		}
 
 		wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
 		exit;
+	}
+
+	/**
+	 * User-initiated POST handler to start the 30-day cardless Freemius Native Trial (`manage_adab_settings` required).
+	 *
+	 * Accepts zero declared parameters so WordPress hook dispatch never triggers a TypeError.
+	 */
+	public static function handle_start_trial(): void {
+		self::dispatch_start_trial();
+	}
+
+	/**
+	 * Execute the trial start POST flow with optional CLI-only test service override.
+	 *
+	 * @return array<string,mixed>|null Notice summary returned only when CLI tests request no exit.
+	 * @throws \LogicException Outside CLI test execution when test overrides are supplied.
+	 */
+	public static function dispatch_start_trial(
+		?FreemiusTrialService $service_override = null,
+		?string $channel_override = null,
+		bool $exit_after_redirect = true
+	): ?array {
+		$is_test_ctx = EntitlementResolver::can_create_test_fixture();
+		if ( ( $service_override !== null || $channel_override !== null || ! $exit_after_redirect ) && ! $is_test_ctx ) {
+			throw new \LogicException( 'Trial start test overrides are restricted to CLI test execution.' );
+		}
+
+		self::require_settings_capability();
+
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( (string) $_SERVER['REQUEST_METHOD'] ) : 'GET';
+		if ( $method !== 'POST' ) {
+			wp_die(
+				esc_html__( 'Method not allowed. Use POST.', 'archondigital-autoblog' ),
+				esc_html__( 'Method Not Allowed', 'archondigital-autoblog' ),
+				array( 'response' => 405 )
+			);
+		}
+
+		check_admin_referer( self::LICENSE_START_TRIAL_NONCE );
+
+		$channel = self::resolve_validated_channel( $channel_override, $is_test_ctx );
+		if ( $channel === null ) {
+			return self::reject_invalid_channel_post( $exit_after_redirect, $is_test_ctx );
+		}
+
+		$service = ( $service_override !== null && $is_test_ctx )
+			? $service_override
+			: ( ( $channel_override !== null && $is_test_ctx )
+				? new FreemiusTrialService( null, null, null, null, $channel )
+				: new FreemiusTrialService() );
+
+		$result = $service->request_trial();
+		if ( ! empty( $result['ok'] ) ) {
+			$notice_type = 'success';
+		} elseif ( (string) ( $result['reason'] ?? '' ) === 'trial_start_in_progress' ) {
+			$notice_type = 'warning';
+		} else {
+			$notice_type = 'error';
+		}
+
+		$notice_message = (string) ( $result['message'] ?? __( 'Trial request finished.', 'archondigital-autoblog' ) );
+		self::store_license_notice( $notice_type, $notice_message );
+
+		if ( ! $exit_after_redirect && $is_test_ctx ) {
+			return array(
+				'notice_type' => $notice_type,
+				'message'     => $notice_message,
+				'result'      => $result,
+			);
+		}
+
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::LICENSE_SLUG ) );
+		exit;
+	}
+
+	private static function resolve_validated_channel( ?string $channel_override, bool $is_test_ctx ): ?string {
+		$effective_override = ( $channel_override !== null && $is_test_ctx ) ? $channel_override : null;
+		if ( ! UpdateGuard::is_valid_distribution_channel( $effective_override ) ) {
+			return null;
+		}
+
+		return UpdateGuard::distribution_channel( $effective_override );
+	}
+
+	/**
+	 * Reject license/trial POST submissions when `ADAB_DISTRIBUTION_CHANNEL` is invalid/malformed,
+	 * preserving all stored license state and encrypted credentials.
+	 *
+	 * @return array<string,mixed>|null
+	 */
+	private static function reject_invalid_channel_post( bool $exit_after_redirect, bool $is_test_ctx ): ?array {
+		$notice_message = __( 'Invalid distribution channel configuration. License operations are disabled until ADAB_DISTRIBUTION_CHANNEL is set to global_pro, indonesia_pro, or wp_org_free.', 'archondigital-autoblog' );
+		self::store_license_notice( 'error', $notice_message );
+
+		Logger::warning(
+			'license',
+			'Rejected license admin POST action because distribution channel configuration is invalid.'
+		);
+
+		if ( ! $exit_after_redirect && $is_test_ctx ) {
+			return array(
+				'notice_type' => 'error',
+				'http_status' => 400,
+				'message'     => $notice_message,
+				'result'      => null,
+			);
+		}
+
+		wp_die(
+			esc_html( $notice_message ),
+			esc_html__( 'Invalid Distribution Channel', 'archondigital-autoblog' ),
+			array( 'response' => 400 )
+		);
 	}
 
 	/**
@@ -1535,6 +2287,14 @@ final class Admin {
 	}
 
 	/**
+	 * Per-user one-shot transient key for Prompt Studio feedback.
+	 */
+	public static function prompt_studio_notice_key(): string {
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+		return 'adab_ps_notice_' . $user_id;
+	}
+
+	/**
 	 * Per-user one-shot transient key for Generate Article feedback.
 	 */
 	public static function generate_notice_key(): string {
@@ -1602,6 +2362,19 @@ final class Admin {
 		if ( function_exists( 'set_transient' ) ) {
 			set_transient(
 				self::providers_notice_key(),
+				array(
+					'type'    => $type,
+					'message' => $message,
+				),
+				60
+			);
+		}
+	}
+
+	private static function store_prompt_studio_notice( string $type, string $message ): void {
+		if ( function_exists( 'set_transient' ) ) {
+			set_transient(
+				self::prompt_studio_notice_key(),
 				array(
 					'type'    => $type,
 					'message' => $message,
@@ -1708,6 +2481,7 @@ final class Admin {
 					|| strpos( (string) $screen->id, self::PROVIDERS_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::GENERATE_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::BULK_SLUG ) !== false
+					|| strpos( (string) $screen->id, self::ARTICLES_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::PUBLISHING_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::SEO_SLUG ) !== false
 					|| strpos( (string) $screen->id, self::LICENSE_SLUG ) !== false;
@@ -1720,6 +2494,7 @@ final class Admin {
 				|| $page === self::PROVIDERS_SLUG
 				|| $page === self::GENERATE_SLUG
 				|| $page === self::BULK_SLUG
+				|| $page === self::ARTICLES_SLUG
 				|| $page === self::PUBLISHING_SLUG
 				|| $page === self::SEO_SLUG
 				|| $page === self::LICENSE_SLUG;

@@ -305,6 +305,49 @@ final class Installer {
 	}
 
 	/**
+	 * Upgrade to schema v8 by creating `adab_prompts` and `adab_prompt_versions`
+	 * for Stage 9.10 Prompt Studio & Approval Workflow. Idempotent via dbDelta();
+	 * preserves all Stage 1-7 tables and existing rows.
+	 *
+	 * @return string[] Human-readable dbDelta result messages.
+	 * @throws \RuntimeException When the database layer reports an error.
+	 */
+	public static function install_schema_v8(): array {
+		if ( ! function_exists( 'dbDelta' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		}
+
+		global $wpdb;
+		$collate = Database::charset_collate();
+		$tables  = array(
+			'prompts'         => self::schema_v8_prompts(),
+			'prompt_versions' => self::schema_v8_prompt_versions(),
+		);
+
+		$sql = array();
+		foreach ( $tables as $short => $columns ) {
+			$table = Database::table_name( $short );
+			$lines = array();
+			foreach ( $columns as $line ) {
+				$lines[] = '  ' . $line;
+			}
+			$sql[] = "CREATE TABLE {$table} (\n" . implode( ",\n", $lines ) . "\n) ENGINE=InnoDB {$collate};";
+		}
+
+		$result = dbDelta( $sql );
+
+		if ( $wpdb->last_error ) {
+			$message          = $wpdb->last_error;
+			$wpdb->last_error = '';
+			throw new \RuntimeException( 'dbDelta v8 failed: ' . $message );
+		}
+
+		self::ensure_innodb();
+
+		return is_array( $result ) ? $result : array();
+	}
+
+	/**
 	 * Safety net: force InnoDB on any plugin table whose engine drifted
 	 * (dbDelta preserves engines on ALTER, but a table pre-created by
 	 * other means could differ). Runs only during install/migration.
@@ -735,6 +778,71 @@ final class Installer {
 			'KEY idx_seo_post_created (post_id, created_at)',
 			'KEY idx_seo_user_created (user_id, created_at)',
 			'KEY idx_seo_content_hash (content_hash)',
+		);
+	}
+
+	/**
+	 * Schema v8 definition for `prompts` (Stage 9.10 Prompt Studio records).
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v8_prompts(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'user_id BIGINT UNSIGNED NOT NULL DEFAULT 0',
+			"workflow_scope VARCHAR(16) NOT NULL DEFAULT 'single'",
+			'title VARCHAR(191) NOT NULL',
+			'topic VARCHAR(200) NOT NULL',
+			'keyword VARCHAR(120) NOT NULL',
+			"language VARCHAR(16) NOT NULL DEFAULT 'id'",
+			"style VARCHAR(32) NOT NULL DEFAULT 'informative'",
+			'audience VARCHAR(120) NULL',
+			"search_intent VARCHAR(32) NOT NULL DEFAULT 'informational'",
+			"generation_mode VARCHAR(32) NOT NULL DEFAULT 'ai_only'",
+			"length_preset VARCHAR(32) NOT NULL DEFAULT 'medium'",
+			'min_words INT UNSIGNED NOT NULL DEFAULT 900',
+			'max_words INT UNSIGNED NOT NULL DEFAULT 1200',
+			'min_chars INT UNSIGNED NULL',
+			'max_chars INT UNSIGNED NULL',
+			'requirements_json LONGTEXT NULL',
+			"status VARCHAR(24) NOT NULL DEFAULT 'draft'",
+			'current_version INT UNSIGNED NOT NULL DEFAULT 1',
+			'approved_version INT UNSIGNED NULL',
+			'approved_snapshot_hash CHAR(64) NULL',
+			'approved_snapshot_json LONGTEXT NULL',
+			'approved_by BIGINT UNSIGNED NULL',
+			'approved_at DATETIME NULL',
+			'created_at DATETIME NOT NULL',
+			'updated_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'KEY idx_prompts_user_status (user_id, status)',
+			'KEY idx_prompts_scope_status (workflow_scope, status)',
+			'KEY idx_prompts_updated (updated_at)',
+		);
+	}
+
+	/**
+	 * Schema v8 definition for `prompt_versions` (immutable version history).
+	 *
+	 * @return string[]
+	 */
+	private static function schema_v8_prompt_versions(): array {
+		return array(
+			'id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT',
+			'prompt_id BIGINT UNSIGNED NOT NULL',
+			'version_number INT UNSIGNED NOT NULL',
+			"source VARCHAR(24) NOT NULL DEFAULT 'deterministic'",
+			'system_prompt LONGTEXT NOT NULL',
+			'user_prompt LONGTEXT NOT NULL',
+			'combined_preview LONGTEXT NOT NULL',
+			'change_note VARCHAR(255) NULL',
+			'content_hash CHAR(64) NOT NULL',
+			'is_approved_snapshot TINYINT(1) NOT NULL DEFAULT 0',
+			'created_by BIGINT UNSIGNED NOT NULL DEFAULT 0',
+			'created_at DATETIME NOT NULL',
+			'PRIMARY KEY  (id)',
+			'UNIQUE KEY uq_prompt_version (prompt_id, version_number)',
+			'KEY idx_prompt_versions_hash (content_hash)',
 		);
 	}
 

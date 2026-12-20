@@ -1,0 +1,458 @@
+<!DOCTYPE html><html lang="id"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>License &amp; Plan — ArchonDigital AutoBlog</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'deep-navy': '#000E20',
+        'primary-navy': '#10243B',
+        'electric-cyan': '#29D5E8',
+        'pure-white': '#FFFFFF',
+        'wp-sidebar': '#1D2327',
+        'wp-sidebar-active': '#2271B1',
+        'light-primary': '#000E20',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#10243B',
+        'light-on-primary-container': '#D3E4FF',
+        'light-secondary': '#006973',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#CEF8FF',
+        'light-on-secondary-container': '#00363C',
+        'light-surface': '#F3F6FA',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#EEF1F5',
+        'light-surface-container': '#E5E8EC',
+        'light-surface-container-high': '#E0E3E7',
+        'light-on-surface': '#181C1F',
+        'light-on-surface-variant': '#44474D',
+        'light-outline': '#6E7178',
+        'light-outline-variant': '#C4C6CD',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-success': '#006D30',
+        'light-on-success': '#FFFFFF',
+        'light-success-container': '#C5FFCA',
+        'light-on-success-container': '#00210A',
+        'light-warning': '#9B4500',
+        'light-on-warning': '#FFFFFF',
+        'light-warning-container': '#FFDBCA',
+        'light-on-warning-container': '#331200',
+        'light-info': '#006398',
+        'light-on-info': '#FFFFFF',
+        'light-info-container': '#CCE5FF',
+        'light-on-info-container': '#001D31',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Manrope"', 'sans-serif'],
+        'headline': ['"Manrope"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+
+  <!-- WordPress Top Admin Bar -->
+  <header class="bg-wp-sidebar text-pure-white h-10 px-gutter-md flex items-center justify-between border-b border-primary-navy sticky top-0 z-30">
+    <div class="flex items-center gap-gutter-md">
+      <button type="button" id="mobile-nav-toggle" aria-label="Buka menu navigasi" aria-expanded="false" class="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded text-pure-white hover:bg-primary-navy cursor-pointer">
+        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">menu</span>
+      </button>
+      <div class="flex items-center gap-gutter-sm">
+        <span class="material-symbols-outlined text-[18px] text-electric-cyan" aria-hidden="true">language</span>
+        <span data-design-text-token="label-lg" class="font-label text-label-lg text-pure-white">Toko &amp; Blog Nusantara</span>
+      </div>
+      <a href="../buat-artikel/BuatArtikel.html" class="hidden sm:inline-flex items-center gap-1 text-light-surface-container-high hover:text-electric-cyan font-body text-body-sm">
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
+        <span data-design-text-token="body-sm">Baru</span>
+      </a>
+    </div>
+    <div class="flex items-center gap-gutter-sm">
+      <span data-design-text-token="body-sm" class="hidden sm:inline font-body text-body-sm text-light-surface-container-high">Halo, Budi Santoso</span>
+      <span class="w-6 h-6 rounded-full bg-primary-navy border border-electric-cyan flex items-center justify-center font-label text-label-sm text-pure-white" aria-hidden="true">BS</span>
+    </div>
+  </header>
+
+  <div class="min-h-[1024px] flex flex-col lg:flex-row bg-light-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- WordPress Left Admin Sidebar -->
+    <aside id="wp-admin-sidebar" class="w-full lg:w-56 bg-wp-sidebar text-pure-white shrink-0 hidden lg:flex flex-col justify-between border-r border-primary-navy">
+      <nav aria-label="Navigasi WordPress Admin" class="py-gutter-sm flex flex-col gap-gutter-xs">
+        <a href="#wp-dasbor" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy font-body text-body-sm">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">dashboard</span>
+          <span data-design-text-token="body-sm">Dasbor</span>
+        </a>
+        <a href="#wp-pos" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy font-body text-body-sm">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">push_pin</span>
+          <span data-design-text-token="body-sm">Pos</span>
+        </a>
+        <a href="#wp-media" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy font-body text-body-sm">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">perm_media</span>
+          <span data-design-text-token="body-sm">Media</span>
+        </a>
+        <a href="#wp-laman" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy font-body text-body-sm">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">description</span>
+          <span data-design-text-token="body-sm">Laman</span>
+        </a>
+
+        <div class="mt-gutter-sm bg-deep-navy border-y border-primary-navy py-gutter-sm">
+          <div class="px-gutter-md pb-gutter-sm flex items-center gap-gutter-sm">
+            <span class="w-2 h-2 rounded-full bg-electric-cyan shrink-0" aria-hidden="true"></span>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-pure-white">ArchonDigital AutoBlog</span>
+          </div>
+          <div class="flex flex-col">
+            <a href="../dashboard/Dashboard.html" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">space_dashboard</span>
+              <span data-design-text-token="body-sm">Dashboard</span>
+            </a>
+            <a href="../buat-artikel/BuatArtikel.html" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">edit_square</span>
+              <span data-design-text-token="body-sm">Buat Artikel</span>
+            </a>
+            <a href="../bulk-generation/BulkGeneration.html" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">playlist_add</span>
+              <span data-design-text-token="body-sm">Bulk Generation</span>
+            </a>
+            <a href="../artikel/Artikel.html" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">library_books</span>
+              <span data-design-text-token="body-sm">Artikel</span>
+            </a>
+            <a href="../publishing/Publishing.html" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">event_upcoming</span>
+              <span data-design-text-token="body-sm">Publishing</span>
+            </a>
+            <a href="../seo-intelligence/SeoIntelligence.html" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">query_stats</span>
+              <span data-design-text-token="body-sm">SEO Intelligence</span>
+            </a>
+            <a href="../ai-providers/AiProviders.html" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">smart_toy</span>
+              <span data-design-text-token="body-sm">AI Providers</span>
+            </a>
+            <a href="../license/License.html" aria-current="page" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm bg-primary-navy text-pure-white border-l-2 border-electric-cyan font-label text-label-md">
+              <span class="material-symbols-outlined text-[18px] text-electric-cyan" aria-hidden="true">verified_user</span>
+              <span data-design-text-token="label-md">License</span>
+            </a>
+            <a href="../ai-providers/AiProviders.html#pengaturan" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy hover:text-pure-white font-body text-body-sm">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">tune</span>
+              <span data-design-text-token="body-sm">Settings</span>
+            </a>
+          </div>
+        </div>
+
+        <a href="#wp-tampilan" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy font-body text-body-sm mt-gutter-sm">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">palette</span>
+          <span data-design-text-token="body-sm">Tampilan</span>
+        </a>
+        <a href="#wp-plugin" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy font-body text-body-sm">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">extension</span>
+          <span data-design-text-token="body-sm">Plugin</span>
+        </a>
+        <a href="#wp-pengaturan" class="px-gutter-md py-gutter-sm flex items-center gap-gutter-sm text-light-surface-container-high hover:bg-primary-navy font-body text-body-sm">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">settings</span>
+          <span data-design-text-token="body-sm">Pengaturan</span>
+        </a>
+      </nav>
+      <div class="px-gutter-md py-gutter-md border-t border-primary-navy hidden lg:block">
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-surface-container-high">v2.4.1 • WP 6.7</span>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="flex-1 min-w-0 p-gutter-md lg:p-gutter-lg max-w-[1280px]">
+      <nav aria-label="Breadcrumb" class="mb-gutter-sm flex items-center gap-gutter-xs font-body text-body-sm text-light-on-surface-variant">
+        <span data-design-text-token="body-sm">ArchonDigital AutoBlog</span>
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">chevron_right</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">License &amp; Plan</span>
+      </nav>
+
+      <header class="mb-gutter-md flex flex-col lg:flex-row lg:items-center lg:justify-between gap-gutter-md">
+        <div>
+          <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface">Lisensi &amp; Paket Langganan</h1>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant mt-gutter-xs">
+            Pantau status lisensi, kuota aktivasi situs, dan sinkronisasi kanal distribusi plugin Anda secara transparan.
+          </p>
+        </div>
+
+        <!-- Distribution Channel Switcher (strictly separated) -->
+        <div class="flex items-center gap-gutter-xs bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-xs" role="tablist" aria-label="Kanal Distribusi">
+          <button type="button" data-channel="woo" class="px-gutter-md py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer">Kanal Indonesia (WooCommerce)</button>
+          <button type="button" data-channel="freemius" class="px-gutter-md py-1.5 rounded text-light-on-surface-variant hover:bg-light-surface-container-low font-label text-label-sm cursor-pointer">Kanal Global (Freemius)</button>
+        </div>
+      </header>
+
+      <!-- License State Previewer -->
+      <section class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md mb-gutter-lg">
+        <div data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant mb-gutter-xs">Pratinjau Status Lisensi (9 Kondisi Resmi):</div>
+        <div class="flex flex-wrap gap-gutter-xs">
+          <button type="button" data-lic-state="active" class="px-gutter-sm py-1 rounded bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer">Active Premium</button>
+          <button type="button" data-lic-state="free" class="px-gutter-sm py-1 rounded border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm cursor-pointer">Free</button>
+          <button type="button" data-lic-state="trial" class="px-gutter-sm py-1 rounded border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm cursor-pointer">Trial Active</button>
+          <button type="button" data-lic-state="pending" class="px-gutter-sm py-1 rounded border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm cursor-pointer">Pending</button>
+          <button type="button" data-lic-state="grace" class="px-gutter-sm py-1 rounded border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm cursor-pointer">Grace Period</button>
+          <button type="button" data-lic-state="expired" class="px-gutter-sm py-1 rounded border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm cursor-pointer">Expired</button>
+          <button type="button" data-lic-state="revoked" class="px-gutter-sm py-1 rounded border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm cursor-pointer">Revoked</button>
+          <button type="button" data-lic-state="offline" class="px-gutter-sm py-1 rounded border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm cursor-pointer">Offline / Verifikasi</button>
+          <button type="button" data-lic-state="deactivated" class="px-gutter-sm py-1 rounded border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm cursor-pointer">Deactivated</button>
+        </div>
+      </section>
+
+      <!-- Main License Card -->
+      <div class="grid grid-cols-1 xl:grid-cols-3 gap-gutter-lg items-start">
+        <section class="xl:col-span-2 bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="flex flex-wrap items-start justify-between gap-gutter-md border-b border-light-outline-variant pb-gutter-md">
+            <div>
+              <div data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant" id="lic-edition">Edisi: ArchonDigital AutoBlog Pro • Kanal Indonesia WooCommerce</div>
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface mt-gutter-xs" id="lic-plan">Paket Pro Bisnis (3 Situs)</h2>
+            </div>
+            <span id="lic-badge" class="inline-flex items-center gap-1.5 px-gutter-md py-1 rounded-full bg-light-success-container text-light-on-success-container">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md">Active Premium</span>
+            </span>
+          </header>
+
+          <div id="lic-alert" hidden class="p-gutter-md rounded border border-light-outline-variant bg-light-warning-container text-light-on-warning-container font-body text-body-sm">
+            Informasi status lisensi.
+          </div>
+
+          <!-- Metadata Grid -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-gutter-md bg-light-surface-container-low rounded p-gutter-md">
+            <div>
+              <div data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Penggunaan Aktivasi</div>
+              <div data-design-text-token="mono-md" class="font-mono text-mono-md text-light-on-surface tabular-nums mt-0.5" id="lic-usage">1 / 3 situs aktif</div>
+            </div>
+            <div>
+              <div data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Masa Berlaku / Uji Coba</div>
+              <div data-design-text-token="mono-md" class="font-mono text-mono-md text-light-on-surface tabular-nums mt-0.5" id="lic-expiry">Berakhir: 19 Des 2027</div>
+            </div>
+            <div>
+              <div data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Koneksi Penyedia AI</div>
+              <div data-design-text-token="label-md" class="font-label text-label-md text-light-success mt-0.5">OpenAI Terhubung</div>
+            </div>
+          </div>
+
+          <!-- WooCommerce Channel Controls (shown only in WooCommerce channel) -->
+          <div id="channel-woo" class="flex flex-col gap-gutter-md pt-gutter-sm">
+            <label class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Kunci Lisensi WooCommerce Indonesia</span>
+              <input type="text" readonly value="ADAB-ID-••••-••••-9F2A" class="w-full rounded border border-light-outline-variant bg-light-surface-container-low font-mono text-mono-md px-gutter-md py-gutter-sm">
+            </label>
+            <div class="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant">
+              <a href="#akun-woo" class="font-label text-label-md text-light-secondary hover:text-light-primary">Kelola Akun &amp; Perpanjangan (WooCommerce)</a>
+              <div class="flex flex-wrap items-center gap-gutter-sm">
+                <button type="button" class="inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-primary hover:bg-light-surface-container-low font-label text-label-md cursor-pointer">
+                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">sync</span>
+                  <span data-design-text-token="label-md">Segarkan Status</span>
+                </button>
+                <button type="button" id="disconnect-btn" class="inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm rounded bg-light-error text-light-on-error hover:bg-light-on-error-container font-label text-label-md cursor-pointer">
+                  <span data-design-text-token="label-md">Putuskan Lisensi</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Freemius Channel Controls (shown only in Freemius channel) -->
+          <div id="channel-freemius" hidden class="flex flex-col gap-gutter-md pt-gutter-sm">
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">
+              Lisensi dikelola melalui portal akun <strong>Freemius Global</strong>. Sinkronisasi dilakukan langsung dengan server lisensi Freemius.
+            </p>
+            <div class="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant">
+              <a href="#akun-freemius" class="font-label text-label-md text-light-secondary hover:text-light-primary">Buka Portal Akun Freemius</a>
+              <button type="button" class="inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm rounded bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">sync</span>
+                <span data-design-text-token="label-md">Sinkronisasi Freemius</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right: Feature Availability Summary -->
+        <aside class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+          <h2 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">Ketersediaan Fitur</h2>
+          <ul class="flex flex-col gap-gutter-sm font-body text-body-sm">
+            <li class="flex items-center justify-between">
+              <span class="text-light-on-surface">Pembuatan Artikel Tunggal</span>
+              <span class="font-label text-label-sm text-light-success">Tersedia</span>
+            </li>
+            <li class="flex items-center justify-between">
+              <span class="text-light-on-surface">Pembuatan Massal (maks. 50)</span>
+              <span class="font-label text-label-sm text-light-success">Tersedia</span>
+            </li>
+            <li class="flex items-center justify-between">
+              <span class="text-light-on-surface">Riset Web Tavily</span>
+              <span class="font-label text-label-sm text-light-success">Tersedia</span>
+            </li>
+            <li class="flex items-center justify-between">
+              <span class="text-light-on-surface">SEO Intelligence &amp; Rekomendasi</span>
+              <span class="font-label text-label-sm text-light-success">Tersedia</span>
+            </li>
+          </ul>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <!-- Disconnect Confirmation Modal -->
+  <div id="disconnect-modal" hidden class="fixed inset-0 z-50 bg-deep-navy/60 flex items-center justify-center p-gutter-md" role="dialog" aria-modal="true" aria-labelledby="disconnect-title">
+    <div class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md max-w-md w-full p-gutter-lg flex flex-col gap-gutter-md">
+      <h2 id="disconnect-title" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Putuskan Lisensi Situs Ini?</h2>
+      <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">
+        Situs ini akan dilepaskan dari kuota aktivasi Anda dan kembali ke mode gratis hingga kunci lisensi diaktifkan kembali.
+      </p>
+      <div class="flex items-center justify-end gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant">
+        <button type="button" id="cancel-disconnect" class="px-gutter-md py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-label text-label-md cursor-pointer">Batal</button>
+        <button type="button" id="confirm-disconnect" class="px-gutter-md py-gutter-sm rounded bg-light-error text-light-on-error font-label text-label-md cursor-pointer">Ya, Putuskan</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var toggle = document.getElementById('mobile-nav-toggle');
+      var sidebar = document.getElementById('wp-admin-sidebar');
+      if (toggle && sidebar) {
+        toggle.addEventListener('click', function () {
+          var isHidden = sidebar.classList.contains('hidden');
+          sidebar.classList.toggle('hidden', !isHidden);
+          sidebar.classList.toggle('flex', isHidden);
+          toggle.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
+        });
+      }
+
+      var chBtns = document.querySelectorAll('[data-channel]');
+      var wooBox = document.getElementById('channel-woo');
+      var freemiusBox = document.getElementById('channel-freemius');
+      var licEdition = document.getElementById('lic-edition');
+      chBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var ch = btn.getAttribute('data-channel');
+          chBtns.forEach(function (b) {
+            b.className = 'px-gutter-md py-1.5 rounded text-light-on-surface-variant hover:bg-light-surface-container-low font-label text-label-sm cursor-pointer';
+          });
+          btn.className = 'px-gutter-md py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer';
+          wooBox.hidden = ch !== 'woo';
+          freemiusBox.hidden = ch !== 'freemius';
+          licEdition.textContent = ch === 'woo'
+            ? 'Edisi: ArchonDigital AutoBlog Pro • Kanal Indonesia WooCommerce'
+            : 'Edisi: ArchonDigital AutoBlog Pro • Kanal Global Freemius';
+        });
+      });
+
+      var states = {
+        active: { label: 'Active Premium', cls: 'bg-light-success-container text-light-on-success-container', plan: 'Paket Pro Bisnis (3 Situs)', usage: '1 / 3 situs aktif', exp: 'Berakhir: 19 Des 2027', alert: '' },
+        free: { label: 'Free', cls: 'bg-light-surface-container text-light-on-surface-variant', plan: 'Paket Gratis (Fitur Dasar)', usage: '1 / 1 situs', exp: 'Tanpa masa kedaluwarsa', alert: '' },
+        trial: { label: 'Trial Active', cls: 'bg-light-info-container text-light-on-info-container', plan: 'Uji Coba Pro (14 Hari)', usage: '1 / 1 situs uji coba', exp: 'Sisa waktu: 9 hari lagi', alert: 'Anda sedang dalam masa uji coba gratis fitur Pro.' },
+        pending: { label: 'Pending', cls: 'bg-light-warning-container text-light-on-warning-container', plan: 'Menunggu Aktivasi', usage: '0 / 3 situs aktif', exp: 'Menunggu konfirmasi server', alert: 'Verifikasi lisensi sedang diproses. Klik Segarkan Status beberapa saat lagi.' },
+        grace: { label: 'Grace Period', cls: 'bg-light-warning-container text-light-on-warning-container', plan: 'Paket Pro Bisnis (Masa Tenggang)', usage: '1 / 3 situs aktif', exp: 'Masa tenggang hingga 26 Des 2026', alert: 'Perpanjangan diperlukan agar fitur Pro tidak dinonaktifkan.' },
+        expired: { label: 'Expired', cls: 'bg-light-error-container text-light-on-error-container', plan: 'Paket Pro Bisnis (Kedaluwarsa)', usage: '1 / 3 situs', exp: 'Berakhir pada 10 Des 2026', alert: 'Lisensi telah kedaluwarsa. Perpanjang paket untuk melanjutkan fitur Pro.' },
+        revoked: { label: 'Revoked', cls: 'bg-light-error-container text-light-on-error-container', plan: 'Lisensi Dicabut', usage: '0 / 0 situs', exp: 'Tidak berlaku', alert: 'Kunci lisensi ini telah dicabut oleh sistem distribusi.' },
+        offline: { label: 'Offline / Verifikasi Diperlukan', cls: 'bg-light-warning-container text-light-on-warning-container', plan: 'Paket Pro Bisnis', usage: '1 / 3 situs', exp: 'Terakhir diverifikasi 14 hari lalu', alert: 'Server situs tidak dapat menghubungi server lisensi. Periksa koneksi keluar HTTPS Anda.' },
+        deactivated: { label: 'Deactivated', cls: 'bg-light-surface-container text-light-on-surface-variant', plan: 'Lisensi Dinonaktifkan', usage: '0 / 3 situs aktif', exp: 'Tidak aktif di situs ini', alert: 'Lisensi telah diputuskan dari situs ini.' }
+      };
+
+      var licBtns = document.querySelectorAll('[data-lic-state]');
+      var licBadge = document.getElementById('lic-badge');
+      var licPlan = document.getElementById('lic-plan');
+      var licUsage = document.getElementById('lic-usage');
+      var licExpiry = document.getElementById('lic-expiry');
+      var licAlert = document.getElementById('lic-alert');
+
+      licBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var key = btn.getAttribute('data-lic-state');
+          var s = states[key];
+          licBtns.forEach(function (b) {
+            b.className = 'px-gutter-sm py-1 rounded border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm cursor-pointer';
+          });
+          btn.className = 'px-gutter-sm py-1 rounded bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer';
+          licBadge.className = 'inline-flex items-center gap-1.5 px-gutter-md py-1 rounded-full ' + s.cls;
+          licBadge.innerHTML = '<span data-design-text-token="label-md" class="font-label text-label-md">' + s.label + '</span>';
+          licPlan.textContent = s.plan;
+          licUsage.textContent = s.usage;
+          licExpiry.textContent = s.exp;
+          if (s.alert) {
+            licAlert.hidden = false;
+            licAlert.textContent = s.alert;
+          } else {
+            licAlert.hidden = true;
+          }
+        });
+      });
+
+      var dModal = document.getElementById('disconnect-modal');
+      var dBtn = document.getElementById('disconnect-btn');
+      var cBtn = document.getElementById('cancel-disconnect');
+      var okBtn = document.getElementById('confirm-disconnect');
+      if (dBtn && dModal) dBtn.addEventListener('click', function () { dModal.hidden = false; });
+      if (cBtn && dModal) cBtn.addEventListener('click', function () { dModal.hidden = true; });
+      if (okBtn && dModal) okBtn.addEventListener('click', function () { dModal.hidden = true; });
+    })();
+  </script>
+
+
+</body></html>

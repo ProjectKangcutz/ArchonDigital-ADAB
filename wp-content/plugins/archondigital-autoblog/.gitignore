@@ -39,4 +39,3 @@ Thumbs.db
 
 # Dependency & build directories
 node_modules/
-vendor/

@@ -124,7 +124,8 @@ final class LicenseCronScheduler {
 		?LicenseManager $manager = null,
 		?LicenseRepository $repository = null,
 		?SecretManager $secrets = null,
-		?callable $clock = null
+		?callable $clock = null,
+		?string $channel_override = null
 	): array {
 		$now_ts = $clock !== null ? (int) call_user_func( $clock ) : time();
 		$repo   = $repository ?? new LicenseRepository();
@@ -178,6 +179,33 @@ final class LicenseCronScheduler {
 						'ok'         => false,
 						'outcome'    => 'skipped_missing_token',
 						'error_code' => LicenseStatus::ERROR_UNVERIFIED_ENTITLEMENT,
+					);
+				}
+			}
+
+			if ( $provider === LicenseStatus::PROVIDER_FREEMIUS ) {
+				$fs_provider = $manager !== null ? ( $manager->providers()[ LicenseStatus::PROVIDER_FREEMIUS ] ?? null ) : null;
+				if ( $channel_override !== null && EntitlementResolver::can_create_test_fixture() ) {
+					$fs_channel = UpdateGuard::distribution_channel( $channel_override );
+				} elseif ( $fs_provider instanceof \ArchonDigital\AutoBlog\License\Providers\FreemiusLicenseProvider ) {
+					$fs_channel = $fs_provider->effective_channel();
+				} else {
+					$fs_channel = UpdateGuard::distribution_channel();
+				}
+
+				if ( $fs_channel === '' ) {
+					return array(
+						'ok'         => false,
+						'outcome'    => 'skipped_channel_invalid',
+						'error_code' => LicenseStatus::ERROR_PROVIDER_UNAVAILABLE,
+					);
+				}
+
+				if ( $fs_channel !== UpdateGuard::CHANNEL_GLOBAL_PRO ) {
+					return array(
+						'ok'         => false,
+						'outcome'    => 'skipped_channel_isolated',
+						'error_code' => LicenseStatus::ERROR_PROVIDER_UNAVAILABLE,
 					);
 				}
 			}

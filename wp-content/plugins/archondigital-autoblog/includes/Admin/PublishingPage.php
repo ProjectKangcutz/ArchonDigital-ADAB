@@ -34,7 +34,16 @@ defined( 'ABSPATH' ) || exit;
 
 final class PublishingPage {
 
-	public static function render(): void {
+	/**
+	 * Render the Publishing & Scheduling Engine screen.
+	 *
+	 * Accepts an untyped optional parameter so WordPress hook dispatch
+	 * (`WP_Hook::do_action` passing `''` as Argument #1) never triggers a
+	 * PHP 8+ TypeError, while preserving test-only `FeatureManager` injection.
+	 *
+	 * @param FeatureManager|mixed|null $features Optional FeatureManager override for tests.
+	 */
+	public static function render( $features = null ): void {
 		if ( ! Capabilities::can( Capabilities::MANAGE_CONTENT ) ) {
 			echo '<div class="wrap"><p>'
 				. esc_html__( 'You do not have permission to view this page.', 'archondigital-autoblog' )
@@ -42,18 +51,19 @@ final class PublishingPage {
 			return;
 		}
 
-		$features   = new FeatureManager();
+		$features   = ( $features instanceof FeatureManager ) ? $features : new FeatureManager();
 		$pub_active = $features->is_available( 'publishing_workflow' ) && $features->is_available( 'scheduling_automation' );
 
 		if ( ! $pub_active ) {
 			?>
 			<div class="wrap adab-wrap">
-				<header class="adab-hero">
-					<h1><?php echo esc_html__( 'Publishing & Scheduling Engine', 'archondigital-autoblog' ); ?></h1>
-					<p class="adab-hero-sub">
-						<?php echo esc_html__( 'Stage 6 Premium Feature · Manual WordPress Draft remains default on Free', 'archondigital-autoblog' ); ?>
-					</p>
-				</header>
+				<?php
+				Admin::render_hero(
+					__( 'Publishing & Scheduling Engine', 'archondigital-autoblog' ),
+					__( 'Stage 6 Premium Feature · Manual WordPress Draft remains default on Free', 'archondigital-autoblog' ),
+					Admin::PUBLISHING_SLUG
+				);
+				?>
 				<section class="adab-card adab-card--wide">
 					<h2>
 						<?php echo esc_html__( 'Premium Feature Locked', 'archondigital-autoblog' ); ?>
@@ -75,7 +85,7 @@ final class PublishingPage {
 
 		$user_id       = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
 		$can_settings  = Capabilities::can( Capabilities::MANAGE_SETTINGS );
-		$service       = new PublishingService();
+		$service       = new PublishingService( null, null, null, $features );
 		$events_repo   = new PublicationEventRepository();
 		$quality_gate  = new QualityGate();
 		$settings      = PublishingSettings::get();
@@ -130,19 +140,18 @@ final class PublishingPage {
 
 		?>
 		<div class="wrap adab-wrap">
-			<header class="adab-hero">
-				<h1><?php echo esc_html__( 'Publishing & Scheduling Engine', 'archondigital-autoblog' ); ?></h1>
-				<p class="adab-hero-sub">
-					<?php
-					printf(
-						/* translators: %s: active WordPress timezone */
-						esc_html__( 'Stage 6 · Native WordPress Status & Scheduling · Quality Gate Policy v%1$s · Timezone: %2$s', 'archondigital-autoblog' ),
-						esc_html( (string) $settings['policy_version'] ),
-						esc_html( $cron_diag['timezone'] )
-					);
-					?>
-				</p>
-			</header>
+			<?php
+			Admin::render_hero(
+				__( 'Publishing & Scheduling Engine', 'archondigital-autoblog' ),
+				sprintf(
+					/* translators: 1: policy version, 2: active WordPress timezone */
+					__( 'Stage 6 · Native WordPress Status & Scheduling · Quality Gate Policy v%1$s · Timezone: %2$s', 'archondigital-autoblog' ),
+					(string) $settings['policy_version'],
+					$cron_diag['timezone']
+				),
+				Admin::PUBLISHING_SLUG
+			);
+			?>
 
 			<?php if ( is_array( $notice ) && ! empty( $notice['message'] ) ) : ?>
 				<?php
@@ -190,9 +199,16 @@ final class PublishingPage {
 				</h2>
 
 				<?php if ( empty( $articles ) ) : ?>
-					<p class="description">
-						<?php echo esc_html__( 'No AutoBlog articles found yet. Generate a draft first on Generate Article or Bulk Generate.', 'archondigital-autoblog' ); ?>
-					</p>
+					<div class="adab-empty-state">
+						<p class="description">
+							<?php echo esc_html__( 'No AutoBlog articles found yet. Generate a draft first on Generate Article or Bulk Generate.', 'archondigital-autoblog' ); ?>
+						</p>
+						<p>
+							<a class="button button-primary" href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::GENERATE_SLUG ) ); ?>">
+								<?php echo esc_html__( 'Go to Generate Article', 'archondigital-autoblog' ); ?>
+							</a>
+						</p>
+					</div>
 				<?php else : ?>
 					<form method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>" class="adab-inline-form">
 						<input type="hidden" name="page" value="<?php echo esc_attr( Admin::PUBLISHING_SLUG ); ?>" />
@@ -357,7 +373,13 @@ final class PublishingPage {
 											<input type="hidden" name="article_id" value="<?php echo esc_attr( (string) $selected_aid ); ?>" />
 											<input type="hidden" name="pub_action" value="cancel_schedule" />
 											<?php wp_nonce_field( Admin::PUBLISHING_SINGLE_NONCE ); ?>
-											<button type="submit" class="button button-secondary">
+											<button
+												type="submit"
+												class="button button-secondary"
+												data-adab-confirm-title="<?php echo esc_attr__( 'Cancel Schedule', 'archondigital-autoblog' ); ?>"
+												data-adab-confirm-body="<?php echo esc_attr__( 'This will cancel the scheduled publication time and revert the article back to a WordPress Draft.', 'archondigital-autoblog' ); ?>"
+												data-adab-confirm-label="<?php echo esc_attr__( 'Revert to Draft', 'archondigital-autoblog' ); ?>"
+											>
 												<?php echo esc_html__( 'Cancel Schedule (Revert to Draft)', 'archondigital-autoblog' ); ?>
 											</button>
 										</form>
@@ -375,7 +397,13 @@ final class PublishingPage {
 											</label>
 										</p>
 										<p>
-											<button type="submit" class="button button-secondary adab-publish-now-btn">
+											<button
+												type="submit"
+												class="button button-secondary adab-publish-now-btn"
+												data-adab-confirm-title="<?php echo esc_attr__( 'Publish Article Now', 'archondigital-autoblog' ); ?>"
+												data-adab-confirm-body="<?php echo esc_attr__( 'This will immediately publish the article on your WordPress site if all Quality Gate checks pass.', 'archondigital-autoblog' ); ?>"
+												data-adab-confirm-label="<?php echo esc_attr__( 'Publish Immediately', 'archondigital-autoblog' ); ?>"
+											>
 												<?php echo esc_html__( 'Publish Now', 'archondigital-autoblog' ); ?>
 											</button>
 											<?php $edit_url = function_exists( 'get_edit_post_link' ) ? get_edit_post_link( $post_id, 'raw' ) : ''; ?>
@@ -447,40 +475,42 @@ final class PublishingPage {
 							</div>
 						</div>
 
-						<table class="widefat striped adab-usage-table">
-							<thead>
-								<tr>
-									<th><?php echo esc_html__( 'Select', 'archondigital-autoblog' ); ?></th>
-									<th><?php echo esc_html__( 'Job / Batch', 'archondigital-autoblog' ); ?></th>
-									<th><?php echo esc_html__( 'Article Title', 'archondigital-autoblog' ); ?></th>
-									<th><?php echo esc_html__( 'Current WP Status', 'archondigital-autoblog' ); ?></th>
-								</tr>
-							</thead>
-							<tbody>
-								<?php foreach ( $completed_jobs as $jrow ) : ?>
-									<?php
-									$jid = (int) $jrow['job_id'];
-									$ws  = (string) $jrow['wp_status'];
-									?>
+						<div class="adab-table-wrap">
+							<table class="widefat striped adab-usage-table">
+								<thead>
 									<tr>
-										<td>
-											<input type="checkbox" name="job_ids[]" value="<?php echo esc_attr( (string) $jid ); ?>" <?php checked( $ws === 'draft' ); ?> />
-										</td>
-										<td>
-											#<?php echo esc_html( (string) $jid ); ?>
-											&middot;
-											<?php echo esc_html( (string) $jrow['batch_name'] ); ?>
-										</td>
-										<td><?php echo esc_html( (string) $jrow['article_title'] ); ?></td>
-										<td>
-											<span class="adab-badge <?php echo esc_attr( self::status_badge_class( $ws ) ); ?>">
-												<?php echo esc_html( ucfirst( $ws ) ); ?>
-											</span>
-										</td>
+										<th><?php echo esc_html__( 'Select', 'archondigital-autoblog' ); ?></th>
+										<th><?php echo esc_html__( 'Job / Batch', 'archondigital-autoblog' ); ?></th>
+										<th><?php echo esc_html__( 'Article Title', 'archondigital-autoblog' ); ?></th>
+										<th><?php echo esc_html__( 'Current WP Status', 'archondigital-autoblog' ); ?></th>
 									</tr>
-								<?php endforeach; ?>
-							</tbody>
-						</table>
+								</thead>
+								<tbody>
+									<?php foreach ( $completed_jobs as $jrow ) : ?>
+										<?php
+										$jid = (int) $jrow['job_id'];
+										$ws  = (string) $jrow['wp_status'];
+										?>
+										<tr>
+											<td>
+												<input type="checkbox" name="job_ids[]" value="<?php echo esc_attr( (string) $jid ); ?>" <?php checked( $ws === 'draft' ); ?> />
+											</td>
+											<td>
+												#<?php echo esc_html( (string) $jid ); ?>
+												&middot;
+												<?php echo esc_html( (string) $jrow['batch_name'] ); ?>
+											</td>
+											<td><?php echo esc_html( (string) $jrow['article_title'] ); ?></td>
+											<td>
+												<span class="adab-badge <?php echo esc_attr( self::status_badge_class( $ws ) ); ?>">
+													<?php echo esc_html( ucfirst( $ws ) ); ?>
+												</span>
+											</td>
+										</tr>
+									<?php endforeach; ?>
+								</tbody>
+							</table>
+						</div>
 
 						<p class="adab-save-row">
 							<button type="submit" name="bulk_mode" value="preview" class="button button-secondary">
@@ -506,63 +536,67 @@ final class PublishingPage {
 						);
 						?>
 					</p>
-					<table class="widefat striped adab-usage-table">
-						<thead>
-							<tr>
-								<th><?php echo esc_html__( 'Job', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Article', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Quality Gate', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Planned Publish Time', 'archondigital-autoblog' ); ?></th>
-							</tr>
-						</thead>
-						<tbody>
-							<?php foreach ( $bulk_preview['items'] as $pitem ) : ?>
+					<div class="adab-table-wrap">
+						<table class="widefat striped adab-usage-table">
+							<thead>
 								<tr>
-									<td>#<?php echo esc_html( (string) (int) ( $pitem['job_id'] ?? 0 ) ); ?></td>
-									<td><?php echo esc_html( (string) ( $pitem['title'] ?? '' ) ); ?></td>
-									<td>
-										<?php if ( ! empty( $pitem['eligible'] ) ) : ?>
-											<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Passed', 'archondigital-autoblog' ); ?></span>
-										<?php else : ?>
-											<span class="adab-badge adab-badge--warn"><?php echo esc_html__( 'Blocked', 'archondigital-autoblog' ); ?></span>
-											<?php echo esc_html( (string) ( $pitem['message'] ?? '' ) ); ?>
-										<?php endif; ?>
-									</td>
-									<td>
-										<?php echo ! empty( $pitem['scheduled_loc'] ) ? esc_html( (string) $pitem['scheduled_loc'] . ' (' . (string) ( $pitem['scheduled_utc'] ?? '' ) . ' UTC)' ) : '—'; ?>
-									</td>
+									<th><?php echo esc_html__( 'Job', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Article', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Quality Gate', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Planned Publish Time', 'archondigital-autoblog' ); ?></th>
 								</tr>
-							<?php endforeach; ?>
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								<?php foreach ( $bulk_preview['items'] as $pitem ) : ?>
+									<tr>
+										<td>#<?php echo esc_html( (string) (int) ( $pitem['job_id'] ?? 0 ) ); ?></td>
+										<td><?php echo esc_html( (string) ( $pitem['title'] ?? '' ) ); ?></td>
+										<td>
+											<?php if ( ! empty( $pitem['eligible'] ) ) : ?>
+												<span class="adab-badge adab-badge--ok"><?php echo esc_html__( 'Passed', 'archondigital-autoblog' ); ?></span>
+											<?php else : ?>
+												<span class="adab-badge adab-badge--warn"><?php echo esc_html__( 'Blocked', 'archondigital-autoblog' ); ?></span>
+												<?php echo esc_html( (string) ( $pitem['message'] ?? '' ) ); ?>
+											<?php endif; ?>
+										</td>
+										<td>
+											<?php echo ! empty( $pitem['scheduled_loc'] ) ? esc_html( (string) $pitem['scheduled_loc'] . ' (' . (string) ( $pitem['scheduled_utc'] ?? '' ) . ' UTC)' ) : '—'; ?>
+										</td>
+									</tr>
+								<?php endforeach; ?>
+							</tbody>
+						</table>
+					</div>
 				<?php endif; ?>
 
 				<?php if ( is_array( $bulk_results ) && ! empty( $bulk_results['results'] ) ) : ?>
 					<h3><?php echo esc_html__( 'Last Bulk Scheduling Run', 'archondigital-autoblog' ); ?></h3>
-					<table class="widefat striped adab-usage-table">
-						<thead>
-							<tr>
-								<th><?php echo esc_html__( 'Job', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Article', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Result', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Details', 'archondigital-autoblog' ); ?></th>
-							</tr>
-						</thead>
-						<tbody>
-							<?php foreach ( $bulk_results['results'] as $ritem ) : ?>
+					<div class="adab-table-wrap">
+						<table class="widefat striped adab-usage-table">
+							<thead>
 								<tr>
-									<td>#<?php echo esc_html( (string) (int) ( $ritem['job_id'] ?? 0 ) ); ?></td>
-									<td><?php echo esc_html( (string) ( $ritem['title'] ?? '' ) ); ?></td>
-									<td>
-										<span class="adab-badge <?php echo ! empty( $ritem['ok'] ) ? 'adab-badge--ok' : 'adab-badge--warn'; ?>">
-											<?php echo ! empty( $ritem['ok'] ) ? esc_html__( 'Scheduled', 'archondigital-autoblog' ) : esc_html__( 'Blocked', 'archondigital-autoblog' ); ?>
-										</span>
-									</td>
-									<td><?php echo esc_html( (string) ( $ritem['message'] ?? '' ) ); ?></td>
+									<th><?php echo esc_html__( 'Job', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Article', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Result', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Details', 'archondigital-autoblog' ); ?></th>
 								</tr>
-							<?php endforeach; ?>
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								<?php foreach ( $bulk_results['results'] as $ritem ) : ?>
+									<tr>
+										<td>#<?php echo esc_html( (string) (int) ( $ritem['job_id'] ?? 0 ) ); ?></td>
+										<td><?php echo esc_html( (string) ( $ritem['title'] ?? '' ) ); ?></td>
+										<td>
+											<span class="adab-badge <?php echo ! empty( $ritem['ok'] ) ? 'adab-badge--ok' : 'adab-badge--warn'; ?>">
+												<?php echo ! empty( $ritem['ok'] ) ? esc_html__( 'Scheduled', 'archondigital-autoblog' ) : esc_html__( 'Blocked', 'archondigital-autoblog' ); ?>
+											</span>
+										</td>
+										<td><?php echo esc_html( (string) ( $ritem['message'] ?? '' ) ); ?></td>
+									</tr>
+								<?php endforeach; ?>
+							</tbody>
+						</table>
+					</div>
 				<?php endif; ?>
 			</section>
 
@@ -627,44 +661,48 @@ final class PublishingPage {
 			<section class="adab-card adab-card--wide">
 				<h2><?php echo esc_html__( 'Publication Audit Log', 'archondigital-autoblog' ); ?></h2>
 				<?php if ( empty( $events['items'] ) ) : ?>
-					<p class="description"><?php echo esc_html__( 'No publication or scheduling events have been recorded yet.', 'archondigital-autoblog' ); ?></p>
+					<div class="adab-empty-state">
+						<p class="description"><?php echo esc_html__( 'No publication or scheduling events have been recorded yet.', 'archondigital-autoblog' ); ?></p>
+					</div>
 				<?php else : ?>
-					<table class="widefat striped adab-usage-table">
-						<thead>
-							<tr>
-								<th><?php echo esc_html__( 'Article', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Event', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Transition', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Scheduled (UTC)', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Result', 'archondigital-autoblog' ); ?></th>
-								<th><?php echo esc_html__( 'Created (UTC)', 'archondigital-autoblog' ); ?></th>
-							</tr>
-						</thead>
-						<tbody>
-							<?php foreach ( $events['items'] as $ev ) : ?>
+					<div class="adab-table-wrap">
+						<table class="widefat striped adab-usage-table">
+							<thead>
 								<tr>
-									<td>
-										#<?php echo esc_html( (string) (int) $ev['article_id'] ); ?>
-										<?php if ( ! empty( $ev['article_title'] ) ) : ?>
-											&middot; <?php echo esc_html( (string) $ev['article_title'] ); ?>
-										<?php endif; ?>
-									</td>
-									<td><code><?php echo esc_html( (string) $ev['event_type'] ); ?></code></td>
-									<td><?php echo esc_html( (string) $ev['previous_status'] . ' -> ' . (string) $ev['new_status'] ); ?></td>
-									<td><?php echo ! empty( $ev['scheduled_at'] ) ? esc_html( (string) $ev['scheduled_at'] ) : '—'; ?></td>
-									<td>
-										<span class="adab-badge <?php echo ( (string) $ev['result'] === 'success' ) ? 'adab-badge--ok' : 'adab-badge--warn'; ?>">
-											<?php echo esc_html( (string) $ev['result'] ); ?>
-										</span>
-										<?php if ( ! empty( $ev['error_message'] ) ) : ?>
-											<br /><small><?php echo esc_html( (string) $ev['error_message'] ); ?></small>
-										<?php endif; ?>
-									</td>
-									<td><?php echo esc_html( (string) $ev['created_at'] ); ?></td>
+									<th><?php echo esc_html__( 'Article', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Event', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Transition', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Scheduled (UTC)', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Result', 'archondigital-autoblog' ); ?></th>
+									<th><?php echo esc_html__( 'Created (UTC)', 'archondigital-autoblog' ); ?></th>
 								</tr>
-							<?php endforeach; ?>
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								<?php foreach ( $events['items'] as $ev ) : ?>
+									<tr>
+										<td>
+											#<?php echo esc_html( (string) (int) $ev['article_id'] ); ?>
+											<?php if ( ! empty( $ev['article_title'] ) ) : ?>
+												&middot; <?php echo esc_html( (string) $ev['article_title'] ); ?>
+											<?php endif; ?>
+										</td>
+										<td><code><?php echo esc_html( (string) $ev['event_type'] ); ?></code></td>
+										<td><?php echo esc_html( (string) $ev['previous_status'] . ' -> ' . (string) $ev['new_status'] ); ?></td>
+										<td><?php echo ! empty( $ev['scheduled_at'] ) ? esc_html( (string) $ev['scheduled_at'] ) : '—'; ?></td>
+										<td>
+											<span class="adab-badge <?php echo ( (string) $ev['result'] === 'success' ) ? 'adab-badge--ok' : 'adab-badge--warn'; ?>">
+												<?php echo esc_html( (string) $ev['result'] ); ?>
+											</span>
+											<?php if ( ! empty( $ev['error_message'] ) ) : ?>
+												<br /><small><?php echo esc_html( (string) $ev['error_message'] ); ?></small>
+											<?php endif; ?>
+										</td>
+										<td><?php echo esc_html( (string) $ev['created_at'] ); ?></td>
+									</tr>
+								<?php endforeach; ?>
+							</tbody>
+						</table>
+					</div>
 				<?php endif; ?>
 			</section>
 		</div>
