@@ -71,7 +71,7 @@ Access to settings and content screens is capability-based. The default activati
 
 ## Architecture and security
 
-The plugin uses a modular PHP architecture under the `ArchonDigital\AutoBlog` namespace. Database tables use the active WordPress table prefix and schema migrations are versioned through schema version 7.
+The plugin uses a modular PHP architecture under the `ArchonDigital\\AutoBlog` namespace. Database tables use the active WordPress table prefix and schema migrations are versioned through schema version 7.
 
 See:
 - [Architecture](docs/ARCHITECTURE.md)
@@ -95,7 +95,7 @@ Freemius native cardless trial enrollment is user-initiated and available only i
 
 The repository contains 25 numbered test-suite files under `tests/unit/` and a standalone runner at `tests/run.php`. See [Testing](docs/TESTING.md) for local commands and safety notes.
 
-**Latest reported result:** `2088 PASS / 0 FAIL`, as reported by the project owner. This documentation author did not independently execute the suite.
+**Latest local run reported by the project owner:** `2095 PASS / 2 FAIL`. The suite is not clean; see the current test output and resolve or formally triage both failures before release approval. This documentation update did not independently execute the suite.
 
 ## Project limitations and cautions
 
@@ -116,6 +116,7 @@ The repository contains 25 numbered test-suite files under `tests/unit/` and a s
 - [Database](docs/DATABASE.md)
 - [Security](docs/SECURITY.md)
 - [Testing](docs/TESTING.md)
+- [Software Versioning & Release Management](docs/SOFTWARE-VERSIONING-RELEASE-MANAGEMENT.md)
 
 ## Distribution note
 
