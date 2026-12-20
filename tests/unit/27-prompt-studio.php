@@ -194,14 +194,14 @@ $req_single = PromptStudioRequest::from_array(
 		'audience'       => 'Site owners <script>alert(1)</script>',
 		'search_intent'  => 'tutorial',
 		'length_preset'  => 'custom',
-		'min_words'      => 200,
-		'max_words'      => 400,
+		'min_words'      => 250,
+		'max_words'      => 450,
 		'include_faq'    => 1,
 		'auto_expand_once' => 1,
 	)
 );
 $runner->assert_same( 'single', $req_single->workflow_scope, 'single request scope preserved' );
-$runner->assert_same( 200, $req_single->min_words, 'single request custom min_words preserved' );
+$runner->assert_same( 250, $req_single->min_words, 'single request custom min_words preserved' );
 $runner->assert( ! empty( $req_single->requirements['auto_expand_once'] ), 'single request auto_expand_once preserved' );
 
 $req_bulk = PromptStudioRequest::from_array(
@@ -271,8 +271,10 @@ $mock_calls    = 0;
 $short_article = wp_json_encode(
 	array(
 		'title'           => 'Short Draft About WordPress Security',
-		'excerpt'         => 'Brief overview of WordPress security fundamentals for site owners.',
-		'content_html'    => '<p>Short intro paragraph covering WordPress security basics for beginners.</p><h2>Basics</h2><p>Keep core, plugins, and themes updated regularly.</p><h2>Conclusion</h2><p>Consistent updates prevent common incidents.</p>',
+		'excerpt'         => 'Brief overview of WordPress security fundamentals for site owners and administrators.',
+		'content_html'    => '<p>' . implode( ' ', array_fill( 0, 8, 'Short intro paragraph covering essential WordPress security basics for busy site owners.' ) ) . '</p>'
+			. '<h2>Basics</h2><p>' . implode( ' ', array_fill( 0, 6, 'Keep core, plugins, and themes updated regularly every single week.' ) ) . '</p>'
+			. '<h2>Conclusion</h2><p>' . implode( ' ', array_fill( 0, 4, 'Consistent updates prevent many common security incidents reliably.' ) ) . '</p>',
 		'seo_title'       => 'Short Draft About WordPress Security',
 		'seo_description' => 'Learn core WordPress security habits for keeping your site safe and maintained.',
 		'category_id'     => 1,
@@ -283,9 +285,9 @@ $expanded_article = wp_json_encode(
 	array(
 		'title'           => 'Comprehensive WordPress Security Hardening Guide',
 		'excerpt'         => 'In-depth WordPress security checklist covering authentication, updates, backups, and monitoring.',
-		'content_html'    => '<p>' . implode( ' ', array_fill( 0, 80, 'WordPress security requires layered defenses across hosting, plugins, authentication, and backups.' ) ) . '</p>'
-			. '<h2>Access Control</h2><p>' . implode( ' ', array_fill( 0, 80, 'Use least privilege roles, strong passwords, multi-factor authentication, and periodic audits.' ) ) . '</p>'
-			. '<h2>Conclusion</h2><p>' . implode( ' ', array_fill( 0, 60, 'Consistent operational security keeps production sites reliable and recoverable.' ) ) . '</p>',
+		'content_html'    => '<p>' . implode( ' ', array_fill( 0, 12, 'WordPress security requires layered defenses across hosting, plugins, authentication, and tested backups.' ) ) . '</p>'
+			. '<h2>Access Control</h2><p>' . implode( ' ', array_fill( 0, 12, 'Use least privilege roles, strong passwords, multi-factor authentication, and periodic access audits.' ) ) . '</p>'
+			. '<h2>Conclusion</h2><p>' . implode( ' ', array_fill( 0, 6, 'Consistent operational security keeps production sites reliable and recoverable.' ) ) . '</p>',
 		'seo_title'       => 'WordPress Security Hardening Guide',
 		'seo_description' => 'Comprehensive checklist for hardening WordPress authentication, updates, and backups.',
 		'category_id'     => 1,
@@ -627,8 +629,9 @@ try {
 	$runner->assert_same( $bulk_snap_hash, (string) ( $p1_after['approved_snapshot_hash'] ?? '' ), 'frozen job snapshot remains unchanged when source prompt is edited' );
 
 	// BatchWorker::build_generation_request() forwards frozen snapshot accurately.
-	$worker     = new BatchWorker( $batch_repo, $job_repo, new ArticleRepository(), $gen_service );
-	$build_ref  = new \ReflectionMethod( BatchWorker::class, 'build_generation_request' );
+	$gen_service_premium = new GenerationService( $mock_reg, $mock_cfg, null, $premium_fm, $test_secrets );
+	$worker              = new BatchWorker( $batch_repo, $job_repo, new ArticleRepository(), $gen_service_premium );
+	$build_ref           = new \ReflectionMethod( BatchWorker::class, 'build_generation_request' );
 	$build_ref->setAccessible( true );
 	$worker_req = $build_ref->invoke( $worker, $job_refetched );
 	$runner->assert_same( $bulk_id, $worker_req->approved_prompt_id, 'BatchWorker forwards approved_prompt_id' );
@@ -639,7 +642,7 @@ try {
 	$tampered_snap                  = $worker_req->approved_prompt_snapshot;
 	$tampered_snap['system_prompt'] = 'EVIL OVERRIDE';
 	$mock_calls                     = 0;
-	$tampered_job_res               = $gen_service->generate_payload_for_job(
+	$tampered_job_res               = $gen_service_premium->generate_payload_for_job(
 		new GenerationRequest(
 			$worker_req->topic,
 			$worker_req->language,
@@ -663,17 +666,7 @@ try {
 	$runner->assert_same( 'prompt_snapshot_tampered', (string) ( $tampered_job_res['error_code'] ?? '' ), 'tampered frozen snapshot reports prompt_snapshot_tampered' );
 	$runner->assert_same( 0, $mock_calls, 'tampered frozen snapshot makes 0 provider calls' );
 
-	// Archive prevents approval.
-	$arch_res = $ps_free_svc->archive_prompt( $single_id, $admin_id );
-	$runner->assert( ! empty( $arch_res['ok'] ), 'archive_prompt() succeeds' );
-	$approve_arch = $ps_free_svc->approve_prompt( $single_id, 3, $admin_id );
-	$runner->assert( empty( $approve_arch['ok'] ) && $approve_arch['error_code'] === 'archived', 'archived prompt cannot be approved' );
-
-	// Secret scrubbing verification across captured logs.
-	$log_blob = (string) wp_json_encode( $captured_logs );
-	$runner->assert( strpos( $log_blob, $fake_key ) === false, 'Prompt Studio logs contain zero plaintext API keys' );
-
-	// --- 10. Admin & UI Render checks ---------------------------------------
+	// --- 10. Admin & UI Render checks (before archiving $single_id) ---------
 	$prev_get = $_GET;
 	$_GET     = array( 'page' => Admin::PROMPT_STUDIO_SLUG );
 
@@ -701,6 +694,16 @@ try {
 	$runner->assert( strpos( $bulk_html, 'Prompt Studio' ) !== false, 'BulkPage references Prompt Studio shared snapshot' );
 
 	$_GET = $prev_get;
+
+	// Archive prevents approval.
+	$arch_res = $ps_free_svc->archive_prompt( $single_id, $admin_id );
+	$runner->assert( ! empty( $arch_res['ok'] ), 'archive_prompt() succeeds' );
+	$approve_arch = $ps_free_svc->approve_prompt( $single_id, 3, $admin_id );
+	$runner->assert( empty( $approve_arch['ok'] ) && $approve_arch['error_code'] === 'archived', 'archived prompt cannot be approved' );
+
+	// Secret scrubbing verification across captured logs.
+	$log_blob = (string) wp_json_encode( $captured_logs );
+	$runner->assert( strpos( $log_blob, $fake_key ) === false, 'Prompt Studio logs contain zero plaintext API keys' );
 } finally {
 	Logger::set_sink( null );
 	wp_set_current_user( $prev_user_id );
