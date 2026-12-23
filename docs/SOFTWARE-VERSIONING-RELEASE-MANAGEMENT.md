@@ -296,6 +296,6 @@ Never label a test suite “PASS” if it contains failures, skipped tests, or u
 - Product version follows SemVer; feature work follows Stage/Substage IDs.
 - Stage completion does not automatically create a software release.
 - New compatible features normally increment MINOR; fixes normally increment PATCH; breaking changes increment MAJOR after `1.0.0`.
-- The current repository metadata says `0.1.0`; verify the current main branch and release records before assigning the next version.
+- The stable baseline is `1.0.0`; verify the current main branch, plugin metadata, tags, and release records before assigning the next version.
 - Merge and release decisions require actual validation evidence, not assumptions.
 - Release tags are immutable identifiers for verified artifacts.
