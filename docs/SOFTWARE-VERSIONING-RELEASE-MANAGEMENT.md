@@ -38,7 +38,7 @@ Rules:
 
 ### 1.2 Current Version Baseline
 
-The repository README and plugin metadata currently report `0.1.0`. Treat this as the repository's current development baseline, not as proof of a published or production-certified release.
+The repository's stable baseline is ArchonDigital AutoBlog `1.0.0` (Master Release v1.0.0). Preserve this baseline. Future roadmap items are planned work and must not be represented as implemented until verified. A repository tag or release record should be checked before making any claim about publication or production certification.
 
 Before assigning the next version:
 
@@ -91,7 +91,7 @@ Use this policy as a release-planning guide:
 | Documentation-only update | Normally no plugin version bump unless shipped as part of a planned release |
 | Stage completed but not packaged/released | No automatic version bump |
 
-Example only: if the current `0.1.0` baseline is confirmed and Stage 9.10 is delivered as a compatible feature release, a candidate could be `0.2.0`. This is not an assigned release version; verify intervening changes and repository metadata first.
+Example only: from the stable `1.0.0` baseline, a future backward-compatible feature release could use `1.1.0`; a backward-compatible fix could use `1.0.1`; an incompatible change may require `2.0.0`. These are examples, not assigned release versions. Verify the actual scope, release metadata, and intervening changes before selecting a version.
 
 ## 4. Git Branch Policy
 
